@@ -1,0 +1,3 @@
+test/fixtures/
+test/test_*_ownpaint.glb
+node_modules/

@@ -1,0 +1,43 @@
+MeshTailor new-garment checks, 27 Nov 2026 (cloth plan Stages 1-4 moved into the tool, Stage 6 built in it)
+
+Engine (node):
+  test/core_checks.js          53 pass (drape_core now the cloth plan's version: angle bending, belt slack, triangle self-collision, self ring)
+  test/cover_checks.js         20 pass        test/heal_checks.js 15 pass
+  test/garment_checks.js       13 pass (Stage 1-2)     test/cloth_quality_checks.js 6 pass (Stage 2)
+  test/read_checks.js          12 pass (Stage 3, on the man's and the woman's real cuts)       BREAK=toga fails "kept type"
+  test/hang_checks.js           3 pass (the woman's dress graded onto the child's body)           BREAK=gradeneck fails the neck room check
+  test/garment_bodies_checks.js 12 of 12 generated bodies pass (Stage 4: the man's on 3 men + the elder + an elder, the woman's on 3 women + 4 child bodies)
+                                BREAK=typecarry fails (the man's tunic one-shoulder on elder_gen_03), BREAK=toga fails 4, BREAK=fitloop fails 11
+  test/garment_finish_checks.js 20 pass (Stage 6, the man and the woman: stretch, paintspeed, packscale, paint, beltfit, bootfit x2, gearout x3)
+                                BREAK=packscale/nopaint/belttight/beltout/boottight/gearout/waistrow/paintslow (finishing 21 s)/nearfar (paint from 42 cm away) each fail their checks
+Page (Chromium):
+  test/garment_disk_checks.js   6 pass, the tool opened from disk (file://) as most people open it: ownpaint x2, garmentworker, garmentbar, garmentstop, noerrors
+                                BREAK=garmentworker (page stalled 124 s)/garmentbar/garmentstop/ownpaint each fail theirs
+  test/garment_page_checks.js   9 pass; BREAK=newgarment/typekeep/garmentfit/garmentworker/garmentsave/pagefinish/pagepaint each fail theirs
+  test/checks.js (127 page checks): the 25 Nov test model (models/test_outfit.glb) was lost with the old work folder; run with a stand-in
+                                built from the man's files: 116 pass, 11 fail, and the 25 Nov MeshTailor fails the same 11 with that stand-in
+                                (knife turning, popout, sleep, out-button, heal, carrylag, autoheal...: the stand-in model, not this change)
+
+Fixed as defaults on the way (each with its check):
+  - the cut's type is read on the body it was cut on and kept for every body (typecarry)
+  - graded onto a child, the neck keeps room for the head (gradeneck)
+  - a belt is drawn onto the cloth and lifted over folds, never sunk in (beltout); ring drawn round never goes in under a bump (ringsmooth)
+  - (27 Nov 21:50 UTC: 10 min with the page frozen) made on its own core from the cores' own text, so also from disk, with a bar, time left and Stop
+    (garmentworker, garmentbar, garmentstop); Paint from starts on the cut's own paint (ownpaint); paint carried per corner, 30 s -> 4 s (paintslow);
+    nearest-triangle search no longer ends on a far triangle sharing a cell number (nearfar); rigid gear carried onto a child sized with her (carryscale,
+    test/hang_checks.js 4 pass, BREAK=carryscale and accbind fail)
+  - The woman fitted 60%: no waist row on a belted cut, stretch 3.9% (waistrow)
+Known (before waistrow): the woman at "fitted" 60% stretches 8.7% at the 95th percentile (plan limit 5%); at 0% 1.7-3.6%. Tighter fit needs the cut taken in, not stretch.
+
+27 Nov ~23:40 UTC, sheet-1 review notes as defaults:
+  - Worn by (kept with the body; guessed child under 1.45 m): men and women wear all the gear, elders and children the belt and boots only
+    (GEAR_BY_WEARER; garment_finish_checks wearer x4, BREAK=gearall fails 4; garment_disk_checks wearer, BREAK=wearer fails)
+  - fitted, the skirt narrows below the hip (hem = legs' girth +25%, never under 95% of the fitted hip; skirttaper, BREAK=hemloose fails)
+    the woman 60%: hem girth 1.083 -> 1.023 m, stretch 5.0% quick / 5.5% full detail; on the child 7.7% full detail (over the 5% limit: watch)
+  garment_finish_checks 25 pass; disk 7 pass; hang 4; read 13; bodies 12.
+  - gear beside the cloth not pushed off; rigid push capped at 2.5 cm (gearfar, hang_checks 5 pass, BREAK=gearfar fails: bag 36.5 cm)
+
+28 Nov 04:45 UTC  sides (garment_finish_checks): every piece of gear stays on the side of the body it has in the owner's own file (fixtures carry "side": +1/-1 per piece, read from man_tunic_with_gear.glb and Mara_MD_dress_and_accessories.glb).
+  Plain run: all 27 finish checks pass (108 s).
+  BREAK=mirror (gear read the wrong way round in x, as the 27 Nov prep did): FAIL man sides (bootL, bootR, pelt, knife), FAIL woman sides (bootA, bootB, bag, herbs).
+  Cause of the fault the owner saw ("the gear is mirrored"): the prep for take 2 flipped the man's gear in x on a wrong guess; the fixture and the game files are un-mirrored.

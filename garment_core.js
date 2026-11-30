@@ -1,0 +1,1054 @@
+// Garment core: a brand-new garment cut from flat pieces, the way a tailor works. The cut garment is only a guide for the
+// numbers (length, widths, where the sleeve and neck are); the new garment is two flat panels (front and back) with an even
+// triangle mesh, joined at the shoulder and side seams, put round the body and left to hang on the cloth solver with its
+// rest lengths taken from the flat panels. Plain JavaScript, no libraries: the same file runs in the page and the checks.
+(function garmentCoreSource(root) {
+  "use strict";
+  const BRK = (typeof process !== "undefined" && process.env && process.env.DRAPE_BREAK) || "";
+  // the solver's settings for garments: substeps a frame and stretch passes a substep (a 1 m strip hung from its top edge
+  // stretches under 1% at the fine level with these)
+  const SOLVER = BRK === "substeps" ? { substeps: 2, iters: 1 } : { substeps: 30, iters: 4 };
+
+  // ---------- 2D helpers ----------
+  function inPoly(x, y, poly) {   // poly: [[x,y],...]
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+  }
+  function segDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0;
+    return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+  }
+  function polyDist(x, y, poly) { let d = Infinity; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; d = Math.min(d, segDist(x, y, a[0], a[1], b[0], b[1])); } return d; }
+  function bez(a, c, b, n) { const o = []; for (let k = 0; k <= n; k++) { const t = k / n, u = 1 - t; o.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]); } return o; }
+
+  // ---------- the pattern ----------
+  // A tunic outline in flat coordinates (x across the panel, y up, both in the model's units; x = 0 is the panel's middle).
+  // m: { top: the shoulder seam as points from the neck outward [[x,y],...] (the last one is the sleeve or cap end),
+  //      sides: [[y, halfWidth], ...] from the armhole down to the hem (both sides use it), hemY,
+  //      armholeY: where the open armhole edge meets the side seam, oneShoulder: { y: where the bare side's seam starts,
+  //      neckCtl: [x,y] the neckline curve's pull } or null for two shoulders (then top is mirrored) }
+  // Returns { outline: [[x,y]...] counter-clockwise, seam: [bool per segment i -> i+1], kinds: [name per segment] }
+  function tunicOutline(m) {
+    const W = y => { const s = m.sides; if (y >= s[0][0]) return s[0][1]; for (let k = 1; k < s.length; k++) if (y >= s[k][0]) { const t = (y - s[k][0]) / (s[k - 1][0] - s[k][0]); return s[k][1] + t * (s[k - 1][1] - s[k][1]); } return s[s.length - 1][1]; };
+    const segs = [];   // [points, kind, seam]
+    const hemL = [-W(m.hemY), m.hemY], hemR = [W(m.hemY), m.hemY];
+    const sideR = []; for (let k = m.sides.length - 1; k >= 0; k--) if (m.sides[k][0] > m.hemY && m.sides[k][0] < m.armholeY) sideR.push([m.sides[k][1], m.sides[k][0]]);
+    segs.push([[hemL, hemR], "hem", false]);
+    segs.push([[hemR, ...sideR, [W(m.armholeY), m.armholeY]], "side", true]);
+    const top = m.top, tip = top[top.length - 1];
+    // a sleeve: from the armpit a short seam runs under the arm to the cuff, the cuff is open, and the shoulder seam runs on
+    // along the top of the arm to the cuff's other end (m.sleeve.width: the cuff's flat width, so its opening is twice that).
+    // Without one the armhole is a plain open edge from the cap's end down to the side seam.
+    let under = null;
+    if (m.sleeve && BRK !== "nosleeve") { const a = top[top.length - 2], dx = tip[0] - a[0], dy = tip[1] - a[1], l = Math.hypot(dx, dy), w = m.sleeve.width;
+      const sg = dx > 0 ? 1 : -1; under = [tip[0] + sg * dy / l * w, tip[1] - sg * dx / l * w];   // across the arm, toward its underside
+      segs.push([[[W(m.armholeY), m.armholeY], under], "underarm", true]); segs.push([[under, tip], "cuff", false]); }
+    // an opening (no sleeve): open from the cap's end down to where the side seam starts; m.armholeCtl pulls the edge in
+    // (a deep opening, the side left bare between the cap and the belt)
+    else segs.push([m.armholeCtl ? bez([W(m.armholeY), m.armholeY], m.armholeCtl, tip, 14) : [[W(m.armholeY), m.armholeY], tip], "armhole", false]);
+    segs.push([top.slice().reverse(), "shoulder", true]);
+    if (m.oneShoulder) {
+      const o = m.oneShoulder, start = [-W(o.y), o.y];
+      segs.push([bez(top[0], o.neckCtl, start, 16), "neck", false]);
+      const sideL = []; for (let k = 0; k < m.sides.length; k++) if (m.sides[k][0] > m.hemY && m.sides[k][0] < o.y) sideL.push([-m.sides[k][1], m.sides[k][0]]);
+      segs.push([[start, ...sideL, hemL], "side", true]);
+    } else {
+      const mtop = top.map(p => [-p[0], p[1]]), mtip = mtop[mtop.length - 1];
+      segs.push([bez(top[0], [0, top[0][1] - (m.neckDepth || 0.05)], mtop[0], 16), "neck", false]);
+      segs.push([mtop, "shoulder", true]);
+      segs.push([m.armholeCtl ? bez(mtip, [-m.armholeCtl[0], m.armholeCtl[1]], [-W(m.armholeY), m.armholeY], 14) : [mtip, [-W(m.armholeY), m.armholeY]], "armhole", false]);
+      const sideL = []; for (let k = 0; k < m.sides.length; k++) if (m.sides[k][0] > m.hemY && m.sides[k][0] < m.armholeY) sideL.push([-m.sides[k][1], m.sides[k][0]]);
+      segs.push([[[-W(m.armholeY), m.armholeY], ...sideL, hemL], "side", true]);
+    }
+    // join: each segment's first point is the last one's end
+    const outline = [], seam = [], kinds = [];
+    for (const [pts, kind, sm] of segs) for (let k = 0; k < pts.length - 1; k++) { outline.push(pts[k]); seam.push(sm); kinds.push(kind); }
+    return { outline, seam, kinds, W };
+  }
+
+  // ---------- an even triangle mesh inside an outline (Bowyer-Watson Delaunay; triangles outside the outline dropped) ----------
+  function delaunay(pts) {
+    const n = pts.length; let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity;
+    for (const p of pts) { lx = Math.min(lx, p[0]); ly = Math.min(ly, p[1]); hx = Math.max(hx, p[0]); hy = Math.max(hy, p[1]); }
+    const d = Math.max(hx - lx, hy - ly) * 20, mx = (lx + hx) / 2, my = (ly + hy) / 2;
+    const P = pts.concat([[mx - d, my - d], [mx + d, my - d], [mx, my + d]]);
+    let tris = [[n, n + 1, n + 2]];
+    const circ = t => { const [a, b, c] = t.map(i => P[i]); const D = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+      const a2 = a[0] * a[0] + a[1] * a[1], b2 = b[0] * b[0] + b[1] * b[1], c2 = c[0] * c[0] + c[1] * c[1];
+      const ux = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / D, uy = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / D;
+      return [ux, uy, (a[0] - ux) ** 2 + (a[1] - uy) ** 2]; };
+    let C = tris.map(circ);
+    for (let i = 0; i < n; i++) {
+      const p = P[i], bad = [], keepT = [], keepC = [];
+      for (let k = 0; k < tris.length; k++) { const c = C[k]; if ((p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 < c[2]) bad.push(tris[k]); else { keepT.push(tris[k]); keepC.push(c); } }
+      const cnt = new Map();
+      for (const t of bad) for (let e = 0; e < 3; e++) { const a = t[e], b = t[(e + 1) % 3], key = a < b ? a + "," + b : b + "," + a; const v = cnt.get(key); cnt.set(key, v ? [v[0] + 1, a, b] : [1, a, b]); }
+      tris = keepT; C = keepC;
+      for (const [, v] of cnt) if (v[0] === 1) { const t = [v[1], v[2], i]; tris.push(t); C.push(circ(t)); }
+    }
+    return tris.filter(t => t[0] < n && t[1] < n && t[2] < n);
+  }
+  // outline samples every h along the outline; returns the points and, per point, the segment kind it starts
+  function sampleOutline(o, h) {
+    const pts = [], seam = [], kinds = [], corner = [];
+    for (let i = 0; i < o.outline.length; i++) {
+      const a = o.outline[i], b = o.outline[(i + 1) % o.outline.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]), k = Math.max(1, Math.round(L / h));
+      for (let s = 0; s < k; s++) { pts.push([a[0] + (b[0] - a[0]) * s / k, a[1] + (b[1] - a[1]) * s / k]); seam.push(o.seam[i]); kinds.push(o.kinds[i]); corner.push(s === 0); }
+    }
+    // a point is on a seam when the segments on both sides of it are seams; the ends of a seam (where an open edge starts) too
+    const n = pts.length, onSeam = new Uint8Array(n);
+    for (let i = 0; i < n; i++) onSeam[i] = BRK !== "seamweld" && (seam[i] || seam[(i - 1 + n) % n]) ? 1 : 0;
+    return { pts, seam, kinds, onSeam };
+  }
+  // jittered triangular lattice inside the outline, kept 0.55 h from it (a fixed jitter: no three favoured fold lines)
+  function lattice(poly, h, seed) {
+    let lx = Infinity, ly = Infinity, hx = -Infinity, hy = -Infinity;
+    for (const p of poly) { lx = Math.min(lx, p[0]); ly = Math.min(ly, p[1]); hx = Math.max(hx, p[0]); hy = Math.max(hy, p[1]); }
+    let s = seed >>> 0 || 1; const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+    const out = [], dy = h * Math.sqrt(3) / 2;
+    for (let r = 0, y = ly; y <= hy; r++, y += dy) for (let x = lx + (r & 1 ? h / 2 : 0); x <= hx; x += h) {
+      const px = x + (rnd() - 0.5) * 0.25 * h, py = y + (rnd() - 0.5) * 0.25 * h;
+      if (inPoly(px, py, poly) && polyDist(px, py, poly) > 0.55 * h) out.push([px, py]);
+    }
+    return out;
+  }
+  function meshPanel(boundary, interior, poly) {
+    const pts = boundary.concat(interior), T = delaunay(pts);
+    if (BRK === "dropoutside") return T;
+    return T.filter(t => { const cx = (pts[t[0]][0] + pts[t[1]][0] + pts[t[2]][0]) / 3, cy = (pts[t[0]][1] + pts[t[1]][1] + pts[t[2]][1]) / 3; return inPoly(cx, cy, poly); });
+  }
+  // the two panels; seam points are shared (one vertex used by both), so the garment starts joined.
+  // Returns { uv: Float64Array (flat x,y per vertex), side: Int8Array (+1 front, -1 back, 0 seam), T: Uint32Array, open: Uint8Array
+  //  (on an open edge), n, nb (outline samples) }
+  function tunicMesh(o, h) {
+    const so = sampleOutline(o, h);
+    {
+      const poly = so.pts, nb = poly.length, intF = lattice(poly, h, 7), intB = lattice(poly, h, 13);
+      const TF = meshPanel(poly, intF, poly), TB = meshPanel(poly, intB, poly);
+      // every outline segment must be an edge of both panels; if one is missing put a point in its middle and mesh again
+      const has = T => { const s = new Set(); for (const t of T) for (let e = 0; e < 3; e++) { const a = t[e], b = t[(e + 1) % 3]; s.add(a < b ? a * 1e6 + b : b * 1e6 + a); } return s; };
+      const eF = has(TF), eB = has(TB), miss = [];
+      for (let i = 0; i < nb; i++) { const j = (i + 1) % nb, key = i < j ? i * 1e6 + j : j * 1e6 + i; if (!eF.has(key) || !eB.has(key)) miss.push(i); }
+      // (a missing outline edge is reported, not mended: the lattice keeps 0.55 h clear of the outline, so with an outline
+      // sampled at h no Delaunay circle over an outline segment holds an inside point; the clean-mesh check asserts it)
+      // vertex numbering: outline points (seam ones shared; open ones front, then a back copy), front inside, back inside
+      const uv = [], side = [], open = [], kind = [], mapB = new Int32Array(nb);
+      for (let i = 0; i < nb; i++) { uv.push(poly[i][0], poly[i][1]); side.push(so.onSeam[i] ? 0 : 1); open.push(so.onSeam[i] ? 0 : 1); kind.push(so.kinds[i]); mapB[i] = i; }
+      for (let i = 0; i < nb; i++) if (!so.onSeam[i]) { mapB[i] = uv.length / 2; uv.push(poly[i][0], poly[i][1]); side.push(-1); open.push(1); kind.push(so.kinds[i]); }
+      // a seam end (where the seam meets an open edge) is shared but also on the open edge
+      for (let i = 0; i < nb; i++) if (so.onSeam[i] && (!so.seam[i] || !so.seam[(i - 1 + nb) % nb])) open[i] = 1;
+      const f0 = uv.length / 2; for (const p of intF) { uv.push(p[0], p[1]); side.push(1); open.push(0); kind.push(""); }
+      const b0 = uv.length / 2; for (const p of intB) { uv.push(p[0], p[1]); side.push(-1); open.push(0); kind.push(""); }
+      const T = [];
+      for (const t of TF) T.push(...t.map(i => i < nb ? i : f0 + i - nb));
+      // the back panel is seen from behind: its triangles turn the other way so every face points out of the garment
+      for (const t of TB) { const m = t.map(i => i < nb ? mapB[i] : b0 + i - nb); T.push(m[0], m[2], m[1]); }
+      const oidx = new Int32Array(uv.length / 2).fill(-1); for (let i = 0; i < nb; i++) { oidx[i] = i; oidx[mapB[i]] = i; }
+      return { uv: new Float64Array(uv), side: new Int8Array(side), open: new Uint8Array(open), kind, T: new Uint32Array(T), n: uv.length / 2, nb, missing: miss.length, h,
+        oidx, oseam: so.seam.slice(), okind: so.kinds.slice(), nF: TF.length };
+    }
+  }
+
+  // ---------- the fine level: every triangle split in four at its edges' middles ----------
+  // The garment hangs first at the coarse size (fast), then each triangle becomes four and it hangs on at the fine size.
+  // A new point sits exactly in the middle of its edge both on the flat panel and on the hung cloth, so every new edge has
+  // the same stretch as the edge it came from: the change of level moves nothing. (A seam edge's middle is one point for
+  // both panels, so the garment stays joined.) Returns { mesh, x } with x the hung positions at the fine level.
+  function subdivide(mesh, x) {
+    const n = mesh.n, T = mesh.T, nb = mesh.nb, uv = Array.from(mesh.uv), side = Array.from(mesh.side), kind = mesh.kind.slice(), oidx = Array.from(mesh.oidx);
+    const X = Array.from(x), mid = new Map(), T2 = [], parent = [];
+    const seg = (a, b) => { const ia = mesh.oidx[a], ib = mesh.oidx[b]; if (ia < 0 || ib < 0) return -1; if ((ia + 1) % nb === ib) return ia; if ((ib + 1) % nb === ia) return ib; return -1; };
+    const nT = T.length / 3;
+    for (let t = 0; t < nT; t++) {
+      const ts = t < mesh.nF ? 1 : -1, v = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]], m = [];
+      for (let k = 0; k < 3; k++) { const a = v[k], b = v[(k + 1) % 3], sg = seg(a, b), shared = sg >= 0 && mesh.oseam[sg] && mesh.side[a] === 0 && mesh.side[b] === 0;
+        const key = shared ? "s" + Math.min(a, b) + "," + Math.max(a, b) : ts + ":" + Math.min(a, b) + "," + Math.max(a, b);
+        let q = mid.get(key);
+        if (q === undefined) { q = uv.length / 2; mid.set(key, q);
+          uv.push((uv[a * 2] + uv[b * 2]) / 2, (uv[a * 2 + 1] + uv[b * 2 + 1]) / 2);
+          if (BRK === "subdivflat") { const c = v[(k + 2) % 3]; X.push((x[a * 3] + x[b * 3] + x[c * 3]) / 3, (x[a * 3 + 1] + x[b * 3 + 1] + x[c * 3 + 1]) / 3, (x[a * 3 + 2] + x[b * 3 + 2] + x[c * 3 + 2]) / 3); }
+          else X.push((x[a * 3] + x[b * 3]) / 2, (x[a * 3 + 1] + x[b * 3 + 1]) / 2, (x[a * 3 + 2] + x[b * 3 + 2]) / 2);
+          side.push(shared ? 0 : ts); kind.push(sg >= 0 ? mesh.okind[sg] : ""); oidx.push(-1); }
+        m.push(q); }
+      T2.push(v[0], m[0], m[2], m[0], v[1], m[1], m[2], m[1], v[2], m[0], m[1], m[2]); parent.push(t, t, t, t);
+    }
+    // open: a point on an edge that only one triangle has
+    const n2 = uv.length / 2, cnt = new Map(), open = new Uint8Array(n2);
+    for (let t = 0; t < T2.length; t += 3) for (let k = 0; k < 3; k++) { const a = T2[t + k], b = T2[t + (k + 1) % 3], key = a < b ? a * n2 + b : b * n2 + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
+    for (const [key, c] of cnt) if (c === 1) { open[Math.floor(key / n2)] = 1; open[key % n2] = 1; }
+    // (the fine outline is not numbered: one level of splitting is all that is done)
+    return { mesh: { uv: new Float64Array(uv), side: new Int8Array(side), open, kind, T: new Uint32Array(T2), n: n2, nb: 0, missing: mesh.missing, h: mesh.h / 2, oidx: new Int32Array(n2).fill(-1), oseam: [], okind: [], nF: mesh.nF * 4, parent: new Uint32Array(parent) }, x: new Float32Array(X) };
+  }
+
+  // ---------- the body's cross-sections (for putting the panels round it) ----------
+  // At each height: the body's inside cells on a grid (from the distance field), split into connected parts; the biggest part
+  // and every part at least a quarter its size that is close to it (both legs, not a hand) are kept; their convex hull is the
+  // section. Returns a table by height.
+  function hull2(pts) {
+    pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
+    for (const p of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+    lo.pop(); up.pop(); return lo.concat(up);   // counter-clockwise in (x, z)
+  }
+  function sectionAt(field, y, opts) {
+    const g = opts.grid, near = opts.near, lo = field.lo, s = [0, 0, 0, 0];
+    const x0 = lo[0], z0 = lo[2], nx = Math.floor(field.nx * field.cs / g), nz = Math.floor(field.nz * field.cs / g), inside = new Uint8Array(nx * nz);
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (field.sample(x0 + i * g, y, z0 + k * g, s) && s[0] < 0) inside[i * nz + k] = 1;
+    const lab = new Int32Array(nx * nz).fill(-1), parts = [];
+    for (let c = 0; c < nx * nz; c++) if (inside[c] && lab[c] < 0) {
+      const q = [c], cells = []; lab[c] = parts.length;
+      while (q.length) { const a = q.pop(); cells.push(a); const i = (a / nz) | 0, k = a % nz;
+        for (const [di, dk] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const I = i + di, K = k + dk; if (I < 0 || K < 0 || I >= nx || K >= nz) continue; const b = I * nz + K; if (inside[b] && lab[b] < 0) { lab[b] = parts.length; q.push(b); } } }
+      let lx = Infinity, hx = -Infinity; for (const a of cells) { const x = x0 + ((a / nz) | 0) * g; lx = Math.min(lx, x); hx = Math.max(hx, x); }
+      parts.push({ cells, lx, hx });
+    }
+    if (!parts.length) return null;  // (opts.parts: also say how many parts were kept)
+    parts.sort((a, b) => b.cells.length - a.cells.length);
+    // the biggest part, and every part at least a quarter its size that comes within `near` of those kept (both legs; not a
+    // hand hanging out at the side)
+    let keep = [parts[0]]; let klo = parts[0].lx, khi = parts[0].hx, grew = true;
+    while (grew) { grew = false; for (const p of parts) { if (keep.includes(p) || p.cells.length < 0.25 * parts[0].cells.length) continue; const gap = Math.max(p.lx - khi, klo - p.hx); if (gap <= near) { keep.push(p); klo = Math.min(klo, p.lx); khi = Math.max(khi, p.hx); grew = true; } } }
+    if (!keep.length) keep = [parts[0]];
+    // opts.follow (x ranges of the parts kept a step above): below the crotch the legs spread apart as they go down, further
+    // than `near`; a part that continues one kept above is a leg and is kept however far apart (a hand never continues a leg)
+    if (opts.follow && BRK !== "legfollow") { const tol = 2 * g, f = parts.filter(p => p.cells.length >= 0.1 * parts[0].cells.length && opts.follow.some(r => p.lx <= r[1] + tol && p.hx >= r[0] - tol)); if (f.length) keep = f; }
+    if (opts.out) opts.out.ranges = keep.map(p => [p.lx, p.hx]);
+    const pts = []; for (const p of keep) for (const a of p.cells) pts.push([x0 + ((a / nz) | 0) * g, z0 + (a % nz) * g]);
+    return opts.parts ? { hull: hull2(pts), parts: keep.length } : hull2(pts);
+  }
+  // sections at heights ys (ascending), worked out top down so that below the crotch (opts.crotch, or once the legs have
+  // parted) each height keeps the parts that continue those kept above it
+  function sectionsDown(field, ys, opts) {
+    const out = new Array(ys.length); let follow = null;
+    for (let k = ys.length - 1; k >= 0; k--) { const y = ys[k], o = Object.assign({}, opts, { out: {}, follow: follow && (opts.crotch === undefined || y < opts.crotch) ? follow : null });
+      out[k] = sectionAt(field, y, o); const r = o.out.ranges;
+      if (r && (follow || r.length >= 2 || opts.crotch !== undefined)) follow = r; }   // (with the crotch known, the trunk just above it leads the legs in)
+    return out;
+  }
+  function inflate(h, by) {   // move every hull point out from the middle by `by`
+    let cx = 0, cz = 0; for (const p of h) { cx += p[0]; cz += p[1]; } cx /= h.length; cz /= h.length;
+    return { pts: h.map(p => { const dx = p[0] - cx, dz = p[1] - cz, l = Math.hypot(dx, dz) || 1; return [p[0] + dx / l * by, p[1] + dz / l * by]; }), cx, cz };
+  }
+  // split a closed (x,z) loop at its leftmost and rightmost points into a front arc and a back arc (both left to right)
+  function arcs(loop, cz) {
+    // split where the loop crosses the line through its middle (z = cz), left and right: a flat side of the loop then
+    // still splits at its middle, not at whichever end is a hair further out
+    if (cz !== undefined && BRK !== "arcsplit") { const L2 = [];
+      for (let i = 0; i < loop.length; i++) { const a = loop[i], b = loop[(i + 1) % loop.length]; L2.push(a);
+        if ((a[1] - cz) * (b[1] - cz) < 0) { const t = (cz - a[1]) / (b[1] - a[1]); L2.push([a[0] + t * (b[0] - a[0]), cz, 1]); } }
+      loop = L2; }
+    let il = -1, ir = -1;
+    for (let i = 0; i < loop.length; i++) if (loop[i][2]) { if (il < 0 || loop[i][0] < loop[il][0]) il = i; if (ir < 0 || loop[i][0] > loop[ir][0]) ir = i; }
+    if (il < 0 || il === ir) { il = 0; ir = 0; for (let i = 0; i < loop.length; i++) { if (loop[i][0] < loop[il][0]) il = i; if (loop[i][0] > loop[ir][0]) ir = i; } }
+    const walk = (a, b) => { const o = [loop[a]]; for (let i = a; i !== b;) { i = (i + 1) % loop.length; o.push(loop[i]); } return o; };
+    let A = walk(il, ir), B = walk(ir, il).reverse();
+    const meanZ = a => a.reduce((s, p) => s + p[1], 0) / a.length;
+    if (meanZ(A) < meanZ(B)) { const t = A; A = B; B = t; }
+    const len = a => { const c = [0]; for (let i = 1; i < a.length; i++) c.push(c[i - 1] + Math.hypot(a[i][0] - a[i - 1][0], a[i][1] - a[i - 1][1])); return c; };
+    return { front: A, back: B, fl: len(A), bl: len(B) };
+  }
+  function along(arc, cum, t) {   // the point a fraction t along an arc
+    const L = cum[cum.length - 1] * Math.max(0, Math.min(1, t));
+    let k = 1; while (k < cum.length - 1 && cum[k] < L) k++;
+    const f = (L - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1);
+    return [arc[k - 1][0] + f * (arc[k][0] - arc[k - 1][0]), arc[k - 1][1] + f * (arc[k][1] - arc[k - 1][1])];
+  }
+  // sections every `step` from yLo to yHi; each inflated by `clear`, then widened if its front arc is shorter than the
+  // panel's own width there (so the cloth starts at its natural size, not squeezed)
+  function sectionTable(field, yLo, yHi, step, W, clear, opts) {
+    const rows = [], ys = []; for (let y = yLo; y <= yHi + 1e-9; y += step) ys.push(y);
+    const secs = sectionsDown(field, ys, opts);
+    for (let k = 0; k < ys.length; k++) { const y = ys[k];
+      const h = secs[k]; if (!h || h.length < 3) { rows.push(null); continue; }
+      let inf = inflate(h, clear), a = arcs(inf.pts, inf.cz);
+      const need = 2 * W(y), have = Math.min(a.fl[a.fl.length - 1], a.bl[a.bl.length - 1]);
+      // more cloth than the body's girth: it stands out in front and behind, not out at the sides (where the hands hang)
+      if (have < need) { const base = inf.pts; let f = 1;
+        for (let it = 0; it < 40 && Math.min(a.fl[a.fl.length - 1], a.bl[a.bl.length - 1]) < need; it++) { f *= 1 + 0.5 * (need / Math.min(a.fl[a.fl.length - 1], a.bl[a.bl.length - 1]) - 1);
+          const pts = base.map(p => [p[0], inf.cz + (p[1] - inf.cz) * f]); a = arcs(pts, inf.cz); } }
+      rows.push({ y, a, cx: inf.cx, cz: inf.cz });
+    }
+    // fill gaps from the nearest row
+    for (let i = 0; i < rows.length; i++) if (!rows[i]) { for (let d = 1; d < rows.length; d++) { if (rows[i - d]) { rows[i] = rows[i - d]; break; } if (rows[i + d]) { rows[i] = rows[i + d]; break; } } }
+    if (!rows.some(Boolean)) throw new Error("no body found between the hem and the chest");
+    return { rows, yLo, step };
+  }
+
+  // ---------- putting the panels round the body ----------
+  // Below `yRef` each point goes to its fraction across the panel along the section's front (or back) arc at its height.
+  // Above it, toward the shoulder seam, the arc at yRef is drawn in to the seam's own line (front and back meet on it).
+  function place(mesh, o, tab, opts) {
+    const n = mesh.n, P = new Float32Array(n * 3), uv = mesh.uv, W = o.W, top = opts.top, yRef = opts.yRef;
+    const row = y => tab.rows[Math.max(0, Math.min(tab.rows.length - 1, Math.round((y - tab.yLo) / tab.step)))];
+    const topY = x => { if (x <= top[0][0]) return top[0][1]; for (let k = 1; k < top.length; k++) if (x <= top[k][0]) { const t = (x - top[k - 1][0]) / (top[k][0] - top[k - 1][0]); return top[k - 1][1] + t * (top[k][1] - top[k - 1][1]); } return top[top.length - 1][1]; };
+    const ridgeZ = opts.ridgeZ;
+    for (let i = 0; i < n; i++) {
+      const x = uv[i * 2], y = uv[i * 2 + 1], sd = mesh.side[i], r = row(Math.min(y, yRef)), w = W(Math.min(y, yRef));
+      const t = (x + w) / (2 * w), arc = sd >= 0 ? r.a.front : r.a.back, cum = sd >= 0 ? r.a.fl : r.a.bl;
+      let p = along(arc, cum, t);
+      if (t > 1 || t < 0) { const end = t > 1 ? arc[arc.length - 1] : arc[0]; p = [end[0] + (t > 1 ? 1 : -1) * Math.abs(t > 1 ? t - 1 : t) * 2 * w, end[1]]; }
+      let X = p[0], Z = p[1], Y = y;
+      if (y > yRef) {
+        const ty = topY(x), f = Math.max(0, Math.min(1, (ty - y) / Math.max(1e-6, ty - yRef))), s = f * f * (3 - 2 * f);
+        // at the seam line: the flat x, on the ridge; at yRef: the arc
+        X = x + (X - x) * s; Z = ridgeZ + (Z - ridgeZ) * s; Y = y + (opts.lift || 0) * (1 - s);   // lifted a little: it drops onto the shoulders
+      }
+      // out of the body the panel's own way: the front forward, the back backward, a seam point upward (never sideways
+      // along the skin's slope, which splits neighbours apart)
+      P[i * 3] = X; P[i * 3 + 1] = Y; P[i * 3 + 2] = Z;
+    }
+    // out of the body the panel's own way: the front forward, the back backward, a seam point upward (never along the skin's
+    // slope, which splits neighbours apart). Each point's push is spread to its neighbours (fading 10% a step) so the panel
+    // moves out as a sheet rather than tearing between points that were inside and points that were not
+    if (opts.field && BRK !== "placeout") {
+      const sm = [0, 0, 0, 0], step = opts.clear * 0.25, need = new Float32Array(n);
+      for (let i = 0; i < n; i++) { const sd = mesh.side[i]; let X = P[i * 3], Y = P[i * 3 + 1], Z = P[i * 3 + 2], k = 0;
+        if (sd === 0 && (mesh.kind[i] === "side" || mesh.kind[i] === "underarm")) continue;   // a side seam stands out at the side: only a hand can be there, and the cloth will slide off it
+        for (; k < 200 && opts.field.sample(X, Y, Z, sm) && sm[0] < opts.clear; k++) { if (sd > 0) Z += step; else if (sd < 0) Z -= step; else Y += step; }
+        need[i] = k * step; }
+      const nb = Array.from({ length: n }, () => []), T = mesh.T;
+      for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k], b = T[t + (k + 1) % 3]; if (mesh.side[a] === mesh.side[b]) { nb[a].push(b); nb[b].push(a); } }
+      for (let it = 0; it < 40; it++) { let ch = false; for (let i = 0; i < n; i++) for (const j of nb[i]) { const v = need[j] - 0.3 * opts.clear; if (v > need[i]) { need[i] = v; ch = true; } } if (!ch) break; }
+      for (let i = 0; i < n; i++) { const sd = mesh.side[i]; if (sd > 0) P[i * 3 + 2] += need[i]; else if (sd < 0) P[i * 3 + 2] -= need[i]; else P[i * 3 + 1] += need[i]; }
+      // a point the spread pushed into a limb (the back of a cap that started in front of the arm) goes on through it
+      for (let i = 0; i < n; i++) { const sd = mesh.side[i]; if (!sd || !need[i]) continue;
+        for (let k = 0; k < 200 && opts.field.sample(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], sm) && sm[0] < 0; k++) P[i * 3 + 2] += sd * step; }
+    }
+    return P;
+  }
+
+  // ---------- rest lengths from the flat panels ----------
+  // Every edge's length is its length on the flat panel. A bend (the two far corners of a pair of triangles) is measured with
+  // the pair unfolded flat about their shared edge (across a seam, the back triangle is turned over onto the front's side).
+  function flatRest(cloth, mesh) {
+    const uv = mesh.uv, E = cloth.E, B = cloth.B, nE = cloth.L.length - (cloth.nTies || 0);
+    for (let e = 0; e < nE; e++) { const a = E[e * 2], b = E[e * 2 + 1]; cloth.L[e] = Math.hypot(uv[a * 2] - uv[b * 2], uv[a * 2 + 1] - uv[b * 2 + 1]); }
+    // which edge each bend crosses: find the shared pair of the two far corners
+    const T = mesh.T, tri = new Map();
+    for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k], b = T[t + (k + 1) % 3], c = T[t + (k + 2) % 3], key = a < b ? a * mesh.n + b : b * mesh.n + a; const l = tri.get(key); if (l) l.push(c); else tri.set(key, [c]); }
+    const cOf = new Map(); for (const [key, l] of tri) if (l.length === 2) { const a = Math.floor(key / mesh.n), b = key % mesh.n; cOf.set(l[0] < l[1] ? l[0] * mesh.n + l[1] : l[1] * mesh.n + l[0], [a, b]); }
+    for (let k = 0; k < cloth.BL.length; k++) {
+      const c = B[k * 2], d = B[k * 2 + 1], ab = cOf.get(c < d ? c * mesh.n + d : d * mesh.n + c); if (!ab) continue;
+      const [a, b] = ab, ax = uv[a * 2], ay = uv[a * 2 + 1], ex = uv[b * 2] - ax, ey = uv[b * 2 + 1] - ay, el = Math.hypot(ex, ey) || 1, ux = ex / el, uy = ey / el;
+      const lc = [(uv[c * 2] - ax) * ux + (uv[c * 2 + 1] - ay) * uy, (uv[c * 2] - ax) * -uy + (uv[c * 2 + 1] - ay) * ux];
+      const ld = [(uv[d * 2] - ax) * ux + (uv[d * 2 + 1] - ay) * uy, (uv[d * 2] - ax) * -uy + (uv[d * 2 + 1] - ay) * ux];
+      const dy = Math.sign(lc[1]) === Math.sign(ld[1]) ? -ld[1] : ld[1];   // unfolded: on the other side of the edge
+      cloth.BL[k] = Math.hypot(lc[0] - ld[0], lc[1] - dy);
+    }
+  }
+
+  // ---------- the belt ----------
+  // Inside the belt's band the cloth is drawn in to the skin (closing over `secs` to `gap` off it), and the edges there may
+  // shorten freely (the extra cloth gathers instead of fighting the belt).
+  function beltBand(cloth, y0, y1) {   // which edges and bends are in the band now (they may shorten freely: the cloth bunches)
+    const n = cloth.n, inBand = new Uint8Array(n);
+    for (let i = 0; i < n; i++) { const y = cloth.x[i * 3 + 1]; if (y >= y0 - 0.01 && y <= y1 + 0.01) inBand[i] = 1; }
+    const slack = cloth.slack || (cloth.slack = new Uint8Array(cloth.L.length)), slackB = cloth.slackB || (cloth.slackB = new Uint8Array(cloth.BL.length));
+    for (let e = 0; e < cloth.L.length; e++) slack[e] = inBand[cloth.E[e * 2]] || inBand[cloth.E[e * 2 + 1]] ? 1 : 0;
+    for (let b = 0; b < cloth.BL.length; b++) slackB[b] = inBand[cloth.B[b * 2]] || inBand[cloth.B[b * 2 + 1]] ? 1 : 0;
+    if (cloth.IB) { const IB = cloth.IB, off = cloth.Ioff; for (let b = 0; b < off.length; b++) off[b] = inBand[IB[b * 4]] || inBand[IB[b * 4 + 1]] || inBand[IB[b * 4 + 2]] || inBand[IB[b * 4 + 3]] ? 1 : 0; }
+    return { inBand, slack, slackB };
+  }
+
+  // the belt as a ring: the body's section at the belt (its hull, `by` out from the skin); a point in the band outside the
+  // ring is drawn onto it (across the body only, never up or down), so the cloth gathers round the waist under it
+  // rings every 5 mm through the band (the hips widen under a low belt), each the body's hull at that height
+  function beltRing(field, y0, y1, opts) { const rows = []; for (let y = y0 - 0.01; y <= y1 + 0.01 + 1e-9; y += 0.005) rows.push(sectionAt(field, y, opts)); return { y0: y0 - 0.01, rows, band: [y0, y1] }; }
+  function cinchRing(cloth, band, belt, by, fold) {   // fold: how far past the ring a fold may stand (so folds run on under the belt)
+    if (BRK === "beltband") return 0;
+    const x = cloth.x, cache = belt._c && belt._by === by ? belt._c : (belt._by = by, belt._c = belt.rows.map(h => h ? inflate(h, by).pts : null)); let moved = 0;
+    for (let i = 0; i < cloth.n; i++) { const j = i * 3, py = x[j + 1]; if (py < belt.band[0] || py > belt.band[1]) continue;
+      const ring = cache[Math.max(0, Math.min(cache.length - 1, Math.round((py - belt.y0) / 0.005)))]; if (!ring) continue; const px = x[j], pz = x[j + 2];
+      if (inPoly(px, pz, ring)) continue;
+      const F = BRK === "beltflat" ? 0 : (fold || 0);
+      let best = Infinity, bx = px, bz = pz;
+      for (let k = 0; k < ring.length; k++) { const a = ring[k], b = ring[(k + 1) % ring.length], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2)) : 0, qx = a[0] + t * dx, qz = a[1] + t * dz, d = (px - qx) ** 2 + (pz - qz) ** 2; if (d < best) { best = d; bx = qx; bz = qz; } }
+      const ex = Math.sqrt(best); if (ex <= F) continue; const f = F / ex; x[j] = bx + (px - bx) * f; x[j + 2] = bz + (pz - bz) * f; moved++; }
+    return moved;
+  }
+  function cinch(cloth, field, band, target, k) {
+    const x = cloth.x, s = [0, 0, 0, 0];
+    for (let i = 0; i < cloth.n; i++) { if (!band.inBand[i]) continue; const j = i * 3;
+      if (!field.sample(x[j], x[j + 1], x[j + 2], s)) continue;
+      if (s[0] > target) { const m = (s[0] - target) * k; x[j] -= s[1] * m; x[j + 1] -= s[2] * m * 0.2; x[j + 2] -= s[3] * m; } }
+  }
+
+  // ---------- measures for the checks ----------
+  function strain(cloth) {   // per edge: placed length over flat length, minus one (stretch only counts outside the belt)
+    const out = [], x = cloth.x, nE = cloth.L.length - (cloth.nTies || 0);
+    for (let e = 0; e < nE; e++) { const a = cloth.E[e * 2], b = cloth.E[e * 2 + 1]; out.push(Math.hypot(x[a * 3] - x[b * 3], x[a * 3 + 1] - x[b * 3 + 1], x[a * 3 + 2] - x[b * 3 + 2]) / cloth.L[e] - 1); }
+    return out;
+  }
+  function openLoops(T, n) {   // count the loops of open edges (each edge used by one triangle)
+    const cnt = new Map();
+    for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k], b = T[t + (k + 1) % 3], key = a < b ? a * n + b : b * n + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
+    const adj = new Map(); let bad = 0;
+    for (const [key, c] of cnt) { if (c > 2) bad++; if (c !== 1) continue; const a = Math.floor(key / n), b = key % n; (adj.get(a) || adj.set(a, []).get(a)).push(b); (adj.get(b) || adj.set(b, []).get(b)).push(a); }
+    const seen = new Set(); let loops = 0;
+    for (const v of adj.keys()) { if (seen.has(v)) continue; loops++; const q = [v]; seen.add(v); while (q.length) { const a = q.pop(); for (const b of adj.get(a)) if (!seen.has(b)) { seen.add(b); q.push(b); } } }
+    return { loops, over: bad };
+  }
+
+  // flat strain of a placed or hung garment: each edge's length over its length on the flat panel, minus one
+  function flatStrain(x, mesh, skip) {
+    const out = [], T = mesh.T, uv = mesh.uv, seen = new Set();
+    for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k], b = T[t + (k + 1) % 3], key = a < b ? a * mesh.n + b : b * mesh.n + a; if (seen.has(key)) continue; seen.add(key);
+      if (skip && (skip[a] || skip[b])) continue;
+      const L = Math.hypot(uv[a * 2] - uv[b * 2], uv[a * 2 + 1] - uv[b * 2 + 1]); out.push(Math.hypot(x[a * 3] - x[b * 3], x[a * 3 + 1] - x[b * 3 + 1], x[a * 3 + 2] - x[b * 3 + 2]) / L - 1); }
+    return out;
+  }
+
+  // cloth through cloth: how many edges pass through a triangle they are not part of (0 for a garment that never crosses
+  // itself)
+  function selfCrossings(x, T, list) {   // (list: gets the middle of each crossing edge)
+    const nT = T.length / 3; let me = 0; for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) { const a = T[t * 3 + k] * 3, b = T[t * 3 + (k + 1) % 3] * 3; me += Math.hypot(x[a] - x[b], x[a + 1] - x[b + 1], x[a + 2] - x[b + 2]); }
+    const cs = 2 * me / (nT * 3), grid = new Map(), key = (i, j, k) => i + "," + j + "," + k;
+    for (let t = 0; t < nT; t++) { const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      const lo = [0, 1, 2].map(d => Math.floor(Math.min(x[a + d], x[b + d], x[c + d]) / cs)), hi = [0, 1, 2].map(d => Math.floor(Math.max(x[a + d], x[b + d], x[c + d]) / cs));
+      for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const kk = key(i, j, k); let l = grid.get(kk); if (!l) grid.set(kk, l = []); l.push(t); } }
+    const seen = new Set(); let hits = 0;
+    for (let t = 0; t < nT; t++) for (let e = 0; e < 3; e++) { const p = T[t * 3 + e], q = T[t * 3 + (e + 1) % 3], ek = p < q ? p + "_" + q : q + "_" + p; if (seen.has(ek)) continue; seen.add(ek);
+      const P = p * 3, Q = q * 3, lo = [0, 1, 2].map(d => Math.floor(Math.min(x[P + d], x[Q + d]) / cs)), hi = [0, 1, 2].map(d => Math.floor(Math.max(x[P + d], x[Q + d]) / cs)), done = new Set();
+      for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const l = grid.get(key(i, j, k)); if (!l) continue;
+        for (const u of l) { if (done.has(u)) continue; done.add(u); const A = T[u * 3], B = T[u * 3 + 1], C = T[u * 3 + 2]; if (A === p || A === q || B === p || B === q || C === p || C === q) continue;
+          if (segTri(x, P, Q, A * 3, B * 3, C * 3)) { hits++; if (list) list.push([(x[P] + x[Q]) / 2, (x[P + 1] + x[Q + 1]) / 2, (x[P + 2] + x[Q + 2]) / 2, p, q, A, B, C]); break; } } } }
+    return hits;
+  }
+  function segTri(x, P, Q, A, B, C) {   // does segment PQ pass through triangle ABC (Moller-Trumbore, strictly inside)
+    const dx = x[Q] - x[P], dy = x[Q + 1] - x[P + 1], dz = x[Q + 2] - x[P + 2], e1x = x[B] - x[A], e1y = x[B + 1] - x[A + 1], e1z = x[B + 2] - x[A + 2], e2x = x[C] - x[A], e2y = x[C + 1] - x[A + 1], e2z = x[C + 2] - x[A + 2];
+    const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x, det = e1x * px + e1y * py + e1z * pz; if (Math.abs(det) < 1e-14) return false;
+    const inv = 1 / det, tx = x[P] - x[A], ty = x[P + 1] - x[A + 1], tz = x[P + 2] - x[A + 2], uu = (tx * px + ty * py + tz * pz) * inv; if (uu <= 0 || uu >= 1) return false;
+    const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x, vv = (dx * qx + dy * qy + dz * qz) * inv; if (vv <= 0 || uu + vv >= 1) return false;
+    const tt = (e2x * qx + e2y * qy + e2z * qz) * inv; return tt > 0 && tt < 1;
+  }
+
+  // ---------- the legs as one column (for a skirt) ----------
+  // A skirt spans the legs; it never goes between them. Below the crotch each height has the convex hull of both legs'
+  // section; a skirt point inside it is moved out to its edge, across the body only (never up or down) and with no grip,
+  // so the hem rests on the legs as on one column and slides freely instead of falling into the gap between the knees and
+  // catching there. Above the crotch the body is one piece and nothing is needed. Returns null when the legs never part.
+  function legHull(field, y0, y1, step, opts) {
+    const rows = [], ys = []; let crotch = null; for (let y = y0; y <= y1 + 1e-9; y += step) ys.push(y);
+    const secs = sectionsDown(field, ys, Object.assign({ parts: true }, opts));
+    for (let k = 0; k < ys.length; k++) { const y = ys[k], sec = secs[k]; rows.push(sec);
+      if (sec && sec.parts < 2 && y > y0 + 4 * step && crotch === null && !(opts.crotch > y)) crotch = y; }   // (opts.crotch: known from the body's landmarks)
+    if (crotch === null) return null;
+    const n = Math.round((crotch - y0) / step); return { y0, step, rows: rows.slice(0, n).map(h => h ? h.hull : null), top: crotch };
+  }
+  function keepOffLegs(cloth, legs, gap) {
+    if (!legs || BRK === "legcolumn") return 0;
+    const x = cloth.x, R = legs.rows; let moved = 0;
+    for (let i = 0; i < cloth.n; i++) { const j = i * 3, py = x[j + 1]; if (py >= legs.top || py < legs.y0) continue;
+      const ring = R[Math.min(R.length - 1, Math.round((py - legs.y0) / legs.step))]; if (!ring) continue; const px = x[j], pz = x[j + 2];
+      if (!inPoly(px, pz, ring)) continue;
+      let best = Infinity, bx = px, bz = pz, ex = 0, ez = 0;
+      for (let k = 0; k < ring.length; k++) { const a = ring[k], b = ring[(k + 1) % ring.length], dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz, t = l2 ? Math.max(0, Math.min(1, ((px - a[0]) * dx + (pz - a[1]) * dz) / l2)) : 0, qx = a[0] + t * dx, qz = a[1] + t * dz, d = (px - qx) ** 2 + (pz - qz) ** 2;
+        if (d < best) { best = d; bx = qx; bz = qz; const l = Math.sqrt(l2) || 1; ex = dz / l; ez = -dx / l; } }
+      // the hull runs counter-clockwise in (x, z), so (dz, -dx) points out of it
+      x[j] = bx + ex * gap; x[j + 2] = bz + ez * gap; cloth.prev[j] = x[j]; cloth.prev[j + 2] = x[j + 2]; moved++; }
+    return moved;
+  }
+
+  // ---------- reading a cut garment (Stage 3) ----------
+  // Every number comes from slices: the garment's own points cut into bands, and the body's inside cells cut the same way.
+  // Lumps, inner shells, holes, fringe and the strip where a belt was cut out do not move a hull or a median.
+
+  // the body's parts in one horizontal slice: [{ n: cells, cx, cz, lx, hx, pts: [[x,z]...] }], biggest first
+  function sliceParts(field, y, g) {
+    const lo = field.lo, s = [0, 0, 0, 0], x0 = lo[0], z0 = lo[2], nx = Math.floor(field.nx * field.cs / g), nz = Math.floor(field.nz * field.cs / g), ins = new Uint8Array(nx * nz);
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (field.sample(x0 + i * g, y, z0 + k * g, s) && s[0] < 0) ins[i * nz + k] = 1;
+    const lab = new Int32Array(nx * nz).fill(-1), parts = [];
+    for (let c = 0; c < nx * nz; c++) if (ins[c] && lab[c] < 0) {
+      const q = [c], pts = []; lab[c] = parts.length; let sx = 0, sz = 0, lx = Infinity, hx = -Infinity;
+      while (q.length) { const a = q.pop(), i = (a / nz) | 0, k = a % nz, x = x0 + i * g, z = z0 + k * g; pts.push([x, z]); sx += x; sz += z; lx = Math.min(lx, x); hx = Math.max(hx, x);
+        for (const [di, dk] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const I = i + di, K = k + dk; if (I < 0 || K < 0 || I >= nx || K >= nz) continue; const b = I * nz + K; if (ins[b] && lab[b] < 0) { lab[b] = parts.length; q.push(b); } } }
+      parts.push({ n: pts.length, cx: sx / pts.length, cz: sz / pts.length, lx, hx, pts });
+    }
+    return parts.sort((a, b) => b.n - a.n);
+  }
+  // landmarks from the body's slices: crotch (the legs join), armpit (the arms join the trunk), shoulder top, neck, and
+  // the trunk's middle and half-width at each height
+  function bodyLandmarks(field, u, P) {
+    let hy = -Infinity, ly = Infinity; for (let i = 1; i < P.length; i += 3) { hy = Math.max(hy, P[i]); ly = Math.min(ly, P[i]); }
+    const H = hy - ly, g = 0.0065 * u, step = 0.005 * u, rows = [];
+    for (let y = ly + 0.3 * H; y < hy - 0.02 * H; y += step) { const ps = sliceParts(field, y, g); rows.push({ y, ps }); }
+    const big = r => r.ps.length ? r.ps[0] : null;
+    let crotch = null, armpit = null, armsSeen = false;
+    for (const r of rows) { const b = big(r); if (!b) continue; const legs = r.ps.filter(p => p.n >= 0.25 * b.n).length;
+      if (crotch === null) { if (legs === 1 && r.y > ly + 0.35 * H) crotch = r.y; continue; }
+      const arms = r.ps.filter(p => p !== b && p.n >= 0.03 * b.n && p.n >= 30).length;
+      if (arms >= 2) armsSeen = true; else if (armsSeen && arms === 0 && r.y > crotch + 0.15 * H) { armpit = r.y; break; } }
+    if (crotch === null || armpit === null) throw new Error("the body's legs or arms could not be found (crotch " + crotch + ", armpit " + armpit + ")");
+    const at = y => rows[Math.max(0, Math.min(rows.length - 1, Math.round((y - rows[0].y) / step)))];
+    const half = y => { const b = big(at(y)); return b ? (b.hx - b.lx) / 2 : 0; }, mid = y => { const b = big(at(y)); return b ? [b.cx, b.cz] : [0, 0]; };
+    const wA = half(armpit + 0.01 * H); let shoulder = armpit; for (const r of rows) if (r.y > armpit && half(r.y) >= 0.7 * wA) shoulder = r.y;
+    let neck = shoulder, nw = Infinity; for (const r of rows) if (r.y > shoulder && r.y < shoulder + 0.1 * H) { const w = half(r.y); if (w < nw) { nw = w; neck = r.y; } }
+    return { ly, hy, H, crotch, armpit, shoulder, neck, neckHalf: nw, rows, at, half, mid, step };
+  }
+  // the trunk's or an arm's: which body part a point at height y is nearest to (below the armpit, the arms are parts of
+  // their own; above it, a point further out than the trunk at the armpit is over the arm)
+  function onArm(L, x, y, z) {
+    if (y >= L.armpit) { const m = L.mid(L.armpit - 0.02 * L.H); return Math.abs(x - m[0]) > L.half(L.armpit - 0.02 * L.H) + 0.02 * L.H; }
+    if (y <= L.crotch) return false;
+    const r = L.at(y); if (!r.ps.length) return false; let best = Infinity, bi = 0;
+    for (let k = 0; k < Math.min(r.ps.length, 6); k++) { const p = r.ps[k]; if (k && p.n < 30) continue; const d = Math.hypot(x - p.cx, z - p.cz) - Math.sqrt(p.n) * 0.3 * (r.ps[0].pts.length ? 1 : 1) * 0; if (d < best) { best = d; bi = k; } }
+    return bi !== 0;
+  }
+  function perim(h) { let s = 0; for (let i = 0; i < h.length; i++) { const a = h[i], b = h[(i + 1) % h.length]; s += Math.hypot(a[0] - b[0], a[1] - b[1]); } return s; }
+  // a band of an extra piece that goes all the way round the trunk (a belt or sash): [y0, y1] or null
+  function readBelt(L, pieces) {
+    // per direction round the trunk (36), the middle height of the piece's points near the trunk between crotch and armpit,
+    // and how tall it is there; a piece seen in at least 27 directions goes round the body: the band is the median middle
+    // plus and minus half the median height (a tilted belt reads as its mean height)
+    let best = null;
+    for (const P of pieces) { const ys = Array.from({ length: 36 }, () => []);
+      for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; if (y < L.crotch || y > L.armpit) continue; const m = L.mid(y), dx = P[i] - m[0], dz = P[i + 2] - m[1];
+        if (Math.hypot(dx, dz) > L.half(y) + 0.06 * L.H) continue; ys[Math.min(35, Math.floor((Math.atan2(dz, dx) + Math.PI) / (2 * Math.PI) * 36))].push(y); }
+      const mids = [], tall = [];
+      for (const a of ys) { if (a.length < 3) continue; a.sort((p, q) => p - q); const q = f => a[Math.floor(f * (a.length - 1))]; mids.push(q(0.5)); tall.push(q(0.9) - q(0.1)); }
+      if (mids.length < 27) continue; mids.sort((a, b) => a - b); tall.sort((a, b) => a - b);
+      if (BRK === "beltmedian") { const all = [].concat(...ys).sort((p, q) => p - q); mids.length = 0; mids.push(all[0], all[all.length - 1]); tall.length = 0; tall.push(all[all.length - 1] - all[0]); }
+      const c = mids[mids.length >> 1], w = Math.max(0.02 * L.H, Math.min(0.06 * L.H, tall[tall.length >> 1])), band = [c - w / 2, c + w / 2];
+      if (!best || mids.length > best.n) best = { band, n: mids.length }; }
+    return best ? best.band : null;
+  }
+  // read a tunic-family garment: body { P, T } and its field, the garment's points, other pieces (belt candidates).
+  // Returns { m: the pattern's numbers, yRef, belt, type, L, readings }
+  // the scale sensor: the cut was made on the generator's own figure, which may be slimmer, shorter or longer in the body than
+  // the body the new garment is for. Both are measured the same way (floor, armpit, neck; the trunk's width at the armpit)
+  // and the garment's points (and the other pieces) are carried from the one to the other: heights piece by piece between
+  // those marks, widths about the trunk's middle by the ratio of the two trunks. Returns the moved copies and what it found.
+  // the trunk's girth at height y: the hull of the biggest piece of the body's slice there (arms and hands are pieces of
+  // their own; a body section can take in a hand hanging close to the side, which made the cut's ease read under 1)
+  function trunkGirth(L, y) { const r = L.at(y), b = r && r.ps.length ? r.ps[0] : null; return b && b.pts.length >= 12 ? perim(hull2(b.pts)) : null; }
+  function warpToBody(srcL, L, pts) {
+    const ks = [[srcL.ly, L.ly], [srcL.armpit, L.armpit], [srcL.neck, L.neck]], r = L.half(L.armpit + 0.01 * L.H) / (srcL.half(srcL.armpit + 0.01 * srcL.H) || 1);
+    const mapY = y => { if (y <= ks[0][0]) return ks[0][1] + (y - ks[0][0]); for (let k = 1; k < ks.length; k++) if (y <= ks[k][0]) { const t = (y - ks[k - 1][0]) / (ks[k][0] - ks[k - 1][0]); return ks[k - 1][1] + t * (ks[k][1] - ks[k - 1][1]); } return ks[2][1] + (y - ks[2][0]); };
+    // (one middle for every height, the trunk's at the chest: lower down the biggest slice may be one leg, not the trunk)
+    const cS = srcL.mid(srcL.armpit - 0.12 * srcL.H), cD = L.mid(L.armpit - 0.12 * L.H);
+    const out = pts.map(P => { const Q = new Float32Array(P.length); for (let i = 0; i < P.length; i += 3) { const y = P[i + 1], y2 = mapY(y), ms = cS, md = cD;
+      Q[i] = md[0] + (P[i] - ms[0]) * r; Q[i + 1] = y2; Q[i + 2] = md[1] + (P[i + 2] - ms[1]) * r; } return Q; });
+    return { pts: out, ratio: r, heights: ks };
+  }
+  // grading: a pattern read once on the figure's own body (rdRef) carried to another body (rd: the same cut read there): each
+  // read height keeps the width it has on the figure's body, times how much bigger or smaller the new body's trunk is at
+  // the same height (chest, waist, hip; the hem keeps its flare over the hip), never under the body plus 8%, the way a
+  // pattern is graded from size to size. (The scale sensor alone carries every height by the chest's ratio: a heavy body
+  // got far more cloth at the hips than the cut, which the belt gathered into folds through each other; break grade)
+  function gradeSides(rdRef, rd) {
+    if (BRK === "grade") return rd.m;
+    const T0 = rdRef.readings.tapes || [], T1 = rd.readings.tapes || [], Lr = rdRef.L, L = rd.L, w0 = y => { const s = rdRef.m.sides; if (y >= s[0][0]) return s[0][1]; for (let k = 1; k < s.length; k++) if (y >= s[k][0]) { const t = (y - s[k][0]) / (s[k - 1][0] - s[k][0]); return s[k][1] + t * (s[k - 1][1] - s[k][1]); } return s[s.length - 1][1]; };
+    let hipR = null; const sides = rd.m.sides.map(([y, w]) => { const t1 = T1.find(q => Math.abs(q[0] - y) < 1e-6); if (!t1) return [y, w]; const t0 = T0.find(q => q[3] === t1[3]); if (!t0) return [y, w];
+      if (t1[3] === "hem") return [y, hipR ? Math.max(w0(t0[0]) * hipR, 1.08 * t1[2] / 4) : w];
+      const g0 = trunkGirth(Lr, t0[0]), g1 = trunkGirth(L, t1[0]); if (!g0 || !g1) return [y, w];
+      const r = g1 / g0; if (t1[3] === "hip") hipR = r; return [y, Math.max(w0(t0[0]) * r, 1.08 * t1[2] / 4)]; });
+    rd.readings.graded = sides.map((q, k) => [q[0], rd.m.sides[k][1], q[1]]);
+    return Object.assign({}, rd.m, { sides });
+  }
+
+  // the whole pattern carried from the figure's own body to another, the way a size chart grades one garment: heights between
+  // the body's marks (floor, crotch, armpit, shoulder, neck), widths at each height by the two trunks' girths there, the neck
+  // and shoulder line by the shoulders' widths. The cut's style (one shoulder or two, the opening) is kept as read on its own
+  // body (read on a small body through the warp, a strap could pass for a second shoulder; break gradefull)
+  function gradePattern(rdRef, rd) {
+    if (BRK === "gradefull") return gradeSides(rdRef, rd);
+    const A = rdRef.L, B = rd.L, mk = L => [L.ly, L.crotch, L.armpit, L.shoulder, L.neck, L.ly + L.H];
+    const a = mk(A), b = mk(B), Y = y => { let k = 0; while (k < a.length - 2 && y > a[k + 1]) k++; const t = (y - a[k]) / ((a[k + 1] - a[k]) || 1); return b[k] + t * (b[k + 1] - b[k]); };
+    const wa = A.half(A.armpit + 0.01 * A.H), wb = B.half(B.armpit + 0.01 * B.H), sx = wb / wa;
+    const m0 = rdRef.m, m = JSON.parse(JSON.stringify(m0));
+    let hipR = null;
+    m.sides = m0.sides.map(([y, w]) => { const y2 = Y(y), g0 = trunkGirth(A, Math.max(y, A.crotch + 0.02 * A.H)), g1 = trunkGirth(B, Math.max(y2, B.crotch + 0.02 * B.H)); const r = g0 && g1 ? g1 / g0 : sx; return [y2, w * r]; });
+    m.hemY = Y(m0.hemY); m.armholeY = Y(m0.armholeY);
+    m.top = m0.top.map(([x, y]) => [x * sx, Y(y)]);
+    if (m0.neckDepth) m.neckDepth = m0.neckDepth * B.H / A.H;
+    if (m0.oneShoulder) m.oneShoulder = { y: Y(m0.oneShoulder.y), neckCtl: [m0.oneShoulder.neckCtl[0] * sx, Y(m0.oneShoulder.neckCtl[1])] };
+    if (m0.armholeCtl) m.armholeCtl = [m0.armholeCtl[0] * sx, Y(m0.armholeCtl[1])];
+    if (m0.sleeve) m.sleeve = { width: m0.sleeve.width * sx };
+    // the neck still passes the new body's head with room (the shoulder ratio alone made a child's neck too tight; break gradeneck)
+    if (BRK !== "gradeneck" && B.neckHalf && m.top.length) { const nmin = B.neckHalf + 0.025 * B.H; if (m.top[0][0] < nmin) { const d = nmin - m.top[0][0], span = (m.top[m.top.length - 1][0] - m.top[0][0]) || 1, x0 = m.top[0][0];
+      m.top = m.top.map(([x, y]) => [x + d * Math.max(0, 1 - (x - x0) / span), y]); } }
+    // never under the new body plus 8% at a read height
+    for (const q of m.sides) { const g = trunkGirth(B, Math.max(q[0], B.crotch + 0.02 * B.H)); if (g) q[1] = Math.max(q[1], 1.08 * g / 4); }
+    return m;
+  }
+  function readTunic(field, u, bodyP, G, extras, opts) {
+    const L = bodyLandmarks(field, u, bodyP), H = L.H;
+    let scale = null;
+    if (opts && opts.source && BRK !== "scalesensor") { const sL = bodyLandmarks(opts.source.field, u, opts.source.P), w = warpToBody(sL, L, [G].concat(extras || []));
+      G = w.pts[0]; extras = w.pts.slice(1); scale = { widthRatio: w.ratio, heights: w.heights }; }
+    const n = G.length / 3;
+    const arm = new Uint8Array(n); for (let i = 0; i < n; i++) arm[i] = onArm(L, G[i * 3], G[i * 3 + 1], G[i * 3 + 2]) ? 1 : 0;
+    const rd = { notes: [] };
+    // hem: per direction round the trunk (72), the lowest garment point; the hem is their median (tassel ends included)
+    const mh = L.mid(L.crotch + 0.05 * H), low = new Float64Array(72).fill(Infinity);
+    for (let i = 0; i < n; i++) { if (arm[i] || G[i * 3 + 1] > L.armpit) continue; const a = Math.atan2(G[i * 3 + 2] - mh[1], G[i * 3] - mh[0]), k = Math.min(71, Math.floor((a + Math.PI) / (2 * Math.PI) * 72)); low[k] = Math.min(low[k], G[i * 3 + 1]); }
+    const lows = Array.from(low).filter(isFinite).sort((a, b) => a - b); if (lows.length < 36) throw new Error("the garment does not go round the trunk");
+    const hemY = BRK === "hemmedian" ? lows[0] : lows[lows.length >> 1]; rd.hemLowest = lows[0];   // (break hemmedian: the lowest point, a tassel's end)
+    // girths: the hull of the garment's trunk points in a 2 cm band; the panel half-width is a quarter of it (front and back)
+    const girth = y => { const pts = []; for (let i = 0; i < n; i++) if (!arm[i] && Math.abs(G[i * 3 + 1] - y) < 0.01 * u) pts.push([G[i * 3], G[i * 3 + 2]]); return pts.length >= 12 ? perim(hull2(pts)) : null; };
+    // the waist: the trunk's narrowest section between the hip and the chest (where a fitted garment comes in)
+    let waistY = null, wb = Infinity; for (let y = L.crotch + 0.12 * H; y < L.armpit - 0.08 * H; y += 0.01 * u) { const sec = sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }); const p = sec ? perim(sec) : Infinity; if (p < wb) { wb = p; waistY = y; } }
+    const at = [["chest", L.armpit - 0.03 * H], ["hip", L.crotch + 0.06 * H], ["hem", hemY + 0.03 * H]], sides = [];
+    if (waistY !== null && BRK !== "nowaist") at.splice(1, 0, ["waist", waistY]);
+    rd.tapes = [];
+    // never narrower than the body there plus 8% (a one-shoulder top only half-wraps the chest; the panel must still go round)
+    for (const [nm, y] of at) { const gth = girth(y), sec = sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }), bt = sec ? perim(sec) : 0; rd[nm + "Girth"] = gth; rd[nm + "Body"] = bt;
+      if (gth) { sides.push([y, (BRK === "easeclamp" ? gth : Math.max(gth, 1.08 * bt)) / 4]); rd.tapes.push([y, gth, bt, nm]); } }
+    if (sides.length < 2) throw new Error("too few slices of the garment to measure its width");
+    sides.sort((a, b) => b[0] - a[0]);
+    // shoulders: is each covered (garment just over the top of the trunk halfway out to the arm)
+    const mA = L.mid(L.armpit), wA = L.half(L.armpit + 0.01 * H), cover = [0, 0];
+    for (const sd of [1, -1]) { const xs = mA[0] + sd * 0.6 * wA; let topY = -Infinity; for (let i = 0; i < bodyP.length; i += 3) if (Math.abs(bodyP[i] - xs) < 0.01 * u && bodyP[i + 1] < L.neck) topY = Math.max(topY, bodyP[i + 1]);
+      for (let i = 0; i < n; i++) if (Math.abs(G[i * 3] - xs) < 0.015 * u && G[i * 3 + 1] > topY - 0.01 * u && G[i * 3 + 1] < topY + 0.05 * u) cover[sd > 0 ? 0 : 1]++; }
+    // a shoulder bare in the cut but under another piece there (a pelt, a strap: the cutter took that piece off the tunic)
+    // counts as covered: the tunic went on under it
+    const hid = [0, 0]; if (BRK !== "hiddenshoulder") for (const E of extras || []) for (const sd of [1, -1]) { const xs = mA[0] + sd * 0.6 * wA; let topY = -Infinity; for (let i = 0; i < bodyP.length; i += 3) if (Math.abs(bodyP[i] - xs) < 0.01 * u && bodyP[i + 1] < L.neck) topY = Math.max(topY, bodyP[i + 1]);
+      for (let i = 0; i < E.length; i += 3) if (Math.abs(E[i] - xs) < 0.015 * u && E[i + 1] > topY - 0.01 * u && E[i + 1] < topY + 0.08 * u) hid[sd > 0 ? 0 : 1]++; }
+    rd.hidden = hid;
+    const covered = [cover[0] > 10 || hid[0] > 10, cover[1] > 10 || hid[1] > 10];
+    // a two-strap dress asked for (27 Nov: "the dresses aren't togas"): both shoulders covered, the cut's covered side read for both (break toga)
+    // the garment's type is set once and saved with the cut (opts.shoulders "two" | "one"; left out: read from the cut).
+    // Read alone, a two-strap dress whose second strap is thin passes for one shoulder (break toga)
+    const wantType = opts && (opts.shoulders || (opts.twoShoulders ? "two" : null));
+    const guessed = covered[0] && covered[1] ? "two" : "one";
+    if (wantType === "two" && BRK !== "toga") { if (!covered[0] && !covered[1]) covered[0] = true; covered[0] = covered[1] = true; }
+    if (wantType === "one" && covered[0] && covered[1]) covered[1] = false;
+    if (!covered[0] && !covered[1]) throw new Error("neither shoulder is covered: not a tunic (a skirt or a wrap?)");
+    const mirror = !(cover[0] > 10) && cover[1] > 10, S = mirror ? -1 : 1;   // (read the side the garment itself covers, not one hidden under a piece)   // the covered side is +x (mirrored when only the left is)
+    // the shoulder line: per 1 cm out from the middle, the garment's top over the trunk and arm (below the neck)
+    const bodyTop = new Map(), gTop = new Map(), b = x => Math.round((S * (x - mA[0])) / (0.01 * u));
+    for (let i = 0; i < bodyP.length; i += 3) if (bodyP[i + 1] < L.neck && bodyP[i + 1] > L.armpit - 0.1 * H) { const k = b(bodyP[i]); bodyTop.set(k, Math.max(bodyTop.get(k) || -Infinity, bodyP[i + 1])); }
+    for (let i = 0; i < n; i++) if (G[i * 3 + 1] > L.armpit - 0.1 * H) { const k = b(G[i * 3]); gTop.set(k, Math.max(gTop.get(k) || -Infinity, G[i * 3 + 1])); }
+    // from the neck out: it starts where the garment's top first comes within 1 cm of its highest (the neck point) and runs
+    // on while there is garment (gaps of 2 cm at most) to the cap's end
+    let gmax = -Infinity; for (const [k, v] of gTop) if (k >= 0 && k < 80) gmax = Math.max(gmax, v);
+    // (never nearer the middle than the neck's half-width x 1.1: the opening must pass the head)
+    const kMin = Math.ceil(1.1 * L.neckHalf / (0.01 * u));
+    const run = []; let k0 = -1;
+    for (let k = kMin; k < 80; k++) { const gt = gTop.get(k); if (gt !== undefined && gt >= gmax - 0.01 * u) { k0 = k; break; } }
+    if (k0 >= 0) for (let k = k0, miss = 0; k < 80 && miss <= 2; k++) { const gt = gTop.get(k); if (gt === undefined || gt < L.armpit - 0.1 * H) { miss++; continue; }
+      if (run.length && gt < run[run.length - 1][1] - 0.03 * u) break;   // the line drops away: the opening's edge, not the shoulder
+      miss = 0; run.push([k * 0.01 * u, gt]); }
+    // the neck opening must pass the head with room: the neck point at least the neck's half-width + 2.5% of the height out
+    // (a cut that hugs the neck, hung, pulls tight round it; the new garment has no fastening)
+    { const nx = L.neckHalf + 0.025 * H; if (BRK !== "neckease" && run.length > 1 && run[0][0] < nx) { let k = 0; while (k + 1 < run.length && run[k + 1][0] <= nx) k++;
+        const a = run[k], b = run[Math.min(k + 1, run.length - 1)], t = b[0] > a[0] ? (nx - a[0]) / (b[0] - a[0]) : 0; run.splice(0, k + 1, [nx, a[1] + Math.max(0, Math.min(1, t)) * (b[1] - a[1])]); } }
+    const top = []; const want = 6; for (let k = 0; k < want; k++) { const p = run[Math.round(k * (run.length - 1) / (want - 1))]; top.push([p[0], p[1] - 0.004 * u]); }
+    // (a short run picks the same point twice: a zero-length outline edge, which made the cloth blow up on a small body)
+    for (let k = top.length - 1; k > 0; k--) if (BRK !== "topdup" && Math.hypot(top[k][0] - top[k - 1][0], top[k][1] - top[k - 1][1]) < 1e-6 * u) top.splice(k, 1);
+    // where the side is closed: from the armpit down, the first height under which the covered side is covered for 5 cm
+    const sideCov = (y, sd) => { const m = L.mid(Math.min(y, L.armpit - 0.01 * H)); for (let i = 0; i < n; i++) { if (arm[i] || Math.abs(G[i * 3 + 1] - y) > 0.005 * u) continue; const a = Math.atan2(G[i * 3 + 2] - m[1], sd * (G[i * 3] - m[0])); if (Math.abs(a) < 0.35) return true; } return false; };
+    const closedFrom = sd => { for (let y = L.armpit; y > L.crotch; y -= L.step) { let ok = true; for (let d = 0; d < 0.05 * u && ok; d += L.step) ok = sideCov(y - d, sd); if (ok) return y; } return L.crotch; };
+    // (an armhole never closes less than 7% of the height below the armpit: room for the arm to move)
+    const armholeY = BRK === "sideopen" ? L.armpit : Math.min(closedFrom(S), BRK === "armease" ? Infinity : L.armpit - 0.07 * H), yRef = L.armpit - 0.08 * H;
+    const m = { top, sides, hemY, armholeY, mirror: mirror || undefined };
+    // the front's top edge at the middle (the lowest point of a two-shoulder neckline, or the middle of a one-shoulder one)
+    let ym = -Infinity; for (let i = 0; i < n; i++) if (Math.abs(G[i * 3] - mA[0]) < 0.015 * u && G[i * 3 + 2] > mA[1] && G[i * 3 + 1] < L.neck + 0.02 * H) ym = Math.max(ym, G[i * 3 + 1]);
+    rd.neckFrontY = ym;
+    const Wf = y => { const s = sides; if (y >= s[0][0]) return s[0][1]; for (let k = 1; k < s.length; k++) if (y >= s[k][0]) { const t = (y - s[k][0]) / (s[k - 1][0] - s[k][0]); return s[k][1] + t * (s[k - 1][1] - s[k][1]); } return s[s.length - 1][1]; };
+    if (covered[0] && covered[1]) {
+      // two shoulders: the same line both sides (their mean is not taken: the covered +x side is read)
+      m.neckDepth = Math.max(BRK === "neckease" ? 0.01 * u : 0.07 * H, 2 * (top[0][1] - ym));
+      rd.armholeYOther = closedFrom(-S);
+    } else {
+      // one shoulder: the bare side's seam starts at the highest garment point at that side
+      let sy = -Infinity; for (let i = 0; i < n; i++) { if (arm[i]) continue; const y = G[i * 3 + 1]; if (y > L.armpit) continue; const mm = L.mid(y); if (-S * (G[i * 3] - mm[0]) > 0.8 * L.half(y)) sy = Math.max(sy, y); }
+      const start = [-Wf(sy), sy], A = top[0], M = [0, ym];
+      m.oneShoulder = { y: sy, neckCtl: [(4 * M[0] - A[0] - start[0]) / 2, (4 * M[1] - A[1] - start[1]) / 2] };
+    }
+    // the opening's front edge halfway between the side's closing and the cap's end: how far across the front it reaches
+    { const tip = top[top.length - 1], y = (armholeY + tip[1]) / 2;
+      if (y < yRef) { const tab = sectionTable(field, y, y, 0.0075 * u, Wf, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u }), r = tab.rows[0];
+        let bx = -Infinity, bp = null; for (let i = 0; i < n; i++) { if (arm[i] || Math.abs(G[i * 3 + 1] - y) > 0.006 * u || G[i * 3 + 2] < L.mid(y)[1]) continue; if (S * G[i * 3] > bx) { bx = S * G[i * 3]; bp = [G[i * 3], G[i * 3 + 2]]; } }
+        if (bp) { // its place along the front arc, as a fraction across the panel
+          const arc = r.a.front, cum = r.a.fl; let bd = Infinity, bt = 0; for (let k = 0; k + 1 < arc.length; k++) { const a = arc[k], c = arc[k + 1], dx = c[0] - a[0], dz = c[1] - a[1], l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((bp[0] - a[0]) * dx + (bp[1] - a[1]) * dz) / l2)), d = Math.hypot(bp[0] - a[0] - t * dx, bp[1] - a[1] - t * dz); if (d < bd) { bd = d; bt = (cum[k] + t * (cum[k + 1] - cum[k])) / cum[cum.length - 1]; } }
+          const px = S * (2 * bt - 1) * Wf(y), Aa = [Wf(armholeY), armholeY]; rd.openingEdge = [px, y];
+          m.armholeCtl = [(4 * px - Aa[0] - tip[0]) / 2, (4 * y - Aa[1] - tip[1]) / 2]; } } }
+    const belt = readBelt(L, extras || []);
+    // a belted garment: the belt gathers the waist in (cinch), so the pattern keeps no waist row of its own (both together
+    // left the hip short of cloth); the waist's tape stays in the readings for the fit control
+    if (belt && BRK !== "beltwaist") { const k = m.sides.findIndex(q => rd.tapes.some(t => t[3] === "waist" && Math.abs(t[0] - q[0]) < 1e-6)); if (k >= 0) m.sides = m.sides.filter((q, i) => i !== k); }
+    // what kind of garment: the tunic family only for now
+    const type = { family: "tunic", guessed, shoulders: covered[0] && covered[1] ? "two" : "one", openSide: armholeY < L.armpit - 0.08 * H, belt: !!belt };
+    rd.scale = scale;
+    return { m, yRef, belt, type, L, readings: rd };
+  }
+
+  // ---------- the whole step: pattern, mesh, round the body, hang, belt ----------
+  // body: { P, T } (model units), field: its D.BodyField, u: model units per metre, m: the pattern's numbers (see tunicOutline),
+  // opts: { h (edge, metres), secs, yRef, chestY, belt: [y0, y1] or null, D: the drape core }. Returns { cloth, mesh, P0, log }.
+  // fit: hang it once coarse, see where the hem came to rest (the belt bloused some of the length away, the cloth settled),
+  // lengthen or shorten the pattern by the difference, then hang it at full detail. Returns dress()'s result plus .fit
+  // opts.girths + opts.fitWidths: [[y, girth]...] the cut garment's tape at those heights: each round the panel's width there is changed by
+  // the ratio of that to the hung garment's tape (the hung cloth's hull is less than its cloth: folds)
+  // tighter or looser than the cut: fit 0 = as cut, 1 = form-fitting (body + 2% at chest, waist and hip), -1 = twice as
+  // loose as the cut; never under body + 2%; the hem row is left as cut (a long skirt must still let the legs walk)
+  function fitPattern(m, rd, fit, opts) {
+    if (!fit || BRK === "fitcontrol") return m; const T = rd.tapes || [], f = Math.min(1, Math.abs(fit));
+    // toward form-fitting the chest and hip come in and the hem toward the fitted hip (+5%, so the legs still walk); toward
+    // loose, the reverse. An unbelted cut gets a waist row; a belted one does not: its belt draws the waist in, and a waist row
+    // under the belt stretched the woman's fitted dress 8-9% (27 Nov; without it 4%; break waistrow)
+    const belted = opts && opts.belted && BRK !== "waistrow";
+    let rows = m.sides.slice(); const w0 = T.find(q => q[3] === "waist");
+    if (fit > 0 && w0 && !belted && !rows.some(q => Math.abs(q[0] - w0[0]) < 1e-6) && BRK !== "fitwaist") { rows.push([w0[0], Math.max(w0[1], 1.08 * w0[2]) / 4]); rows.sort((p, q) => q[0] - p[0]); }
+    const tgtOf = t => t[2] * 1.02 / 4, hip = T.find(q => q[3] === "hip");
+    const sides = rows.map(([y, w], k) => { const t = T.find(q => Math.abs(q[0] - y) < 1e-6), last = k === rows.length - 1;
+      if (last || (t && t[3] === "hem")) { if (!(fit > 0) || !hip || BRK === "fithem") return [y, w];
+        // fitted, the skirt narrows below the hip toward the legs: the hem goes to the legs' girth there plus 25% to walk, never
+        // under 95% of the fitted hip (on the woman the 95% binds: hem 5.5% narrower, stretch stays under 5%; at 92% it went to 5.6%),
+        // not hip + 5% (a straight column hung off the hip; 27 Nov: "the dress needs to be a bit tighter"; break hemloose)
+        const hm = T.find(q => q[3] === "hem"), ht = hm && hm[2] > 0 && BRK !== "hemloose" ? Math.min(tgtOf(hip) * 1.05, Math.max(hm[2] * 1.25 / 4, tgtOf(hip) * 0.95)) : tgtOf(hip) * 1.05;
+        return [y, Math.max(ht, w + (ht - w) * f)]; }
+      if (!t) return [y, w];
+      const tgt = tgtOf(t), nw = fit > 0 ? w + (tgt - w) * f : w + (w - tgt) * f; return [y, Math.max(tgt, nw)]; });
+    return Object.assign({}, m, { sides });
+  }
+  function hungGirth(x, y, u) { const pts = []; for (let i = 0; i < x.length / 3; i++) if (Math.abs(x[i * 3 + 1] - y) < 0.01 * u) pts.push([x[i * 3], x[i * 3 + 2]]); return pts.length >= 12 ? perim(hull2(pts)) : null; }
+  function dressFitted(field, u, m, opts) {
+    let mm = m, fit = { rounds: [] };
+    if (BRK !== "fitloop") for (let r = 0; r < (opts.fitRounds === undefined ? 2 : opts.fitRounds); r++) {
+      const pr = opts.progress, rr = r, c = dress(field, u, mm, Object.assign({}, opts, { h: 0.03, substeps: 20, fine: 0, onFrame: pr ? f => { if (f % 5 === 0) pr("fit", rr, f); } : opts.onFrame })), x = c.cloth.x, ys = [];
+      for (let i = 0; i < c.mesh.n; i++) if (c.mesh.kind[i] === "hem") ys.push(x[i * 3 + 1]);
+      ys.sort((a, b) => a - b); const at = ys[ys.length >> 1], off = Math.max(-0.15 * u, Math.min(0.15 * u, at - m.hemY));   // (never more than 15 cm a round)
+      const wr = (opts.fitWidths ? opts.girths || [] : []).map(([y, gth]) => { const h = hungGirth(x, y, u); return h ? Math.max(0.85, Math.min(1.2, gth / h)) : 1; });
+      fit.rounds.push({ hemAt: at, off, widths: wr }); if (typeof process !== "undefined" && process.env && process.env.FITLOG) console.error("fit", at, off, mm.hemY);
+      if (Math.abs(off) < 0.005 * u && wr.every(f => Math.abs(f - 1) < 0.02)) break;
+      const hemY = mm.hemY - off;
+      // widths: each read height's width times its ratio (the sides' rows are the read heights, top to bottom)
+      let sides = mm.sides.map((s2, k) => [s2[0], s2[1] * (wr[k] === undefined || BRK === "fitwidth" ? 1 : wr[k])]);
+      const last = sides[sides.length - 1], prev = sides[sides.length - 2];
+      sides = sides.slice(0, -1).concat([[hemY, last[1] + (last[0] - hemY) * (last[1] - prev[1]) / (prev[0] - last[0])]]);
+      mm = Object.assign({}, mm, { hemY, sides });
+    }
+    const pr = opts.progress, res = dress(field, u, mm, pr ? Object.assign({}, opts, { onFrame: (f, cl) => { if (f % 3 === 0) pr("hang", 0, f); if (opts.onFrame) opts.onFrame(f, cl); } }) : opts); res.fit = fit; res.pattern = mm;
+    if (BRK !== "crumple" && opts.crumple !== false) res.crumple = smoothCrumples(field, u, res.cloth.x, res.mesh.T);
+    return res;
+  }
+  // finishing: a crease pinched so tight that the cloth folds through the triangle right beside it (one or two mesh steps away,
+  // a few mm across) is smoothed out: only the points within three steps of it, a few rounds, then kept off the skin
+  // (break crumple). Moves cloth at most about a centimetre; nothing else is touched.
+  function smoothCrumples(field, u, x, T) {
+    let L = []; selfCrossings(x, T, L); const out = { before: L.length, moved: 0 };
+    if (!L.length) { out.after = 0; return out; }
+    const n = x.length / 3, nb = Array.from({ length: n }, () => new Set());
+    for (let q = 0; q < T.length; q += 3) for (let k = 0; k < 3; k++) { const a = T[q + k], c = T[q + (k + 1) % 3]; nb[a].add(c); nb[c].add(a); }
+    for (let round = 0; round < 4 && L.length; round++) {
+      let S = new Set(); for (const c of L) for (const v of c.slice(3, 8)) S.add(v);
+      for (let r = 0; r < 3; r++) { const S2 = new Set(S); for (const v of S) for (const w of nb[v]) S2.add(w); S = S2; }
+      const vs = [...S]; out.moved = Math.max(out.moved, vs.length);
+      for (let it = 0; it < 10; it++) { const y = new Float32Array(x);
+        for (const v of vs) { let sx = 0, sy = 0, sz = 0, k = 0; for (const w of nb[v]) { sx += x[w * 3]; sy += x[w * 3 + 1]; sz += x[w * 3 + 2]; k++; }
+          for (let d = 0; d < 3; d++) y[v * 3 + d] = 0.5 * x[v * 3 + d] + 0.5 * [sx, sy, sz][d] / k; }
+        x.set(y); field.exactOut(x, 0.003 * u); }
+      L = []; selfCrossings(x, T, L);
+    }
+    out.after = L.length; return out;
+  }
+  function dress(field, u, m, opts) {
+    const D = opts.D, o = tunicOutline(m), mesh = tunicMesh(o, (opts.h || 0.015) * u);
+    const tab = sectionTable(field, m.hemY - 0.05 * u, opts.yRef + 0.02 * u, 0.0075 * u, o.W, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
+    const P0 = place(mesh, o, tab, { top: m.top, yRef: opts.yRef, lift: 0.03 * u, u, field, clear: 0.01 * u, ridgeZ: tab.rows[tab.rows.length - 1].cz });
+    // self-collision skips only the cloth one mesh step away (two steps let a tight crease, as under a belt, fold through the
+    // cloth right beside it: every fold-through left was within two steps along the mesh; break ring2)
+    const make = (P, msh) => { const c = new D.Cloth({ P, tris: msh.T }, { bend: opts.bend === undefined ? 0.55 : opts.bend, gap: 0.004 * u, friction: opts.friction !== undefined ? opts.friction : BRK === "grip" ? 0.6 : 0.4, damping: 0.02, iters: opts.iters || SOLVER.iters, selfRing: opts.selfRing !== undefined ? opts.selfRing : BRK === "ring2" ? 2 : 1, selfTri: opts.selfTri !== false, selfThick: opts.selfThick });
+      if (BRK !== "flatrest") flatRest(c, msh);
+      // bending by the angle across each edge, from the flat panels (opts.bendLen: the cloth's bending length, metres; 0 = the
+      // old corner-to-corner bends)
+      if (opts.bendLen !== 0) c.setIsoBend(msh.uv, (opts.bendLen || 0.012) * u, 9.8 * u);
+      return c; };
+    let cl = make(P0, mesh), msh = mesh;
+    // snap-in: lengths start as placed and close to flat over half a second, with gravity coming in alongside
+    const s0 = new Float32Array(cl.L.length); for (let e = 0; e < cl.L.length; e++) { const a = cl.E[e * 2], b = cl.E[e * 2 + 1]; s0[e] = Math.hypot(P0[a * 3] - P0[b * 3], P0[a * 3 + 1] - P0[b * 3 + 1], P0[a * 3 + 2] - P0[b * 3 + 2]) / cl.L[e]; }
+    const belt = opts.belt ? beltRing(field, opts.belt[0], opts.belt[1], { grid: 0.0065 * u, near: 0.15 * u }) : null;
+    let band = belt ? beltBand(cl, belt.band[0], belt.band[1]) : null;
+    const legs = opts.skirtColumn === false ? null : legHull(field, m.hemY - 0.15 * u, opts.belt ? opts.belt[0] : opts.yRef - 0.15 * u, 0.0075 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
+    const g = BRK === "nogravity" ? 0 : -9.8 * u, sub = opts.substeps || SOLVER.substeps;
+    // opts.fine: seconds more at the fine level (every triangle split in four) after opts.secs at the coarse one
+    const frames = Math.round((opts.secs || 4) * 60), fineFrames = Math.round((opts.fine || 0) * 60);
+    let coarse = null;
+    for (let f = 0; f < frames + fineFrames; f++) {
+      if (f === frames) { coarse = { mesh: msh, x: new Float32Array(cl.x), P0 }; const sd = subdivide(msh, cl.x); msh = sd.mesh; cl = make(sd.x, msh); if (belt) band = beltBand(cl, belt.band[0], belt.band[1]); }
+      const t = f / 60, k = Math.min(1, t / 0.5);
+      if (!coarse) for (let e = 0; e < cl.L.length; e++) cl.size[e] = s0[e] + (1 - s0[e]) * k;
+      if (belt && f % 6 === 0) band = beltBand(cl, belt.band[0], belt.band[1]);
+      const by = Math.max(0.013 * u, 0.06 * u * (1 - Math.max(0, t - 0.3) / (opts.cinchSecs || 1.0)));
+      for (let s = 0; s < sub; s++) {
+        // the belt draws the cloth in BEFORE the step, so the step's self-collision sees the gathered folds (drawn in after it,
+        // folds were pushed through each other with nothing to stop them; break cinchlate)
+        const late = BRK === "cinchlate" || opts.cinchFirst === false;
+        if (!late && belt && t > 0.3) { cinchRing(cl, band, belt, by, opts.beltFold === undefined ? 0.012 * u : opts.beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
+        cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: BRK === "bodyhit" ? null : field, steps: 1, selfHit: !opts.noSelf && BRK !== "noself" && ((s === (sub >> 1) || s === sub - 1)) });
+        keepOffLegs(cl, legs, 0.004 * u);
+        if (late && belt && t > 0.3) { cinchRing(cl, band, belt, by, opts.beltFold === undefined ? 0.012 * u : opts.beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
+      }
+      if (opts.onFrame) opts.onFrame(f, cl);
+    }
+    // the skin has the last word, exactly (finer than the distance grid), small sharp bits of skin included
+    if (BRK !== "bodyhit") { field.exactOut(cl.x, 0.003 * u); if (field.tipsOut && BRK !== "skinexact") { for (let k = 0; k < 3 && field.tipsOut(cl.x, 0.003 * u, 0.012 * u); k++); field.exactOut(cl.x, 0.003 * u); } }
+    return { cloth: cl, mesh: msh, outline: o, P0: coarse ? null : P0, coarse: coarse || { mesh, P0, x: null }, band, belt, tab, legs };
+  }
+
+
+  // MeshTailor's "New garment" step, the whole route in one call (the page, its worker and the checks all use this):
+  // the cut garment is measured on the body it was cut from and thrown away, a new garment is cut from flat panels to
+  // those numbers and hung on the body with its belt drawn in. inp: { D, u, body: {P, T}, cut: P, extras: [P..] (belts),
+  // shoulders: "two" | "one" | null (the type saved with the cut; null reads it), fit: 0..1 toward form-fitting (saved
+  // with the cut), fine: 1 (1 cm cloth) or 0 (2 cm, quick), from: {P, T} the body the cut was made on when it is not
+  // this one (the pattern is then graded to this body, the whole pattern: heights by the body's marks, widths by girth) }
+  function makeGarment(inp) {
+    if (inp.onStep) inp.onStep("Measuring the cut on the body", 0);
+    const D = inp.D, u = inp.u, B = { P: inp.body.P, T: inp.body.T }; B.F = new D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
+    const ex = inp.extras || [], ro = { shoulders: inp.shoulders || null };
+    let own = null, rdRef = null; if (inp.from) { own = { P: inp.from.P, T: inp.from.T }; own.F = new D.BodyField(own.P, own.T, 0.01 * u, 0.15 * u); }
+    // the type is the cut's, read on the body it was cut on and kept for every other body (read again on a new body, a
+    // stooped elder's second shoulder can pass for bare: the man's tunic came out one-shoulder on a generated elder; break typecarry)
+    if (own) { rdRef = readTunic(own.F, u, own.P, inp.cut, ex, ro); if (!ro.shoulders && BRK !== "typecarry") ro.shoulders = rdRef.type.shoulders; }
+    const rd = readTunic(B.F, u, B.P, inp.cut, ex, Object.assign({ source: own ? { P: own.P, field: own.F } : null }, ro)), L = rd.L;
+    const girths = rd.m.sides.map(q => [q[0], q[1] * 4]);
+    let m = rd.m; if (own) m = BRK === "gradeside" ? gradeSides(rdRef, rd) : gradePattern(rdRef, rd);
+    if (inp.fit) m = fitPattern(m, rd.readings, +inp.fit, { belted: !!rd.belt });
+    const fine = inp.fine === undefined ? 1 : inp.fine;
+    // progress for the page's bar (inp.onStep(text, share done)): each hanging frame weighed by its cost (a trial
+    // round's 3 cm cloth 1, the garment's own cloth 2.25, the full-detail cloth after it 9); the finishing takes the last 12%
+    const say = inp.onStep || null, fr = 150, fF = Math.round(fine * 60), Wt = 2 * fr + fr * 2.25 + fF * 9, top = inp.finish ? 0.88 : 0.98;
+    const progress = say ? (ph, rnd, f) => { if (ph === "fit") say("Hanging a trial to set the length (round " + (rnd + 1) + " of 2)", 0.02 + (top - 0.02) * (rnd * fr + f) / Wt);
+      else say(f < fr ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (2 * fr + Math.min(f, fr) * 2.25 + Math.max(0, f - fr) * 9) / Wt); } : null;
+    const r = dressFitted(B.F, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress }, inp.extra || {}));
+    if (say) say("Smoothing and measuring the new garment", top);
+    const x = r.cloth.x, M = r.mesh, ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(x[i * 3 + 1]); ys.sort((a, b) => a - b);
+    const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
+    return { x: new Float32Array(x), T: new Uint32Array(M.T), uv: new Float32Array(M.uv), side: new Int8Array(M.side), kind: M.kind, inBand: r.band ? new Uint8Array(r.band.inBand) : null,
+      pattern: r.pattern, belt: rd.belt, type: rd.type,
+      report: { fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, crumple: r.crumple } };
+  }
+
+  // ---------- Stage 6: picture, paint, belt, boots, gear ----------
+  // the two panels laid out in one picture at one scale, front on the left half and back on the right; a seam point shared
+  // by front and back is given a second copy for the back's faces (break packscale: the back drawn at its own scale)
+  function packPanels(x, T, uv, side) {
+    const n = x.length / 3, nT = T.length / 3, tside = new Int8Array(nT);
+    for (let f = 0; f < nT; f++) { const a = side[T[f * 3]], b = side[T[f * 3 + 1]], c = side[T[f * 3 + 2]];
+      if (a === 1 || b === 1 || c === 1) tside[f] = 1; else if (a === -1 || b === -1 || c === -1) tside[f] = -1;
+      else { const i = T[f * 3] * 3, j = T[f * 3 + 1] * 3, k = T[f * 3 + 2] * 3, nz = (x[j] - x[i]) * (x[k + 1] - x[i + 1]) - (x[j + 1] - x[i + 1]) * (x[k] - x[i]); tside[f] = nz >= 0 ? 1 : -1; } }
+    const dup = new Map(), T2 = new Uint32Array(T); let m = n;
+    for (let f = 0; f < nT; f++) if (tside[f] === -1) for (let k = 0; k < 3; k++) { const v = T[f * 3 + k]; if (side[v] === 0) { let d = dup.get(v); if (d === undefined) dup.set(v, d = m++); T2[f * 3 + k] = d; } }
+    const src = new Uint32Array(m), vs = new Int8Array(m); for (let i = 0; i < n; i++) { src[i] = i; vs[i] = side[i] === -1 ? -1 : 1; } for (const [v, d] of dup) { src[d] = v; vs[d] = -1; }
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < n; i++) { x0 = Math.min(x0, uv[i * 2]); x1 = Math.max(x1, uv[i * 2]); y0 = Math.min(y0, uv[i * 2 + 1]); y1 = Math.max(y1, uv[i * 2 + 1]); }
+    const S = Math.max((x1 - x0) * 2.08, (y1 - y0) * 1.04), U = new Float32Array(m * 2), P = new Float32Array(m * 3);
+    for (let i = 0; i < m; i++) { const v = src[i]; const sc = BRK === "packscale" && vs[i] < 0 ? 1.15 : 1;
+      U[i * 2] = ((uv[v * 2] - x0) / S) * sc + 0.01 + (vs[i] < 0 ? 0.5 : 0); U[i * 2 + 1] = 1 - (((uv[v * 2 + 1] - y0) / S) * sc + 0.01);
+      P[i * 3] = x[v * 3]; P[i * 3 + 1] = x[v * 3 + 1]; P[i * 3 + 2] = x[v * 3 + 2]; }
+    return { P, T: T2, U, src, scale: 1 / S };
+  }
+  // a small grid over a mesh's triangles, for the nearest point of a triangle to a point
+  function triGrid(P, T, cs) {
+    const g = new Map(), nT = T.length / 3, key = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791);
+    for (let t = 0; t < nT; t++) { let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) { const v = P[T[t * 3 + k] * 3 + c]; lo[c] = Math.min(lo[c], v); hi[c] = Math.max(hi[c], v); }
+      for (let i = Math.floor(lo[0] / cs); i <= Math.floor(hi[0] / cs); i++) for (let j = Math.floor(lo[1] / cs); j <= Math.floor(hi[1] / cs); j++) for (let k = Math.floor(lo[2] / cs); k <= Math.floor(hi[2] / cs); k++) { const kk = key(i, j, k); let l = g.get(kk); if (!l) g.set(kk, l = []); l.push(t); } }
+    const q = [0, 0, 0, 0, 0];
+    // nearest point on a triangle within `reach` cells: [triangle, s, t, distance] (s, t: weights of corners 1 and 2). The rings
+    // go on until nothing further out can be nearer (a far triangle sharing a cell's number used to end the search: some of the
+    // new tunic's points took their paint from 40 cm away; break nearfar)
+    function nearest(px, py, pz, reach) { let best = null, bd = Infinity; const ci = Math.floor(px / cs), cj = Math.floor(py / cs), ck = Math.floor(pz / cs);
+      for (let r = 0; r <= reach && !(best && (BRK === "nearfar" || Math.sqrt(bd) <= r * cs)); r++) for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) for (let k = ck - r; k <= ck + r; k++) {
+        if (Math.max(Math.abs(i - ci), Math.abs(j - cj), Math.abs(k - ck)) !== r) continue; const l = g.get(key(i, j, k)); if (!l) continue;
+        for (const t of l) { closestTri(px, py, pz, P, T[t * 3], T[t * 3 + 1], T[t * 3 + 2], q); if (q[3] < bd) { bd = q[3]; best = [t, q[0], q[1], Math.sqrt(q[3])]; } } }
+      return best; }
+    return { nearest };
+  }
+  function closestTri(px, py, pz, P, a, b, c, out) {
+    const ax = P[a * 3], ay = P[a * 3 + 1], az = P[a * 3 + 2], e1x = P[b * 3] - ax, e1y = P[b * 3 + 1] - ay, e1z = P[b * 3 + 2] - az, e2x = P[c * 3] - ax, e2y = P[c * 3 + 1] - ay, e2z = P[c * 3 + 2] - az;
+    const wx = px - ax, wy = py - ay, wz = pz - az, g00 = e1x * e1x + e1y * e1y + e1z * e1z, g01 = e1x * e2x + e1y * e2y + e1z * e2z, g11 = e2x * e2x + e2y * e2y + e2z * e2z, r0 = wx * e1x + wy * e1y + wz * e1z, r1 = wx * e2x + wy * e2y + wz * e2z, dn = g00 * g11 - g01 * g01 || 1e-18;
+    let s = (g11 * r0 - g01 * r1) / dn, t = (g00 * r1 - g01 * r0) / dn;
+    if (s < 0 || t < 0 || s + t > 1) { // on an edge: the best of the three edges
+      let bs = 0, bt = 0, bd = Infinity; const tryE = (s0, t0, s1, t1) => { const dx = e1x * (s1 - s0) + e2x * (t1 - t0), dy = e1y * (s1 - s0) + e2y * (t1 - t0), dz = e1z * (s1 - s0) + e2z * (t1 - t0), ox = e1x * s0 + e2x * t0, oy = e1y * s0 + e2y * t0, oz = e1z * s0 + e2z * t0;
+        const L = dx * dx + dy * dy + dz * dz || 1e-18; let h = ((wx - ox) * dx + (wy - oy) * dy + (wz - oz) * dz) / L; h = Math.max(0, Math.min(1, h)); const ss = s0 + (s1 - s0) * h, tt = t0 + (t1 - t0) * h;
+        const qx = e1x * ss + e2x * tt - wx, qy = e1y * ss + e2y * tt - wy, qz = e1z * ss + e2z * tt - wz, d = qx * qx + qy * qy + qz * qz; if (d < bd) { bd = d; bs = ss; bt = tt; } };
+      tryE(0, 0, 1, 0); tryE(0, 0, 0, 1); tryE(1, 0, 0, 1); s = bs; t = bt; }
+    const qx = e1x * s + e2x * t - wx, qy = e1y * s + e2y * t - wy, qz = e1z * s + e2z * t - wz; out[0] = s; out[1] = t; out[3] = qx * qx + qy * qy + qz * qz;
+  }
+  // the paint carried from a painted garment hung on the same body (27 Nov: the new garment wears the owner's own textured
+  // paint, hand print and bands, not one flat colour): each picture pixel's point on the new cloth takes the colour of the
+  // nearest point of the painted garment. src: { P, T, UV, img: { w, h, ch, data } } (v = 0 at the top row); sz: picture size.
+  // Returns { w, h, data (RGBA), d95 (how far the two garments are apart at the 95th percentile) } (break nopaint: one colour)
+  function carryPaint(pk, src, sz, u) {
+    sz = sz || 2048; u = u || 1; const W = sz, data = new Uint8ClampedArray(W * W * 4), mask = new Uint8Array(W * W), P = pk.P, T = pk.T, U = pk.U, nT = T.length / 3;
+    const grid = triGrid(src.P, src.T, 0.03 * u), im = src.img, dists = [];
+    const colourAt = (t, s1, t1) => { const a = src.T[t * 3], b = src.T[t * 3 + 1], c = src.T[t * 3 + 2], w0 = 1 - s1 - t1;
+      const uu = w0 * src.UV[a * 2] + s1 * src.UV[b * 2] + t1 * src.UV[c * 2], vv = w0 * src.UV[a * 2 + 1] + s1 * src.UV[b * 2 + 1] + t1 * src.UV[c * 2 + 1];
+      const px = Math.max(0, Math.min(im.w - 1, Math.floor(uu * im.w))), py = Math.max(0, Math.min(im.h - 1, Math.floor(vv * im.h))), o = (py * im.w + px) * im.ch; return [im.data[o], im.data[o + 1], im.data[o + 2]]; };
+    // speed: each corner of the new garment looks up its nearest painted point once (its place in the painted picture); a
+    // triangle whose three corners land close together in that picture is filled by sliding between them, and only a
+    // triangle across a seam of the painted picture looks up every pixel (break paintslow: every pixel looks up; 30 s -> ~2 s)
+    const nV = P.length / 3, sUV = new Float32Array(nV * 2), sD = new Float32Array(nV), sOK = new Uint8Array(nV);
+    if (BRK !== "nopaint" && BRK !== "paintslow") { for (let i = 0; i < nV; i++) { const h = grid.nearest(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], 4); if (!h) continue;
+      const t = h[0], a = src.T[t * 3], b = src.T[t * 3 + 1], c = src.T[t * 3 + 2], w0 = 1 - h[1] - h[2];
+      sUV[i * 2] = w0 * src.UV[a * 2] + h[1] * src.UV[b * 2] + h[2] * src.UV[c * 2]; sUV[i * 2 + 1] = w0 * src.UV[a * 2 + 1] + h[1] * src.UV[b * 2 + 1] + h[2] * src.UV[c * 2 + 1]; sD[i] = h[3]; sOK[i] = 1; } }
+    // how far apart two neighbours usually are in the painted picture, per metre of cloth (a triangle 3x past that is across a seam)
+    const ratios = []; for (let f = 0; f < nT; f += 3) { const a = T[f * 3], b = T[f * 3 + 1]; if (!sOK[a] || !sOK[b]) continue; const d3 = Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
+      if (d3 > 1e-6) ratios.push(Math.hypot(sUV[a * 2] - sUV[b * 2], sUV[a * 2 + 1] - sUV[b * 2 + 1]) / d3); }
+    ratios.sort((x, y) => x - y); const rMax = ratios.length ? 3 * ratios[ratios.length >> 1] : 0;
+    const coherent = (a, b, c) => { if (!rMax || !sOK[a] || !sOK[b] || !sOK[c]) return false;
+      for (const [i, j] of [[a, b], [b, c], [c, a]]) { const d3 = Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]), du = Math.hypot(sUV[i * 2] - sUV[j * 2], sUV[i * 2 + 1] - sUV[j * 2 + 1]);
+        if (du > rMax * Math.max(d3, 1e-6) + 2 / im.w) return false; } return true; };
+    const texel = (uu, vv) => { const px = Math.max(0, Math.min(im.w - 1, Math.floor(uu * im.w))), py = Math.max(0, Math.min(im.h - 1, Math.floor(vv * im.h))), o = (py * im.w + px) * im.ch; return [im.data[o], im.data[o + 1], im.data[o + 2]]; };
+    for (let i = 0; i < nV; i += 4) if (sOK[i]) dists.push(sD[i]);
+    for (let f = 0; f < nT; f++) {
+      const a = T[f * 3], b = T[f * 3 + 1], c = T[f * 3 + 2], ax = U[a * 2] * W, ay = U[a * 2 + 1] * W, bx = U[b * 2] * W, by = U[b * 2 + 1] * W, cx = U[c * 2] * W, cy = U[c * 2 + 1] * W;
+      const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx))), y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(W - 1, Math.ceil(Math.max(ay, by, cy)));
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(den) < 1e-12) continue;
+      const slide = BRK !== "nopaint" && coherent(a, b, c);
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const qx = x + 0.5, qy = y + 0.5;
+        const l0 = ((by - cy) * (qx - cx) + (cx - bx) * (qy - cy)) / den, l1 = ((cy - ay) * (qx - cx) + (ax - cx) * (qy - cy)) / den, l2 = 1 - l0 - l1;
+        if (l0 < -1e-4 || l1 < -1e-4 || l2 < -1e-4) continue; const o = y * W + x; if (mask[o]) continue;
+        const px = l0 * P[a * 3] + l1 * P[b * 3] + l2 * P[c * 3], py = l0 * P[a * 3 + 1] + l1 * P[b * 3 + 1] + l2 * P[c * 3 + 1], pz = l0 * P[a * 3 + 2] + l1 * P[b * 3 + 2] + l2 * P[c * 3 + 2];
+        let col = [150, 110, 70];
+        if (slide) col = texel(l0 * sUV[a * 2] + l1 * sUV[b * 2] + l2 * sUV[c * 2], l0 * sUV[a * 2 + 1] + l1 * sUV[b * 2 + 1] + l2 * sUV[c * 2 + 1]);
+        else if (BRK !== "nopaint") { const h = grid.nearest(px, py, pz, 4); if (h) { col = colourAt(h[0], h[1], h[2]); if ((o & 15) === 0) dists.push(h[3]); } }
+        data[o * 4] = col[0]; data[o * 4 + 1] = col[1]; data[o * 4 + 2] = col[2]; data[o * 4 + 3] = 255; mask[o] = 1; } }
+    // the islands' edges padded outward (no dark seams once the picture is made smaller), the rest one middle colour
+    // (ring by ring from the painted edge: only the pixels next to it are looked at, not the whole picture each time)
+    let ring = []; for (let o = 0; o < W * W; o++) if (mask[o]) { const x = o % W; if ((x > 0 && !mask[o - 1]) || (x < W - 1 && !mask[o + 1]) || (o >= W && !mask[o - W]) || (o < W * W - W && !mask[o + W])) ring.push(o); }
+    for (let it = 0; it < 12 && ring.length; it++) { const add = [];
+      for (const q of ring) { const x = q % W; for (const o of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) { if (o < 0 || o >= W * W || mask[o]) continue;
+        mask[o] = 2; data[o * 4] = data[q * 4]; data[o * 4 + 1] = data[q * 4 + 1]; data[o * 4 + 2] = data[q * 4 + 2]; data[o * 4 + 3] = 255; add.push(o); } }
+      ring = add; }
+    for (let o = 0; o < W * W; o++) if (!mask[o]) { data[o * 4] = 120; data[o * 4 + 1] = 100; data[o * 4 + 2] = 80; data[o * 4 + 3] = 255; }
+    dists.sort((a, b) => a - b); return { w: W, h: W, data, d95: dists.length ? dists[Math.floor(0.95 * (dists.length - 1))] : Infinity };
+  }
+  // a ring drawn onto what is under it, slice by slice round a centre: each height's outline is moved to the under-surface's
+  // outline plus `clear` (smoothed round the ring). A: points (moved), S: the surface under it; wy(y): 0..1 how much at each height
+  function hugRing(A, S, opts) {
+    const ybin = opts.ybin, nang = opts.nang, clear = opts.clear, med = !!opts.median, out = new Float32Array(A), byA = new Map(), byS = new Map();
+    for (let i = 0; i < A.length / 3; i++) { const b = Math.floor(A[i * 3 + 1] / ybin); let l = byA.get(b); if (!l) byA.set(b, l = []); l.push(i); }
+    for (let i = 0; i < S.length / 3; i++) { const b = Math.floor(S[i * 3 + 1] / ybin); let l = byS.get(b); if (!l) byS.set(b, l = []); l.push(i); }
+    const pct = (arr, p) => { arr.sort((a, b) => a - b); return arr[Math.min(arr.length - 1, Math.floor(p * (arr.length - 1)))]; };
+    for (const [b, ia] of byA) { const isS = [].concat(byS.get(b - 1) || [], byS.get(b) || [], byS.get(b + 1) || []); if (isS.length < 6) continue;
+      let cx, cz; if (med) { cx = pct(isS.map(i => S[i * 3]), 0.5); cz = pct(isS.map(i => S[i * 3 + 2]), 0.5); } else { cx = 0; cz = 0; for (const i of isS) { cx += S[i * 3]; cz += S[i * 3 + 2]; } cx /= isS.length; cz /= isS.length; }
+      const RA = Array.from({ length: nang }, () => []), RS = new Float64Array(nang).fill(NaN), bin = (x, z) => ((Math.floor((Math.atan2(z - cz, x - cx) + Math.PI) / (2 * Math.PI) * nang) % nang) + nang) % nang;
+      for (const i of ia) RA[bin(A[i * 3], A[i * 3 + 2])].push(Math.hypot(A[i * 3] - cx, A[i * 3 + 2] - cz));
+      for (const i of isS) { const k = bin(S[i * 3], S[i * 3 + 2]), r = Math.hypot(S[i * 3] - cx, S[i * 3 + 2] - cz); if (!(RS[k] >= r)) RS[k] = r; }
+      const sh = new Float64Array(nang).fill(NaN); let nok = 0; for (let k = 0; k < nang; k++) if (RA[k].length && RS[k] === RS[k]) { sh[k] = RS[k] + clear - pct(RA[k], 0.05); nok++; }
+      if (nok < Math.max(4, nang / 8)) continue;
+      // missing angles filled round the ring, then smoothed over 7 bins (never in under a bump of what is under it: break ringsmooth)
+      const fill = new Float64Array(nang); for (let k = 0; k < nang; k++) { if (sh[k] === sh[k]) { fill[k] = sh[k]; continue; } let l = 1; while (sh[(k - l + nang) % nang] !== sh[(k - l + nang) % nang]) l++; let r = 1; while (sh[(k + r) % nang] !== sh[(k + r) % nang]) r++; fill[k] = (sh[(k - l + nang) % nang] * r + sh[(k + r) % nang] * l) / (l + r); }
+      const sm = new Float64Array(nang); for (let k = 0; k < nang; k++) { let v = 0; for (let d = -3; d <= 3; d++) v += fill[(k + d + nang) % nang]; sm[k] = v / 7; }
+      for (const i of ia) { const ang = Math.atan2(A[i * 3 + 2] - cz, A[i * 3] - cx), k = bin(A[i * 3], A[i * 3 + 2]), s2 = (BRK === "ringsmooth" || opts.over === false ? sm[k] : Math.max(sm[k], fill[k])) * (opts.wy ? opts.wy(A[i * 3 + 1]) : 1); out[i * 3] += Math.cos(ang) * s2; out[i * 3 + 2] += Math.sin(ang) * s2; } }
+    return out;
+  }
+  // the belt back on (22/27 Nov: belts pulled tight round the waist): moved to the new garment's belt band, then drawn onto
+  // the cloth 1.5 mm off it all round (break belttight: left where it was cut)
+  function fitBelt(A, clothX, band, u, clothT, field) {
+    u = u || 1; let Q = new Float32Array(A); if (band) { let y = 0; for (let i = 1; i < Q.length; i += 3) y += Q[i]; const dy = (band[0] + band[1]) / 2 - y / (Q.length / 3); for (let i = 1; i < Q.length; i += 3) Q[i] += dy; }
+    if (BRK === "belttight") return Q;
+    let lo = Infinity, hi = -Infinity; for (let i = 1; i < Q.length; i += 3) { lo = Math.min(lo, Q[i]); hi = Math.max(hi, Q[i]); }
+    const S = []; for (let i = 0; i < clothX.length; i += 3) if (clothX[i + 1] > lo - 0.01 * u && clothX[i + 1] < hi + 0.01 * u) S.push(clothX[i], clothX[i + 1], clothX[i + 2]);
+    Q = hugRing(Q, new Float32Array(S), { ybin: 0.006 * u, nang: 64, clear: 0.0015 * u, median: true, over: !(clothT && field) });
+    // and where a fold of the cloth still rises through it, that part of the belt is lifted onto the fold (break beltout)
+    if (clothT && field && BRK !== "beltout") Q = gearOutside(Q, clothX, clothT, field, false, u, 0.0015);
+    return Q;
+  }
+  // a boot drawn onto the leg from the ankle up (the sole and the foot keep their own shape), 2.5 mm off the skin; side: the
+  // boot's leg (+1 / -1 in x); field: the body's field, to keep the boot out of the skin (break boottight)
+  function fitBoot(A, bodyP, side, field, u) {
+    u = u || 1; if (BRK === "boottight") return new Float32Array(A);
+    let h = -Infinity, top = -Infinity; for (let i = 1; i < bodyP.length; i += 3) h = Math.max(h, bodyP[i]); for (let i = 1; i < A.length; i += 3) top = Math.max(top, A[i]);
+    const S = []; for (let i = 0; i < bodyP.length; i += 3) if (Math.sign(bodyP[i]) === side && bodyP[i + 1] < top + 0.03 * u) S.push(bodyP[i], bodyP[i + 1], bodyP[i + 2]);
+    const out = hugRing(A, new Float32Array(S), { ybin: 0.012 * u, nang: 32, clear: 0.0025 * u, wy: y => Math.max(0, Math.min(1, (y - 0.035 * h) / (0.03 * h))) });
+    if (field) field.pushOut(out, 0.002 * u); return out;
+  }
+  // gear (strap, pelt, knife, bag) kept 4 mm outside the new cloth: bent pieces point by point, rigid ones moved whole (break gearout)
+  function gearOutside(A, clothX, clothT, bodyF, rigid, u, clearAt) {
+    u = u || 1; const out = new Float32Array(A); if (BRK === "gearout") return out;
+    const grid = triGrid(clothX, clothT, 0.03 * u), clear = (clearAt || 0.004) * u, need = [], dirs = [], q = [0, 0, 0, 0];
+    for (let i = 0; i < A.length / 3; i++) { const h = grid.nearest(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], 2); if (!h) { need.push(0); dirs.push(0, 0, 0); continue; }
+      const t = h[0], a = clothT[t * 3], b = clothT[t * 3 + 1], c = clothT[t * 3 + 2];
+      let nx = (clothX[b * 3 + 1] - clothX[a * 3 + 1]) * (clothX[c * 3 + 2] - clothX[a * 3 + 2]) - (clothX[b * 3 + 2] - clothX[a * 3 + 2]) * (clothX[c * 3 + 1] - clothX[a * 3 + 1]);
+      let ny = (clothX[b * 3 + 2] - clothX[a * 3 + 2]) * (clothX[c * 3] - clothX[a * 3]) - (clothX[b * 3] - clothX[a * 3]) * (clothX[c * 3 + 2] - clothX[a * 3 + 2]);
+      let nz = (clothX[b * 3] - clothX[a * 3]) * (clothX[c * 3 + 1] - clothX[a * 3 + 1]) - (clothX[b * 3 + 1] - clothX[a * 3 + 1]) * (clothX[c * 3] - clothX[a * 3]); const nl = Math.hypot(nx, ny, nz) || 1; nx /= nl; ny /= nl; nz /= nl;
+      const w0 = 1 - h[1] - h[2], qx = w0 * clothX[a * 3] + h[1] * clothX[b * 3] + h[2] * clothX[c * 3], qy = w0 * clothX[a * 3 + 1] + h[1] * clothX[b * 3 + 1] + h[2] * clothX[c * 3 + 1], qz = w0 * clothX[a * 3 + 2] + h[1] * clothX[b * 3 + 2] + h[2] * clothX[c * 3 + 2];
+      // outward: away from the body (the field's gradient at the cloth point)
+      const sm = [0, 0, 0, 0]; bodyF.sample(qx, qy, qz, sm); if (nx * sm[1] + ny * sm[2] + nz * sm[3] < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      // a point more than 4 cm behind the cloth is beside it, not sunk into it (a bag hanging past the skirt's side; counted, one
+      // pushed the woman's bag 37 cm off a generated body; break gearfar), and a rigid piece moves at most 2.5 cm
+      const hgt = (A[i * 3] - qx) * nx + (A[i * 3 + 1] - qy) * ny + (A[i * 3 + 2] - qz) * nz; need.push(hgt < -0.04 * u && BRK !== "gearfar" ? 0 : Math.max(0, clear - hgt)); dirs.push(nx, ny, nz); }
+    if (rigid) { const s = need.filter(v => v > 0).sort((a, b) => a - b); if (!s.length) return out; const mv = Math.min(BRK === "gearfar" ? Infinity : 0.025 * u, s[Math.floor(0.98 * (s.length - 1))]); let mx = 0, my = 0, mz = 0; for (let i = 0; i < need.length; i++) if (need[i] > 0) { mx += dirs[i * 3]; my += dirs[i * 3 + 1]; mz += dirs[i * 3 + 2]; } const l = Math.hypot(mx, my, mz) || 1;
+      for (let i = 0; i < out.length; i += 3) { out[i] += mx / l * mv; out[i + 1] += my / l * mv; out[i + 2] += mz / l * mv; } return out; }
+    for (let i = 0; i < need.length; i++) { out[i * 3] += dirs[i * 3] * need[i]; out[i * 3 + 1] += dirs[i * 3 + 1] * need[i]; out[i * 3 + 2] += dirs[i * 3 + 2] * need[i]; }
+    return out;
+  }
+  // measures for the checks: per slice round the centre, the gap between a ring and the surface under it (p50, p90, inside share)
+  function ringGap(A, S, ybin, nang) {
+    const gaps = []; let inside = 0, tot = 0, byS = new Map(); for (let i = 0; i < S.length / 3; i++) { const b = Math.floor(S[i * 3 + 1] / ybin); let l = byS.get(b); if (!l) byS.set(b, l = []); l.push(i); }
+    const byA = new Map(); for (let i = 0; i < A.length / 3; i++) { const b = Math.floor(A[i * 3 + 1] / ybin); let l = byA.get(b); if (!l) byA.set(b, l = []); l.push(i); }
+    for (const [b, ia] of byA) { const is = byS.get(b) || []; if (is.length < 6) continue; let cx = 0, cz = 0; for (const i of is) { cx += S[i * 3]; cz += S[i * 3 + 2]; } cx /= is.length; cz /= is.length;
+      const bin = (x, z) => ((Math.floor((Math.atan2(z - cz, x - cx) + Math.PI) / (2 * Math.PI) * nang) % nang) + nang) % nang, RA = new Float64Array(nang).fill(Infinity), RS = new Float64Array(nang).fill(-Infinity);
+      for (const i of ia) { const k = bin(A[i * 3], A[i * 3 + 2]); RA[k] = Math.min(RA[k], Math.hypot(A[i * 3] - cx, A[i * 3 + 2] - cz)); }
+      for (const i of is) { const k = bin(S[i * 3], S[i * 3 + 2]); RS[k] = Math.max(RS[k], Math.hypot(S[i * 3] - cx, S[i * 3 + 2] - cz)); }
+      for (let k = 0; k < nang; k++) if (RA[k] < Infinity && RS[k] > -Infinity) { const g = RA[k] - RS[k]; gaps.push(g); tot++; if (g < -0.0005) inside++; } }
+    gaps.sort((a, b) => a - b); const q = p => gaps.length ? gaps[Math.floor(p * (gaps.length - 1))] : NaN;
+    return { p50: q(0.5), p90: q(0.9), insideShare: tot ? inside / tot : 1, n: tot };
+  }
+
+  // Stage 6 in one call (the page, the cast run and the checks all use this): the new garment's picture laid out and its paint
+  // carried from the painted garment, the belts drawn onto its belt band, the boots onto the legs and the gear kept outside it.
+  // inp: { D, u, g (makeGarment's result), body: {P, T}, paint: {P, T, UV, img} or null, belts: [P], boots: [P], gear: [{P, T, rigid}], sz }
+  // who wears the gear (strap, pelt, knife, bag, herbs): 27 Nov "the child gets no gear", "the elder gets only a belt", "everyone
+  // all get boots": men and women wear all of it, elders and children none; belts and boots everyone (break gearall)
+  const GEAR_BY_WEARER = { man: true, woman: true, elder: false, child: false };
+  function wearsGear(wearer) { return BRK === "gearall" || !wearer || GEAR_BY_WEARER[wearer] !== false; }
+  // a body under 1.45 m (in the model's metres) is taken for a child until told otherwise
+  function guessWearer(P, u) { let lo = Infinity, hi = -Infinity; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return (hi - lo) / (u || 1) < 1.45 ? "child" : "man"; }
+  function finishGarment(inp) {
+    const u = inp.u || 1, g = inp.g, F = new inp.D.BodyField(inp.body.P, inp.body.T, 0.01 * u, 0.15 * u), say = inp.onStep || (() => {});
+    say(inp.paint ? "Carrying your paint onto the new garment" : "Laying out the garment's picture", 0.9);
+    const pack = packPanels(g.x, g.T, g.uv, g.side), pic = inp.paint ? carryPaint(pack, inp.paint, inp.sz || 2048, u) : null;
+    if ((inp.belts || []).length) say("Drawing the belt tight", 0.95);
+    const belts = (inp.belts || []).map(A => fitBelt(A, g.x, g.belt, u, g.T, F));
+    if ((inp.boots || []).length) say("Fitting the boots to the legs", 0.97);
+    const boots = (inp.boots || []).map(A => { let mx = 0; for (let i = 0; i < A.length; i += 3) mx += A[i]; return fitBoot(A, inp.body.P, Math.sign(mx) || 1, F, u); });
+    if ((inp.gear || []).length && wearsGear(inp.wearer)) say("Putting the gear on over it", 0.99);
+    const wears = wearsGear(inp.wearer), gear = (inp.gear || []).map(q => wears ? gearOutside(q.P, g.x, g.T, F, !!q.rigid, u) : null);   // (null: left off)
+    return { pack, picture: pic, belts, boots, gear };
+  }
+
+  // the page's step: the new garment made, then finished (Stage 6) when inp.finish is given: { paint, belts, boots, gear, sz }
+  function makeAndFinish(inp) {
+    const g = makeGarment(inp); if (!inp.finish) return { g };
+    const fin = finishGarment(Object.assign({ D: inp.D, u: inp.u, g, body: inp.body, onStep: inp.onStep }, inp.finish));
+    return { g, fin };
+  }
+
+  // Stage 7: a piece worn on one body carried onto another of the same make (the body generator's bodies share one mesh):
+  // each point rides the nearest triangle of the first body (its place on it and its height off it) to the same triangle of
+  // the second, the height scaled with that triangle's size; a rigid piece (knife, bag) is moved whole, as its middle rides
+  // (break accbind: the piece left where it was on the first body)
+  function carryOnBody(A, P0, P1, T, rigid, u) {
+    u = u || 1; const out = new Float32Array(A); if (BRK === "accbind") return out;
+    const grid = triGrid(P0, T, 0.03 * u), ride = (x, y, z, o) => { const h = grid.nearest(x, y, z, 6); if (!h) { o[0] = x; o[1] = y; o[2] = z; return; }
+      const t = h[0], a = T[t * 3], b = T[t * 3 + 1], c = T[t * 3 + 2], w0 = 1 - h[1] - h[2];
+      const fr = (P, k) => [0, 1, 2].map(i => w0 * P[a * 3 + i] + h[1] * P[b * 3 + i] + h[2] * P[c * 3 + i]);
+      const nrm = P => { const e1 = [P[b * 3] - P[a * 3], P[b * 3 + 1] - P[a * 3 + 1], P[b * 3 + 2] - P[a * 3 + 2]], e2 = [P[c * 3] - P[a * 3], P[c * 3 + 1] - P[a * 3 + 1], P[c * 3 + 2] - P[a * 3 + 2]];
+        const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(n[0], n[1], n[2]) || 1e-12; return [n[0] / l, n[1] / l, n[2] / l, l]; };
+      const q0 = fr(P0), q1 = fr(P1), n0 = nrm(P0), n1 = nrm(P1), d = [x - q0[0], y - q0[1], z - q0[2]], hgt = d[0] * n0[0] + d[1] * n0[1] + d[2] * n0[2];
+      const k = Math.sqrt(n1[3] / n0[3]), tan = [d[0] - hgt * n0[0], d[1] - hgt * n0[1], d[2] - hgt * n0[2]];
+      for (let i = 0; i < 3; i++) o[i] = q1[i] + tan[i] * k + n1[i] * hgt * k; };
+    const o = [0, 0, 0];
+    if (rigid) { let cx = 0, cy = 0, cz = 0; const n = A.length / 3; for (let i = 0; i < n; i++) { cx += A[i * 3]; cy += A[i * 3 + 1]; cz += A[i * 3 + 2]; } cx /= n; cy /= n; cz /= n;
+      // a rigid piece (bag, knife, herbs) keeps its shape but is sized with the body: height ratio of the two bodies (break carryscale)
+      const hy = P => { let lo = 1e9, hi = -1e9; for (let i = 1; i < P.length; i += 3) { if (P[i] < lo) lo = P[i]; if (P[i] > hi) hi = P[i]; } return hi - lo; };
+      const sc = BRK === "carryscale" ? 1 : hy(P1) / hy(P0);
+      ride(cx, cy, cz, o); for (let i = 0; i < n; i++) { out[i * 3] = o[0] + (A[i * 3] - cx) * sc; out[i * 3 + 1] = o[1] + (A[i * 3 + 1] - cy) * sc; out[i * 3 + 2] = o[2] + (A[i * 3 + 2] - cz) * sc; } return out; }
+    for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
+    return out;
+  }
+  const api = { GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
+  api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
+})(typeof self !== "undefined" ? self : this);

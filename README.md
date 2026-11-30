@@ -1,0 +1,133 @@
+<p align="center"><img src="docs/img/hero.svg" width="800" alt="MeshTailor. Put cut-out clothes back on a body, in your browser."></p>
+
+<p align="center">A browser tool for fitting clothes, armour and props onto a 3D body by hand.<br>Pick a garment up, drape it with real cloth, pin it, tighten it and export the dressed model.</p>
+
+<p align="center"><img src="https://img.shields.io/badge/version-0.9%20beta-39c5cf" alt="Version 0.9, beta"> <img src="https://img.shields.io/badge/checks-proven%20by%20breaking-39c5cf" alt="Every check proven by breaking its feature"> <img src="https://img.shields.io/badge/runs%20in-your%20browser-8b949e" alt="Runs in your browser"> <img src="https://img.shields.io/badge/uploads-none-8b949e" alt="Your model is never uploaded"> <img src="https://img.shields.io/badge/licence-MIT-8b949e" alt="MIT licence"></p>
+
+<p align="center"><a href="#start">Start</a> · <a href="#what-it-does">What it does</a> · <a href="#pin-notes-for-your-ai-helper">Pin notes</a> · <a href="#proof">Proof</a> · <a href="#limits">Limits</a> · <a href="GUIDE.md">Guide</a></p>
+
+> [!NOTE]
+> **Beta, and AI-made.** Claude (Anthropic) wrote the code and the checks, with the developer directing and judging
+> the results by eye. No outside programmer has reviewed it yet.
+
+<!-- PLACEHOLDER (not for release): a short screen recording or picture goes here: a garment picked up, draped on a
+body and pinned. Use a model you are free to show. -->
+
+**Part of a pair.** [MeshShears](https://github.com/khelevaster-ship-it/Meshshears) cuts a fused character model
+(body, clothes and props all one mesh) into separate pieces by painting on it. MeshTailor puts those pieces back on a
+body. Pairs you tick in MeshShears' **Keep joined** (a bag and its strap) arrive here already joined where they meet.
+
+## Start
+
+**Try it:** https://khelevaster-ship-it.github.io/meshtailor/
+
+Or grab a copy (the green **Code** button, then **Download ZIP**), unzip it and double-click `index.html`. That works
+offline, and your model never gets uploaded anywhere.
+
+Open a body and the pieces (`.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, or a `.zip` of them, such as a MeshShears
+export). The pieces wait an arm's length beside the body. Press H on one to put it on where it was drawn to be worn,
+or carry it over yourself.
+
+## What it does
+
+Set a garment to Cloth and it drapes with real cloth physics; knives, boots and buckles stay Solid and never
+bend. Gravity keys pull the cloth down, onto the body, sideways or off it while you work.
+
+**New garment from this cut:** pick a garment cut out of a Meshy model and MeshTailor measures it and makes a brand-new one from flat panels, sewn and hung on the body with real cloth, belt drawn in. Its type (two shoulders or one) and how fitted it is are kept with the cut. It wears the paint of the cut itself (or another painted piece), and the belts, boots and gear are fitted onto it. It is made in the background with a progress bar, so you can keep working.
+
+Then the fixes, all by hand and all undoable:
+
+- **Show holes** lights up the body wherever it shows through a garment, so you can see every hole and gap a cut
+  left, even on ragged or rounded-over edges. **Close** grows matching cloth over one, tucked under its edge.
+- **Cloth brush (F):** paint over a hole as you see it and cloth grows there at the depth of the cloth around it (no body needed), the garment's own look, tucked under the edges.
+- **One layer:** the selected garment remade as one sheet over the body, its outermost cloth only (linings, flaps and stacked patches gone), picture kept, fringes and tassels kept as they were, light enough to stay quick. No body needed: without one, the garment makes its own stand-in from the space it wraps round.
+- **Light enough to record:** a big garment is redrawn every second or third picture while it moves (in full when it rests), and a still view is not redrawn at all, so a screen recorder keeps up.
+- **Clone brush (K):** Alt-click good cloth, paint over a bad spot, and the look is copied across.
+- **Tidy brush (O):** drag along a ragged edge: teeth are cut off and the edge smoothed into a line. Only the edge changes.
+- **Shape brush (J):** brush over shards, spikes and flat patches and they take the shape of the good cloth around them.
+- **Pin (N)** holds a spot or stitches cloth to a solid, such as a strap to its bag. **Tighten (T)** pulls cloth snug.
+  **Patch (P)** brushes a gap shut.
+
+Export gives you `dressed.glb`, or one file per piece, with every piece's points kept in the order they came in.
+
+## Pin notes for your AI helper
+
+For the small fixes you would rather hand to an AI coding helper than do by hand. Switch on **Pin a note** (in the
+Pin notes card), click the model where something is wrong, and write what it is. Each click drops the next numbered
+pin. Add as many as you like, then press **Hand off to agent**: it saves a zip with
+
+- `notes_for_agent.md`: every pin's number, your note, the piece it is on and where it is, in the model's own units;
+- `notes.json`: the same, for a program to read;
+- `view.png`: the view as you see it, with the numbered pins drawn on.
+
+**Copy notes** puts the same text on the clipboard instead. Pins are kept with your work.
+
+Pin notes change none of the controls. They add no keys; only a plain click (or a one-finger tap) while Pin a note is
+on drops a pin. Right drag, the wheel, middle drag, two-finger moves and every key do what they always do, and a drag
+that starts on a pin still turns the view. MeshShears has the same pins.
+
+## Getting around
+
+- Click a piece to pick it up and click again to put it down, or drag and let go. Right drag turns the view, the wheel
+  zooms, middle drag slides. W A S D and the arrow keys move too, R resets the view. Every key is listed in the
+  corner of the screen (click its title to fold it away).
+- Holding a solid: Q and E turn it. Hold Shift and drag to roll it like a ball.
+- Gravity: 1 down, 2 onto the body, 3 off it, 4 to 7 sideways, 8 up, 0 off. X pauses.
+- Ctrl+Z and Ctrl+Y undo and redo everything.
+- Your work is kept in the browser. File, then Save project, gives you a file you can open on another computer.
+
+## Proof
+
+Every feature has automatic checks, and each check is proven by breaking its feature on purpose (`BREAK=<name>`) and
+watching that check fail. The results are AI-made and checked by their author.
+
+| Checks | Run | Result |
+|---|---|---|
+| Cloth engine | `node test/core_checks.js` | 53 pass |
+| Holes: find and close | `node test/heal_checks.js` | 15 pass |
+| Show holes and One layer | `node test/cover_checks.js` | 20 pass |
+| New garment: pattern and cloth | `node test/garment_checks.js`, `cloth_quality_checks.js` | 13 and 6 pass |
+| New garment: reading a cut | `node test/read_checks.js` | 13 pass |
+| Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
+
+The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
+and generated bodies (`hang_checks.js`, `garment_bodies_checks.js`, `garment_finish_checks.js`, `garment_page_checks.js`,
+`garment_disk_checks.js`) need a set of test figures that is not in this repository; they are kept here so the method
+is public.
+
+## Limits
+
+- Fit on a standing body. Poses come later.
+- A belt bigger than the hips slides down, as a real one would. Tighten it first.
+- Thick garments (an inside and an outside skin, as AI-made models often have) are treated as one sheet.
+- Chrome and Edge are fastest. Firefox works.
+
+Every feature is described in detail in [GUIDE.md](GUIDE.md).
+
+## Folder
+
+- `index.html` and `app.js` are the page.
+- `drape_core.js` is the cloth (position-based cloth on a light net; the full mesh rides on it).
+- `garment_core.js` makes a brand-new garment from a cut (measured, cut from flat panels, hung); the page runs it on a core of its own, with a progress bar and Stop.
+- `heal_core.js` and `cover_core.js` find holes and close them.
+- `pin_notes.js` is the pin notes (the same file as in MeshShears).
+- `vendor/` holds three.js and its loaders.
+- `test/` holds the checks (see Proof).
+
+## Good for
+
+Fitting separated clothing, armour and accessories back onto a character body; dressing AI-generated 3D characters
+whose clothes were cut out of one fused mesh; draping capes, sashes, skirts and straps by hand; closing the holes left
+where accessories were cut out; touching up textures and ragged edges before rigging. It is a browser-based cloth
+fitting and draping tool (position-based dynamics, layers, pins and stitches, hole detection from the body) that
+reads GLB, glTF, OBJ, FBX, STL and PLY and exports GLB for Unity, Unreal, Godot or Blender.
+
+## Disclosure
+
+MeshTailor is AI-made (built by the developer with AI help).
+
+## Credits and licence
+
+MIT. Free to use, change and share. See [LICENSE](LICENSE). It's built on three.js (MIT), with Google's Draco decoder
+(Apache 2.0), fflate (MIT) and coi-serviceworker (MIT). Full details are in [THIRD_PARTY.md](THIRD_PARTY.md). The cloth
+engine takes ideas from published work on position-based cloth (Müller and others) and copies no code.

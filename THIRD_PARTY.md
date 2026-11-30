@@ -1,0 +1,11 @@
+# Third-party code
+
+| What | Where | Licence |
+|---|---|---|
+| three.js r128 with its loaders (GLTF, OBJ, MTL, FBX, STL, PLY, DRACO, NURBS) and GLTFExporter | `vendor/` | MIT, see `three_LICENSE.txt` |
+| Draco decoder (inlined in `vendor/draco_assets.js`) | `vendor/` | Apache 2.0 (Google) |
+| fflate | `vendor/fflate.min.js` | MIT (Arjun Barrett) |
+| coi-serviceworker | `coi-serviceworker.js` | MIT, see `coi-serviceworker_LICENSE.txt` |
+| Page styling | `style.css` | Shared with MeshShears (MIT) |
+
+The cloth engine (`drape_core.js`) and the page (`app.js`) were written for this tool. They take ideas from published work on position-based cloth (Müller and others), and they copy no code.

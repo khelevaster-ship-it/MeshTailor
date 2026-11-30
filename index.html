@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MeshTailor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<style>
+/* what this tool adds to the shared look */
+.pieces { display: flex; flex-direction: column; gap: 3px; }
+.pc { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 6px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+.pc:hover { background: var(--chip); }
+.pc.current { border-color: var(--accent); background: var(--accent-soft); }
+.pc .state { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+.pc .state.live { background: #2f9e44; box-shadow: 0 0 0 3px color-mix(in srgb, #2f9e44 25%, transparent); }
+.pc .nm { min-width: 0; }
+.pc .nm b { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc .nm span { font-size: 11.5px; color: var(--muted); }
+.pc select { min-height: 28px; padding: 2px 6px; font-size: 12.5px; }
+.pad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.pad button { flex-direction: column; gap: 1px; min-height: 48px; font-size: 11.5px; line-height: 1.15; padding: 4px 2px; }
+.pad button b { font-size: 16px; font-weight: 500; }
+.pad button kbd { font: 10px var(--font-num); color: inherit; opacity: .7; }
+.tools.four { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+#holding { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: var(--accent); color: var(--accent-fg); padding: 7px 14px; border-radius: 999px; font-size: 13px; font-weight: 500; z-index: 4; pointer-events: none; box-shadow: var(--shadow); white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+#paused { position: absolute; right: 12px; top: 12px; background: var(--card); border: 1px solid var(--line); padding: 5px 10px; border-radius: 8px; font-size: 12.5px; z-index: 4; }
+#gravArrow { position: absolute; right: 14px; bottom: 14px; width: 64px; height: 64px; pointer-events: none; color: var(--fg); opacity: .8; }
+#gravArrow svg { width: 64px; height: 64px; stroke-width: 2.2; }
+.sel-none .need-sel { opacity: .45; pointer-events: none; }
+.kindrow { display: flex; gap: 6px; align-items: center; }
+.kindrow .sub { flex: 1; }
+</style>
+<script src="coi-serviceworker.js"></script>
+</head>
+<body>
+<div id="app" class="nomodel sel-none">
+  <header id="bar">
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a2 2 0 0 1 2 2c0 1-1 1.6-2 2.2V9M12 9L3 16c-1 .8-.5 2 .8 2h16.4c1.3 0 1.8-1.2.8-2z"/></svg><span>MeshTailor</span></div>
+    <a class="sister" href="https://github.com/khelevaster-ship-it/Meshshears" target="_blank" rel="noopener" title="First step: cut a fused model into separate pieces with MeshShears">Cut pieces: MeshShears ↗</a>
+    <div class="figpick">
+      <button id="openModel" class="ghost" title="Add a body, clothes or props (or drop files on the view)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span>Add models</span></button>
+      <span id="modelInfo" class="sub"></span>
+    </div>
+    <div class="barright">
+      <button id="theme" class="icon" title="Light or dark look" aria-label="Look: follows your system"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18zM12 3a9 9 0 0 1 0 18"/></svg></button>
+      <button id="undo" class="icon" disabled title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+      <button id="redo" class="icon" disabled title="Redo (Ctrl+Y)" aria-label="Redo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+      <div class="menuwrap">
+        <button id="fileMenuBtn" class="ghost" aria-haspopup="true" aria-expanded="false">File<svg viewBox="0 0 24 24" aria-hidden="true" class="caret"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div id="fileMenu" class="menu" role="menu" hidden>
+          <button id="exportDressed" role="menuitem">Export the dressed model (.glb)…</button>
+          <button id="exportEach" role="menuitem">Export each piece (.zip of .glb)…</button>
+          <hr>
+          <button id="saveProject" role="menuitem">Save the project to a file…</button>
+          <button id="openProject" role="menuitem">Open a project file…</button>
+          <button id="forget" role="menuitem">Clear everything from this browser</button>
+          <hr>
+          <button id="showGuide" role="menuitem">How it works</button>
+        </div>
+      </div>
+      <button id="export" class="primary" disabled title="Export .glb">Export</button>
+    </div>
+    <input id="modelInput" type="file" multiple accept=".glb,.gltf,.obj,.fbx,.stl,.ply,.zip,.mtl,.bin,.png,.jpg,.jpeg,.webp,.tga" hidden>
+    <input id="projectInput" type="file" accept=".zip,.clothpin,.meshdrape,.meshtailor" hidden>
+  </header>
+  <div id="stage">
+    <canvas id="view" tabindex="0" aria-label="The model. Click a garment to pick it up, right drag to turn."></canvas>
+    <div id="cursor" hidden></div>
+    <div id="turnRing" hidden></div>
+    <div id="help"></div>
+    <div id="holding" hidden></div>
+    <div id="paused" hidden>Paused (X)</div>
+    <div id="gravArrow" title="Which way gravity pulls"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" stroke-opacity=".25"/><path id="gravPath" d="M32 14v34M22 38l10 10 10-10"/></svg></div>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+    <div id="loading" hidden>Loading…</div>
+    <div id="making" hidden><div class="makingcard"><div id="makingText">Making a new garment…</div><div class="makingtrack"><div id="makingBar"></div></div><button id="makingStop" class="ghost">Stop</button></div></div>
+    <div id="empty">
+      <div class="emptycard">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+        <h1>Drop a body and its clothes here</h1>
+        <p>One file with everything, or several: a body plus garments and props. .glb, .gltf, .obj, .fbx, .stl, .ply, or a <a href="https://github.com/khelevaster-ship-it/Meshshears" target="_blank" rel="noopener">MeshShears</a> .zip.</p>
+        <button id="emptyOpen" class="primary">Choose files</button>
+        <button id="resume" hidden>Continue where you left off</button>
+        <p class="sub">Your models stay on your computer. Nothing is uploaded.</p>
+      </div>
+    </div>
+    <div id="dropzone" hidden><div>Drop to add</div></div>
+    <div id="guide" role="dialog" aria-labelledby="guideTitle" hidden>
+      <h2 id="guideTitle">How it works</h2>
+      <ol>
+        <li><b>Click a garment</b> to pick it up. It sticks to your mouse. Move it where it should go and <b>click again</b> to let go. The wheel pushes it away or pulls it closer.</li>
+        <li><b>Gravity</b>: press <b>1</b> for down, <b>2</b> to pull it onto the body, and the other number keys to push it sideways. It drapes and settles by itself.</li>
+        <li><b>Pin</b> (N) holds a spot in place. <b>Tighten</b> (T) pulls a belt or sash snug; Shift loosens.</li>
+        <li>Knives, boots and other hard things are <b>Solid</b>: they move and turn but never bend. Pick them up the same way; Q and E turn them, or hold Shift and move the mouse to turn them any way.</li>
+        <li><b>Export</b> saves the dressed model. Your work is kept in this browser as you go.</li>
+      </ol>
+      <button id="guideOk" class="primary">Got it</button>
+    </div>
+  </div>
+  <aside id="panel" aria-label="Fitting tools">
+    <section class="card">
+      <h2>Pieces</h2>
+      <div id="pieces" class="pieces"></div>
+      <div id="piecesNote" class="sub">The piece you pick up moves. The others hold still and it rests on them.</div>
+      <div class="row" style="margin-top:6px"><button id="getDressed" title="Put every piece on where it was drawn (Shift+H)">Get dressed</button></div>
+    </section>
+
+    <section class="card">
+      <h2>Hand</h2>
+      <div class="tools four" role="group" aria-label="Tools">
+        <button id="tool-grab" data-tool="grab" title="Grab (G): click to pick up, click to put down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V11M11 10V4.5a1.5 1.5 0 0 1 3 0V11M14 10.5V6a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-7 7h-.5A6.5 6.5 0 0 1 4 15.7L3.3 12a1.5 1.5 0 0 1 2.7-1L8 14"/></svg><span>Grab</span></button>
+        <button id="tool-pin" data-tool="pin" title="Pin (N): hold a spot still. Over a solid it stitches. Shift-click unpins"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z"/></svg><span>Pin</span></button>
+        <button id="tool-tighten" data-tool="tighten" title="Tighten (T): hold to pull snug. Shift loosens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h5M15 12h5M9 8l3 4-3 4M15 8l-3 4 3 4"/></svg><span>Tighten</span></button>
+        <button id="tool-move" data-tool="move" title="Move (M): drag a piece. Shift turns"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg><span>Move</span></button>
+        <button id="tool-patch" data-tool="patch" title="Patch (P): brush across a gap to join its edges"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16M4 16h16M8 8v8M12 8v8M16 8v8"/></svg><span>Patch</span></button>
+        <button id="tool-clone" data-tool="clone" title="Clone (K): Alt-click a source, then paint"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="17" r="3"/><path d="M9.5 15l9-9a2 2 0 0 1 3 3l-9 9M14 4h-4v4"/></svg><span>Clone</span></button>
+        <button id="tool-smooth" data-tool="smooth" title="Tidy (O): drag along a ragged edge: cuts off teeth, smooths it into a line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15c3-6 6 2 9-3s6 1 9-3M3 20h18"/></svg><span>Tidy</span></button>
+        <button id="tool-shape" data-tool="shape" title="Match shape (J): brush over shards, spikes and flat patches; they take the shape of the good cloth round them"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16c4-7 14-7 18 0M7 12l2 2M12 10v3M17 12l-2 2"/></svg><span>Shape</span></button>
+        <button id="tool-fill" data-tool="fill" title="Cloth (F): paint over a hole as you see it, a little past its edge (no body needed). Alt: copy from. Shift: rub off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c4-1 6-4 7-8l5-5 3 3-5 5c-4 1-7 3-8 7z"/></svg><span>Cloth</span></button>
+        <button id="tool-turn" data-tool="turn" title="Turn the view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></svg><span>Turn</span></button>
+      </div>
+      <div class="row"><label for="hand" class="grow">Hand size</label><span id="handVal" class="val">4 cm</span></div>
+      <input id="hand" type="range" min="1" max="30" step="0.5" value="4" aria-label="Hand size in centimetres">
+      <div id="foldsRow" hidden><div class="row"><label for="folds" class="grow" title="How much of the cloth's own folds the painted cloth copies">Folds</label><span id="foldsVal" class="val">60%</span></div>
+      <input id="folds" type="range" min="0" max="100" step="5" value="60" aria-label="Folds copied into painted cloth"></div>
+    </section>
+
+    <section class="card">
+      <div class="row"><h2 class="grow">Gravity</h2><button id="pause" class="ghost" title="Stop or start the cloth (X)">Pause</button></div>
+      <div class="pad" id="gravPad" role="group" aria-label="Which way gravity pulls">
+        <button data-g="away"><b>↗</b>Away from you<kbd>7</kbd></button>
+        <button data-g="up"><b>↑</b>Up<kbd>8</kbd></button>
+        <button data-g="out"><b>⇱</b>Off the body<kbd>3</kbd></button>
+        <button data-g="left"><b>←</b>Left<kbd>4</kbd></button>
+        <button data-g="off"><b>·</b>Off<kbd>0</kbd></button>
+        <button data-g="right"><b>→</b>Right<kbd>5</kbd></button>
+        <button data-g="hug"><b>⇲</b>Onto the body<kbd>2</kbd></button>
+        <button data-g="down"><b>↓</b>Down<kbd>1</kbd></button>
+        <button data-g="toward"><b>↙</b>Toward you<kbd>6</kbd></button>
+      </div>
+      <div class="row"><label for="gStrength" class="grow">Strength</label><span id="gStrengthVal" class="val">100%</span></div>
+      <input id="gStrength" type="range" min="0" max="300" step="5" value="100" aria-label="Gravity strength">
+    </section>
+
+    <section class="card need-sel" id="pieceCard">
+      <div class="kindrow"><h2 id="selName" class="grow">No piece picked</h2></div>
+      <div class="row"><span class="grow sub">Layer <b id="layerNum">1</b> of <span id="layerOf">1</span>, counted out from the skin</span></div>
+      <div class="row three">
+        <button id="layerIn" title="Layer under">Closer to the body</button>
+        <button id="layerOut" title="Layer over">Farther out</button>
+        <span></span>
+      </div>
+      <div id="clothOpts">
+        <div class="row"><label for="fabric" class="grow">Fabric</label>
+          <select id="fabric" aria-label="Fabric: sets how stiff, grippy and thick it is">
+            <option value="">Your own settings</option><option value="silk">Silk</option><option value="cotton">Cotton</option><option value="wool">Wool</option><option value="leather">Leather</option><option value="fur">Fur, thick</option>
+          </select></div>
+        <div class="row"><label for="stiff" class="grow">Floppy ↔ stiff</label><span id="stiffVal" class="val">50</span></div>
+        <input id="stiff" type="range" min="0" max="100" step="1" value="50" aria-label="How stiff the cloth is">
+        <div class="row"><label for="fitSize" class="grow">Loose ↔ tight</label><span id="fitSizeVal" class="val">0%</span></div>
+        <input id="fitSize" type="range" min="-25" max="25" step="1" value="0" aria-label="Loosen or tighten the whole piece">
+        <div class="row"><label for="grip" class="grow">Slippery ↔ grippy</label><span id="gripVal" class="val">50</span></div>
+        <input id="grip" type="range" min="0" max="100" step="1" value="50" aria-label="How much the cloth grips what it rests on">
+        <div class="row"><label for="gap" class="grow">Gap to what's under it</label><span id="gapVal" class="val">3 mm</span></div>
+        <input id="gap" type="range" min="0.5" max="15" step="0.5" value="3" aria-label="Gap between the cloth and what it rests on, in millimetres">
+        <div class="row"><span id="pokeNote" class="sub grow"></span></div>
+      </div>
+      <div id="solidOpts" hidden>
+        <div class="row"><label for="solidSize" class="grow">Size</label><span id="solidSizeVal" class="val">100%</span></div>
+        <input id="solidSize" type="range" min="50" max="150" step="1" value="100" aria-label="Size of the solid piece">
+      </div>
+      <div class="row three">
+        <button id="popOut" title="Push out of the body">Out of the body</button>
+        <button id="settle" title="Solid: rest it on the body and what is under it, just clear (moves, turns, sizes a little; never bends)">Settle</button>
+        <button id="skinTight" title="Skin-tight fit (cloth only)">Skin tight</button>
+        <button id="clearPins" title="Remove all pins">Clear pins</button>
+        <button id="resetPiece" title="Reset this piece">Start over</button>
+        <button id="healFind" title="Find holes to close">Heal holes</button>
+        <button id="coverFind" title="Show where the body shows through">Show holes</button>
+        <button id="oneLayer" title="Remake this piece as one sheet: only its outermost cloth, inner walls and loose flaps gone, picture kept (Ctrl+Z undoes)">One layer</button>
+      </div>
+      <div id="garmentBox" hidden>
+        <div class="row"><label for="gType" class="grow">Garment type</label>
+          <select id="gType" aria-label="The garment's type, kept with the cut"><option value="">Read from the cut</option><option value="two">Two shoulders</option><option value="one">One shoulder</option></select></div>
+        <div class="row"><label for="gFit" class="grow">Loose as cut ↔ fitted</label><span id="gFitVal" class="val">0%</span></div>
+        <input id="gFit" type="range" min="0" max="100" step="5" value="0" aria-label="How close the new garment is drawn to the body">
+        <div class="row"><label for="gPaint" class="grow">Paint from</label>
+          <select id="gPaint" aria-label="A painted garment worn on this body whose paint the new garment takes"><option value="">None (one colour)</option></select></div>
+        <div class="row"><label for="gWearer" class="grow">Worn by</label>
+          <select id="gWearer" aria-label="Who this body is: men and women wear all the gear, elders and children only the belt and boots"><option value="man">Man (all the gear)</option><option value="woman">Woman (all the gear)</option><option value="elder">Elder (belt and boots)</option><option value="child">Child (belt and boots)</option></select></div>
+        <label class="switch"><input id="gQuick" type="checkbox"> Quick (2 cm cloth, for a first look)</label>
+        <div class="row"><button id="newGarment" class="primary" title="Measure this cut and make a brand-new garment from flat panels to its numbers, hung on this body with its belt drawn in (Ctrl+Z goes back to the cut)">New garment from this cut</button></div>
+      </div>
+      <div id="coverBox" hidden>
+        <div class="sub" id="coverIntro"></div>
+        <div class="row"><label for="coverMin" class="grow">Hide spots smaller than</label><span id="coverMinVal" class="val">3 cm²</span></div>
+        <input id="coverMin" type="range" min="0" max="100" step="1" value="3" aria-label="Hide holes smaller than this">
+        <div id="coverList"></div>
+        <div class="row"><button id="coverClose" class="ghost">Done</button></div>
+      </div>
+      <div id="healBox" hidden>
+        <div class="sub" id="healIntro"></div>
+        <div id="healList"></div>
+        <div class="row"><button id="healGo" class="primary">Heal ticked</button><button id="healCancel" class="ghost">Cancel</button></div>
+      </div>
+    </section>
+
+    <details class="card" id="pinNotes" open></details>
+
+    <details class="card" id="displayOpts">
+      <summary>Display</summary>
+      <label class="switch"><input id="showNet" type="checkbox"> Show the cloth net</label>
+      <label class="switch"><input id="showInside" type="checkbox" checked> Mark cloth that is inside the body</label>
+      <label class="switch"><input id="exportBody" type="checkbox" checked> Export includes the body</label>
+      <div id="speedNote" class="sub"></div>
+    </details>
+
+    <section class="card">
+      <h2>Saving</h2>
+      <div class="row"><span id="saveStatus" class="sub grow">Nothing yet</span></div>
+    </section>
+  </aside>
+</div>
+<script src="vendor/three.min.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="vendor/OBJLoader.js"></script>
+<script src="vendor/MTLLoader.js"></script>
+<script src="vendor/GLTFExporter.js"></script>
+<script src="vendor/fflate.min.js"></script>
+<script src="vendor/NURBSUtils.js"></script>
+<script src="vendor/NURBSCurve.js"></script>
+<script src="vendor/FBXLoader.js"></script>
+<script src="vendor/STLLoader.js"></script>
+<script src="vendor/PLYLoader.js"></script>
+<script src="vendor/DRACOLoader.js"></script>
+<script src="drape_core.js"></script>
+<script src="garment_core.js"></script>
+<script src="heal_core.js"></script>
+<script src="cover_core.js"></script>
+<script src="pin_notes.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
