@@ -53,6 +53,12 @@ Then the fixes, all by hand and all undoable:
 
 Export gives you `dressed.glb`, or one file per piece, with every piece's points kept in the order they came in.
 
+**Rigged export and pose check:** load a body with a skeleton and the export carries its bones, with weights copied
+onto every garment (smoothed where bones meet) and each solid piece on the one bone it sits on, so a posing tool opens
+it ready to move. The **pose check** shows the dressed figure in an A pose, T pose, arms up, a crouch or a stride, with
+any cloth pushed into the body marked in red. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
+3ds Max skeletons by their bone names; for any other, click its twelve joints once.
+
 ## Pin notes for your AI helper
 
 For the small fixes you would rather hand to an AI coding helper than do by hand. Switch on **Pin a note** (in the
@@ -92,6 +98,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: pattern and cloth | `node test/garment_checks.js`, `cloth_quality_checks.js` | 13 and 6 pass |
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
+| Bones, weights and pose check | `node test/rig_checks.js` | 30 pass; 15 breaks each fail |
 
 The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
 and generated bodies (`hang_checks.js`, `garment_bodies_checks.js`, `garment_finish_checks.js`, `garment_page_checks.js`,
@@ -100,7 +107,8 @@ is public.
 
 ## Limits
 
-- Fit on a standing body. Poses come later.
+- Fit on a standing body. The pose check shows the fitting in a pose; the cloth is not refitted for it.
+- Rigging needs a body that already has a skeleton.
 - A belt bigger than the hips slides down, as a real one would. Tighten it first.
 - Thick garments (an inside and an outside skin, as AI-made models often have) are treated as one sheet.
 - Chrome and Edge are fastest. Firefox works.
@@ -113,6 +121,7 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
 - `drape_core.js` is the cloth (position-based cloth on a light net; the full mesh rides on it).
 - `garment_core.js` makes a brand-new garment from a cut (measured, cut from flat panels, hung); the page runs it on a core of its own, with a progress bar and Stop.
 - `heal_core.js` and `cover_core.js` find holes and close them.
+- `rig_core.js` is the bones: which bone is which, the weights for every piece, and the poses.
 - `pin_notes.js` is the pin notes (the same file as in MeshShears).
 - `vendor/` holds three.js and its loaders.
 - `test/` holds the checks (see Proof).

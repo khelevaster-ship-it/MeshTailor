@@ -1,0 +1,293 @@
+// MeshTailor rig core: the body's bones carried through to the export, and a pose check.
+//  - which bone is which (bone roles), read from the names of the usual skeletons (MakeHuman, Mixamo, Meshy, the
+//    Unreal mannequin, Blender's Rigify, VRM, Character Creator, 3ds Max biped) or from joints the user clicks;
+//  - bone weights copied from the body onto each garment (nearest spot on the body, then smoothed so the cloth does
+//    not tear where two bones meet) and onto each solid piece (all of it on the one bone it sits on);
+//  - poses written as body parts and directions ("upper arms point out to the side"), not as bone turns, so the same
+//    pose works on any skeleton and from any rest pose (T, A or anything else): each bone is turned from where it
+//    points now to where the pose wants it.
+// Plain arrays in and out; the pose part uses THREE (vendor/three.min.js) for the bones.
+"use strict";
+(function (root) {
+  const SIDES = ["L", "R"], S_noFacing = () => !!(root.__clothpin && root.__clothpin.noFacing);
+  const LIMB = ["upperarm", "forearm", "hand", "thigh", "shin", "foot"];
+  const ROLES = ["hips", "chest", "head"].concat(...SIDES.map(s => LIMB.map(r => r + "_" + s)));
+  // the roles a pose needs (the others are found from these when their names say nothing)
+  const NEEDED = [].concat(...SIDES.map(s => LIMB.map(r => r + "_" + s)));
+  const PART = [
+    ["upperarm", /^(upperarm|uparm|arm|humerus)$/],
+    ["forearm", /^(forearm|lowerarm|loarm|elbow|radius|ulna)$/],
+    ["hand", /^(hand|wrist|palm)$/],
+    ["thigh", /^(thigh|upleg|upperleg|femur|hip)$/],
+    ["shin", /^(shin|calf|leg|lowerleg|loleg|knee|tibia)$/],
+    ["foot", /^(foot|ankle)$/],
+  ];
+  const CENTRE = [["hips", /^(hips|hip|pelvis)$/], ["head", /^head$/]];
+
+  // a bone name taken apart: its side ("L", "R" or ""), its part and its place in a chain of the same part
+  function parseName(name) {
+    let s = String(name || "").trim();
+    s = s.replace(/^.*[:|]/, "")                                     // mixamorig:LeftArm, Armature|Hips
+      .replace(/^(DEF|ORG|MCH)[-_.]/i, "").replace(/^J_(Bip|Adj|Sec)_/i, "").replace(/^CC_Base_/i, "")
+      .replace(/^Bip0?\d[ _]/i, "").replace(/^mixamorig\d*_?/i, "").replace(/^C[._ ]/, "");
+    let seg = 0, m = s.match(/[._](\d{3})$/); if (m) { seg = +m[1]; s = s.slice(0, -4); }
+    let side = "";
+    if ((m = s.match(/^(left|right)(?=[A-Z_. \-]|$)/)) || (m = s.match(/^(Left|Right|LEFT|RIGHT)/))) { side = m[1][0].toUpperCase(); s = s.slice(m[1].length); }
+    else if ((m = s.match(/^([LRlr])[._ \-]/))) { side = m[1].toUpperCase(); s = s.slice(2); }
+    else if ((m = s.match(/[._ \-]([LRlr])$/))) { side = m[1].toUpperCase(); s = s.slice(0, -2); }
+    else if ((m = s.match(/[._ \-]?(left|right)$/i))) { side = m[1][0].toUpperCase(); s = s.slice(0, -m[0].length); }
+    // three.js takes the dots and colons out of node names when it loads a glTF: upperarm01.L comes in as upperarm01L
+    else if ((m = s.match(/^(.*[a-z0-9])([LR])(\d{3})?$/))) { side = m[2]; s = m[1]; if (m[3]) seg = +m[3]; }
+    if (!seg && (m = s.match(/[._](\d{3})$/))) { seg = +m[1]; s = s.slice(0, -4); }
+    let core = s.toLowerCase().replace(/[^a-z0-9]/g, ""), num = 0;
+    if ((m = core.match(/^(.*?)(\d+)$/)) && m[1]) { core = m[1]; num = +m[2]; }
+    let part = "";
+    if (side) { for (const [p, re] of PART) if (re.test(core)) { part = p; break; } }
+    else for (const [p, re] of CENTRE) if (re.test(core)) { part = p; break; }
+    return { side, part, num, seg, core };
+  }
+
+  // bones: [{ name, parent (index or -1) }], used: which bones move any skin (optional). Returns role -> bone index.
+  function mapBones(bones, used) {
+    const depth = bones.map((b, i) => { let d = 0, k = b.parent; while (k >= 0 && d < 999) { d++; k = bones[k].parent; } return d; });
+    const best = {};
+    bones.forEach((b, i) => {
+      const q = parseName(b.name); if (!q.part) return;
+      const role = q.side ? q.part + "_" + q.side : q.part;
+      const score = (used && !used[i] ? 1e6 : 0) + depth[i] * 1000 + q.seg * 10 + q.num;
+      if (!(role in best) || score < best[role].score) best[role] = { i, score };
+    });
+    const map = {}; for (const r in best) map[r] = best[r].i;
+    const anc = i => { const a = []; while (i >= 0) { a.push(i); i = bones[i].parent; } return a; };
+    const lca = (a, b) => { if (a === undefined || b === undefined) return undefined; const A = new Set(anc(a)); for (const k of anc(b)) if (A.has(k)) return k; return undefined; };
+    if (map.hips === undefined) map.hips = lca(map.thigh_L, map.thigh_R);
+    map.chest = lca(map.upperarm_L, map.upperarm_R);
+    if (map.chest === undefined) delete map.chest; if (map.hips === undefined) delete map.hips;
+    // a chain must run the right way: forearm under its upper arm, shin under its thigh, and so on
+    const under = (c, p) => c !== undefined && p !== undefined && anc(c).includes(p);
+    for (const s of SIDES) for (const [c, p] of [["forearm", "upperarm"], ["hand", "forearm"], ["shin", "thigh"], ["foot", "shin"]])
+      if (map[c + "_" + s] !== undefined && map[p + "_" + s] !== undefined && !under(map[c + "_" + s], map[p + "_" + s])) delete map[c + "_" + s];
+    const missing = NEEDED.filter(r => map[r] === undefined);
+    return { map, missing, ok: !missing.length };
+  }
+  // the joints the user clicks when the names say nothing, in order; each click takes the bone that starts nearest
+  const CLICKS = [
+    ["upperarm_L", "the shoulder on the figure's left"], ["forearm_L", "the elbow on the figure's left"], ["hand_L", "the wrist on the figure's left"],
+    ["upperarm_R", "the shoulder on the figure's right"], ["forearm_R", "the elbow on the figure's right"], ["hand_R", "the wrist on the figure's right"],
+    ["thigh_L", "the hip joint on the figure's left"], ["shin_L", "the knee on the figure's left"], ["foot_L", "the ankle on the figure's left"],
+    ["thigh_R", "the hip joint on the figure's right"], ["shin_R", "the knee on the figure's right"], ["foot_R", "the ankle on the figure's right"],
+  ];
+  // heads: bone start points (flat xyz). Returns the bone whose start is nearest the clicked spot.
+  function nearestBone(heads, x, y, z, skip) {
+    let k = -1, d = Infinity;
+    for (let i = 0; i < heads.length / 3; i++) { if (skip && skip.has(i)) continue; const e = (heads[i * 3] - x) ** 2 + (heads[i * 3 + 1] - y) ** 2 + (heads[i * 3 + 2] - z) ** 2; if (e < d) { d = e; k = i; } }
+    return k;
+  }
+
+  /* ---------- bone weights onto the garments ---------- */
+  // the body's surface as a grid of its triangles, to find the nearest spot on it
+  function surface(P, T) {
+    const nt = T.length / 3; let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i++) { const a = i % 3; if (P[i] < lo[a]) lo[a] = P[i]; if (P[i] > hi[a]) hi[a] = P[i]; }
+    const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1, cell = size / 48, cells = new Map();
+    const key = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791);
+    for (let t = 0; t < nt; t++) {
+      const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3; if (a === b || b === c || a === c) continue;
+      const i0 = Math.floor((Math.min(P[a], P[b], P[c]) - lo[0]) / cell), i1 = Math.floor((Math.max(P[a], P[b], P[c]) - lo[0]) / cell);
+      const j0 = Math.floor((Math.min(P[a + 1], P[b + 1], P[c + 1]) - lo[1]) / cell), j1 = Math.floor((Math.max(P[a + 1], P[b + 1], P[c + 1]) - lo[1]) / cell);
+      const k0 = Math.floor((Math.min(P[a + 2], P[b + 2], P[c + 2]) - lo[2]) / cell), k1 = Math.floor((Math.max(P[a + 2], P[b + 2], P[c + 2]) - lo[2]) / cell);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) for (let k = k0; k <= k1; k++) { const h = key(i, j, k); let L = cells.get(h); if (!L) cells.set(h, L = []); L.push(t); }
+    }
+    // which way the triangles face: most models wind them to face out, some the other way round. Summed over the
+    // surface, the facing points away from the middle when it faces out
+    let cx = 0, cy = 0, cz = 0; for (let i = 0; i < P.length; i += 3) { cx += P[i]; cy += P[i + 1]; cz += P[i + 2]; } const nv = P.length / 3 || 1; cx /= nv; cy /= nv; cz /= nv;
+    let out = 0; for (let t = 0; t < nt; t++) { const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+      out += (uy * vz - uz * vy) * ((P[a] + P[b] + P[c]) / 3 - cx) + (uz * vx - ux * vz) * ((P[a + 1] + P[b + 1] + P[c + 1]) / 3 - cy) + (ux * vy - uy * vx) * ((P[a + 2] + P[b + 2] + P[c + 2]) / 3 - cz); }
+    return { P, T, lo, cell, cells, key, size, facing: out < 0 && !S_noFacing() ? -1 : 1 };
+  }
+  // closest point on triangle (Ericson), returns barycentric weights in out[0..2] and the squared distance
+  function closestTri(P, a, b, c, px, py, pz, out) {
+    const abx = P[b] - P[a], aby = P[b + 1] - P[a + 1], abz = P[b + 2] - P[a + 2], acx = P[c] - P[a], acy = P[c + 1] - P[a + 1], acz = P[c + 2] - P[a + 2];
+    const apx = px - P[a], apy = py - P[a + 1], apz = pz - P[a + 2];
+    const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz; let u, v, w;
+    if (d1 <= 0 && d2 <= 0) { u = 1; v = 0; w = 0; }
+    else {
+      const bpx = px - P[b], bpy = py - P[b + 1], bpz = pz - P[b + 2], d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+      if (d3 >= 0 && d4 <= d3) { u = 0; v = 1; w = 0; }
+      else {
+        const vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) { const t = d1 / (d1 - d3); u = 1 - t; v = t; w = 0; }
+        else {
+          const cpx = px - P[c], cpy = py - P[c + 1], cpz = pz - P[c + 2], d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+          if (d6 >= 0 && d5 <= d6) { u = 0; v = 0; w = 1; }
+          else {
+            const vb = d5 * d2 - d1 * d6;
+            if (vb <= 0 && d2 >= 0 && d6 <= 0) { const t = d2 / (d2 - d6); u = 1 - t; v = 0; w = t; }
+            else {
+              const va = d3 * d6 - d5 * d4;
+              if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const t = (d4 - d3) / ((d4 - d3) + (d5 - d6)); u = 0; v = 1 - t; w = t; }
+              else { const den = 1 / (va + vb + vc); v = vb * den; w = vc * den; u = 1 - v - w; }
+            }
+          }
+        }
+      }
+    }
+    const qx = u * P[a] + v * P[b] + w * P[c], qy = u * P[a + 1] + v * P[b + 1] + w * P[c + 1], qz = u * P[a + 2] + v * P[b + 2] + w * P[c + 2];
+    out[0] = u; out[1] = v; out[2] = w; out[3] = qx; out[4] = qy; out[5] = qz;
+    return (px - qx) ** 2 + (py - qy) ** 2 + (pz - qz) ** 2;
+  }
+  // the nearest spot on the surface: { t (triangle), b: [u, v, w], q: [x, y, z], d2 }, or null
+  function nearest(S, x, y, z) {
+    const { P, T, lo, cell, cells, key } = S, ci = Math.floor((x - lo[0]) / cell), cj = Math.floor((y - lo[1]) / cell), ck = Math.floor((z - lo[2]) / cell);
+    const out = [0, 0, 0, 0, 0, 0]; let best = null, bd = Infinity; const seen = new Set();
+    for (let r = 0; r < 64; r++) {
+      if (best && (r - 1) * cell > Math.sqrt(bd)) break;
+      for (let i = ci - r; i <= ci + r; i++) for (let j = cj - r; j <= cj + r; j++) for (let k = ck - r; k <= ck + r; k++) {
+        if (Math.max(Math.abs(i - ci), Math.abs(j - cj), Math.abs(k - ck)) !== r) continue;
+        const L = cells.get(key(i, j, k)); if (!L) continue;
+        for (const t of L) { if (seen.has(t)) continue; seen.add(t);
+          const d = closestTri(P, T[t * 3] * 3, T[t * 3 + 1] * 3, T[t * 3 + 2] * 3, x, y, z, out);
+          if (d < bd) { bd = d; best = { t, b: [out[0], out[1], out[2]], q: [out[3], out[4], out[5]], d2: d }; } }
+      }
+    }
+    return best;
+  }
+  function triNormal(P, T, t) {
+    const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, l = Math.hypot(nx, ny, nz) || 1;
+    return [nx / l, ny / l, nz / l];
+  }
+  // four (bone, weight) pairs a point, kept as the four biggest and summing to 1
+  function top4(m, idx, w, o) {
+    const e = [...m.entries()].filter(a => a[1] > 1e-6).sort((a, b) => b[1] - a[1]).slice(0, 4); let s = 0; for (const a of e) s += a[1];
+    for (let k = 0; k < 4; k++) { idx[o + k] = k < e.length ? e[k][0] : 0; w[o + k] = k < e.length && s > 0 ? e[k][1] / s : 0; }
+    if (!e.length) w[o] = 1;
+  }
+  // body: { P, T, idx (4 a point), w (4 a point) } in the same space as the garment's points G (flat xyz), whose
+  // triangles are GT. opts: { rigid (one bone for the whole piece), smooth (rounds of smoothing), surf (a surface()
+  // made earlier, to reuse) }. Returns { idx: Uint16Array, w: Float32Array, bone (the one bone, when rigid) }
+  function transferWeights(body, G, GT, opts) {
+    opts = opts || {};
+    const S = opts.surf || surface(body.P, body.T), n = G.length / 3, maps = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const h = nearest(S, G[i * 3], G[i * 3 + 1], G[i * 3 + 2]), m = new Map();
+      if (h) for (let c = 0; c < 3; c++) { const v = body.T[h.t * 3 + c]; for (let k = 0; k < 4; k++) { const wt = body.w[v * 4 + k] * h.b[c]; if (wt > 0) m.set(body.idx[v * 4 + k], (m.get(body.idx[v * 4 + k]) || 0) + wt); } }
+      maps[i] = m;
+    }
+    const idx = new Uint16Array(n * 4), w = new Float32Array(n * 4);
+    if (opts.rigid) {
+      const sum = new Map(); for (const m of maps) for (const [b, x] of m) sum.set(b, (sum.get(b) || 0) + x);
+      let bone = 0, bw = -1; for (const [b, x] of sum) if (x > bw) { bw = x; bone = b; }
+      for (let i = 0; i < n; i++) { idx[i * 4] = bone; w[i * 4] = 1; }
+      return { idx, w, bone };
+    }
+    // points at the same spot (seams in the picture) are smoothed as one, so a seam can never open
+    const rounds = opts.smooth === undefined ? 6 : opts.smooth;
+    if (rounds > 0 && GT && GT.length) {
+      const tol = S.size * 1e-6 + 1e-9, weld = new Int32Array(n), first = new Map();
+      for (let i = 0; i < n; i++) { const k = Math.round(G[i * 3] / tol) + "," + Math.round(G[i * 3 + 1] / tol) + "," + Math.round(G[i * 3 + 2] / tol); if (!first.has(k)) first.set(k, i); weld[i] = first.get(k); }
+      const nb = new Map(); const link = (a, b) => { if (a === b) return; let s = nb.get(a); if (!s) nb.set(a, s = new Set()); s.add(b); };
+      for (let t = 0; t < GT.length; t += 3) { const a = weld[GT[t]], b = weld[GT[t + 1]], c = weld[GT[t + 2]]; link(a, b); link(b, a); link(b, c); link(c, b); link(a, c); link(c, a); }
+      let cur = new Map(); for (let i = 0; i < n; i++) if (weld[i] === i) cur.set(i, maps[i]);
+      for (let r = 0; r < rounds; r++) {
+        const next = new Map();
+        for (const [i, m] of cur) {
+          const s = nb.get(i); if (!s || !s.size) { next.set(i, m); continue; }
+          const o = new Map(); for (const [b, x] of m) o.set(b, 0.5 * x);
+          const f = 0.5 / s.size; for (const j of s) for (const [b, x] of cur.get(j)) o.set(b, (o.get(b) || 0) + f * x);
+          next.set(i, o);
+        }
+        cur = next;
+      }
+      for (let i = 0; i < n; i++) maps[i] = cur.get(weld[i]);
+    }
+    for (let i = 0; i < n; i++) top4(maps[i], idx, w, i * 4);
+    return { idx, w };
+  }
+
+  /* ---------- skinning on the processor (for the pose check's count) ---------- */
+  // P: rest points, idx/w: 4 a point, M: one 4x4 (column major) a bone, already bone-world * inverse-bind
+  function skin(P, idx, w, M) {
+    const n = P.length / 3, out = new Float32Array(P.length);
+    for (let i = 0; i < n; i++) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; let ox = 0, oy = 0, oz = 0;
+      for (let k = 0; k < 4; k++) { const wt = w[i * 4 + k]; if (!wt) continue; const e = M[idx[i * 4 + k]];
+        ox += wt * (e[0] * x + e[4] * y + e[8] * z + e[12]); oy += wt * (e[1] * x + e[5] * y + e[9] * z + e[13]); oz += wt * (e[2] * x + e[6] * y + e[10] * z + e[14]); }
+      out[i * 3] = ox; out[i * 3 + 1] = oy; out[i * 3 + 2] = oz;
+    }
+    return out;
+  }
+  // garment points that sit more than tol inside the body (nearest spot on the body, and that spot's facing).
+  // Only points within reach (a tenth of the body's size) are asked; returns the list of point numbers
+  function insidePoints(BP, BT, G, tol, surf) {
+    const S = surf || surface(BP, BT), out = [], reach2 = (S.size * 0.1) ** 2;
+    for (let i = 0; i < G.length / 3; i++) {
+      const x = G[i * 3], y = G[i * 3 + 1], z = G[i * 3 + 2], h = nearest(S, x, y, z); if (!h || h.d2 > reach2) continue;
+      const nrm = triNormal(BP, BT, h.t), d = S.facing * ((x - h.q[0]) * nrm[0] + (y - h.q[1]) * nrm[1] + (z - h.q[2]) * nrm[2]);
+      if (d < -tol) out.push(i);
+    }
+    return out;
+  }
+
+  /* ---------- poses ---------- */
+  // each limb part's direction as [out to its own side, up the body, forward]; L and R may differ (a stride)
+  const POSES = {
+    rest: { label: "Rest (as loaded)" },
+    t: { label: "T pose", all: { upperarm: [1, 0, 0], forearm: [1, 0, 0], thigh: [0.1, -1, 0], shin: [0.1, -1, 0] } },
+    a: { label: "A pose", all: { upperarm: [1, -1, 0], forearm: [1, -1.15, 0.08], thigh: [0.1, -1, 0], shin: [0.1, -1, 0] } },
+    armsup: { label: "Arms up", all: { upperarm: [0.32, 1, 0.05], forearm: [0.12, 1, 0.22], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
+    crouch: { label: "Crouch", floor: true, all: { upperarm: [0.3, -0.55, 0.8], forearm: [0.12, -0.05, 1], thigh: [0.35, -0.3, 1], shin: [0.12, -1, -0.5] } },
+    stride: { label: "Stride", floor: true,
+      L: { upperarm: [0.18, -1, -0.38], forearm: [0.14, -1, -0.1], thigh: [0.04, -1, 0.5], shin: [0.04, -1, 0.08] },
+      R: { upperarm: [0.18, -1, 0.42], forearm: [0.12, -0.75, 0.75], thigh: [0.04, -1, -0.32], shin: [0.04, -1, -0.62] } },
+  };
+  const AIM = [["upperarm", "forearm"], ["forearm", "hand"], ["thigh", "shin"], ["shin", "foot"]];
+
+  // the body's own frame from its bones: up (hips to chest), side (right shoulder to left shoulder, across the body),
+  // forward (the way the toes point). heads: bone start points (world, THREE.Vector3 each)
+  function bodyFrame(map, heads, toes) {
+    const T = root.THREE, h = i => heads[i];
+    const mid = (a, b) => h(a).clone().add(h(b)).multiplyScalar(0.5);
+    const hips = map.hips !== undefined ? h(map.hips) : mid(map.thigh_L, map.thigh_R);
+    const top = map.chest !== undefined ? h(map.chest) : mid(map.upperarm_L, map.upperarm_R);
+    const up = top.clone().sub(hips).normalize();
+    const side = h(map.upperarm_L).clone().sub(h(map.upperarm_R)).add(h(map.thigh_L).clone().sub(h(map.thigh_R)));
+    side.addScaledVector(up, -side.dot(up)).normalize();
+    const fwd = new T.Vector3().crossVectors(side, up).normalize();
+    // the toes say which way is forward when the names have left and right the other way round
+    if (toes) { let s = 0; for (const s0 of SIDES) { const f = map["foot_" + s0]; if (f !== undefined && toes[s0]) s += toes[s0].clone().sub(h(f)).dot(fwd); } if (s < 0) fwd.negate(); }
+    return { up, side, fwd, hips };
+  }
+  // turns the bones (THREE.Bone, already in the scene) into the pose. bones: array, map: role -> index,
+  // toes: { L, R } world points ahead of each ankle (optional). Returns lift: how far to move the whole figure along up so its
+  // lowest foot stays on the floor (for poses that bend the legs), and up
+  function applyPose(name, bones, map, toes) {
+    const T = root.THREE, pose = POSES[name]; if (!pose || !pose.all && !pose.L) return { lift: 0 };
+    const heads = () => bones.map(b => b.getWorldPosition(new T.Vector3()));
+    let H = heads(); const F = bodyFrame(map, H, toes);
+    const lowFoot = HH => Math.min(...SIDES.map(s => HH[map["foot_" + s]].clone().sub(F.hips).dot(F.up)));
+    const floor0 = lowFoot(H), q = new T.Quaternion(), wq = new T.Quaternion(), pq = new T.Quaternion();
+    for (const s of SIDES) {
+      const spec = Object.assign({}, pose.all || {}, pose[s] || {});
+      // out: across the body toward this limb's own side
+      const outSign = Math.sign(H[map["upperarm_" + s]].clone().sub(F.hips).dot(F.side) || (s === "L" ? 1 : -1));
+      for (const [part, next] of AIM) {
+        const d = spec[part]; if (!d) continue;
+        const b = bones[map[part + "_" + s]], c = map[next + "_" + s]; if (!b || c === undefined) continue;
+        H = heads();
+        const from = H[map[part + "_" + s]], to = H[c], cur = to.clone().sub(from); if (cur.lengthSq() < 1e-12) continue; cur.normalize();
+        const want = F.side.clone().multiplyScalar(d[0] * outSign).addScaledVector(F.up, d[1]).addScaledVector(F.fwd, d[2]).normalize();
+        q.setFromUnitVectors(cur, want); b.getWorldQuaternion(wq);
+        if (b.parent) b.parent.getWorldQuaternion(pq); else pq.identity();
+        b.quaternion.copy(pq.invert().multiply(q).multiply(wq)); b.updateMatrixWorld(true);
+      }
+    }
+    H = heads();
+    return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
+  }
+
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, skin, insidePoints, bodyFrame, applyPose };
+  if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
+})(typeof window !== "undefined" ? window : globalThis);

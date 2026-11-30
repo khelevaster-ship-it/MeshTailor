@@ -209,11 +209,23 @@
 
     <details class="card" id="pinNotes" open></details>
 
+    <details class="card" id="poseCheck" open>
+      <summary>Bones and pose check</summary>
+      <div class="sub">Try the fitting in a pose before you export. It only shows a copy: nothing in the fitting changes.</div>
+      <div id="poseList" class="row three" style="margin-top:6px">
+        <button data-pose="rest" aria-pressed="true">Rest</button><button data-pose="a">A pose</button><button data-pose="t">T pose</button>
+        <button data-pose="armsup">Arms up</button><button data-pose="crouch">Crouch</button><button data-pose="stride">Stride</button>
+      </div>
+      <div id="poseStatus" class="sub" style="margin-top:6px">Load a body with a skeleton to rig the export and try poses.</div>
+      <div class="row" style="margin-top:6px"><button id="jointsGo" class="ghost" title="For a skeleton whose bone names say nothing: click each joint once">Show me the joints</button></div>
+    </details>
+
     <details class="card" id="displayOpts">
       <summary>Display</summary>
       <label class="switch"><input id="showNet" type="checkbox"> Show the cloth net</label>
       <label class="switch"><input id="showInside" type="checkbox" checked> Mark cloth that is inside the body</label>
       <label class="switch"><input id="exportBody" type="checkbox" checked> Export includes the body</label>
+      <label class="switch"><input id="exportRig" type="checkbox" checked> Export with the body's bones</label>
       <div id="speedNote" class="sub"></div>
     </details>
 
@@ -238,6 +250,7 @@
 <script src="drape_core.js"></script>
 <script src="garment_core.js"></script>
 <script src="heal_core.js"></script>
+<script src="rig_core.js"></script>
 <script src="cover_core.js"></script>
 <script src="pin_notes.js"></script>
 <script src="app.js"></script>

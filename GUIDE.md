@@ -130,14 +130,43 @@ While Pin a note is on, only a plain left click (or a one-finger tap, dropped wh
 drag, middle drag, the wheel, two fingers and every key work as always, and pins never catch the mouse. Turn the
 button off to go back to the hand tools. Pins are saved with your work and with Save project.
 
+## Bones and pose check
+
+**The export is rigged.** Load a body that comes with a skeleton (a rigged .glb or .fbx) and MeshTailor keeps its bones.
+Export (`dressed.glb`, or one file per piece) then carries them, so the next tool opens a figure that is ready to pose:
+
+- The body keeps its own weights.
+- Each garment gets the weights of the nearest spot on the body, then smoothed a little across the cloth, so it bends
+  gently where two bones meet (the elbow, the knee) instead of tearing.
+- A **Solid** piece (boots, a knife, a bracelet) goes whole onto the one bone it sits on, so it never bends.
+- Parts that came rigged with the body and were never moved (eyes, teeth) keep their own weights.
+- The figure comes out exactly where it was fitted: the pose it was loaded in becomes its rest pose.
+
+Untick **Export with the body's bones** (Display card) for a still model, as before.
+
+**Which bone is which** is read from the bone names of the usual skeletons: MakeHuman, Mixamo (with or without its
+`mixamorig:` prefix), the Unreal mannequin, Blender's Rigify, VRM, Character Creator and the 3ds Max biped. The card
+says when every limb is found. If the names say nothing, press **Show me the joints** and click twelve joints once (shoulder,
+elbow and wrist, hip, knee and ankle, on each side); they are saved with your work. Esc stops.
+
+**Pose check.** The buttons in the card (Rest, A pose, T pose, Arms up, Crouch, Stride) show a copy of the dressed figure in
+that pose. Poses are written as directions (arms out to the side, knees forward), not as bone turns, so they work on any
+skeleton and from any rest pose: each bone is turned from where it points now. Cloth that the pose pushes more than
+2 mm into the body is marked in red and counted in the card. Nothing in the fitting changes: a left drag turns the view,
+and any edit, a tool key, Esc or **Rest** brings the fitting back.
+
+Limits: a body without a skeleton can't be rigged or posed here (add bones in a rigging tool first). The pose check
+counts cloth points inside the body; a body part passing between two cloth points is not counted. The weights come from
+the nearest spot on the body, so a sleeve that hangs against the side can pick up some of the chest: try Arms up.
+
 ## Saving
 
-Your work is kept in the browser as you go. Reopen the page and press **Continue where you left off**; the cloth stays exactly as it was until you touch it. **File > Save project** writes a `.zip` you can open later or elsewhere. **Export** writes `dressed.glb` (or one file per piece). Each piece keeps its own points, in the same order as they came in, and its textures. Export warns you if any piece still pokes into the body.
+Your work is kept in the browser as you go. Reopen the page and press **Continue where you left off**; the cloth stays exactly as it was until you touch it. **File > Save project** writes a `.zip` you can open later or elsewhere. **Export** writes `dressed.glb` (or one file per piece). Each piece keeps its own points, in the same order as they came in, and its textures. Export warns you if any piece still pokes into the body. With a rigged body the export carries its bones (see Bones and pose check).
 
 ## What it does not do yet
 
 - **No one-click "Put on" yet.** You place each piece by hand. Anything left inside the body comes out by itself once the piece moves.
-- **No poses.** Fit on a standing body. Following poses comes later.
+- **Fitting is done standing.** The pose check shows a fitting in a pose, but the cloth is fitted on the rest pose.
 - **Tassels and fringes:** One layer keeps a fringe as the garment's own strands (it finds where strands and gaps alternate along an edge) and the strands ride the cloth. The Tidy brush treats a strand's tip as a tooth, so keep it off a fringe.
 - **Very loose pieces fall.** A belt that is bigger than the hips slides down, as a real one would. Tighten it first.
 
@@ -146,8 +175,9 @@ Your work is kept in the browser as you go. Reopen the page and press **Continue
 - `heal_core.js` finds and fills holes and has no libraries.
 - `drape_core.js` holds the cloth and has no libraries. It is position-based cloth (XPBD) on a light net welded from each garment; the full mesh rides on the net. The body becomes a distance grid, and the layers under the moving piece are stacked on that grid as a floor.
 - `app.js` is the page. three.js r128 is in `vendor/`.
+- `rig_core.js` holds the bones: which bone is which (by name or by clicked joints), the weights copied onto each piece, and the poses.
 - `garment_core.js` makes new garments from a cut (measure, cut flat panels, sew, hang, belt): `makeGarment` is the whole step, the same in the page, its worker (started from the cores' own text, `DrapeCore.source` + `GarmentCore.source`, so it also runs opened from disk) and the checks.
-- Checks: `node test/core_checks.js` runs 53 engine checks, `node test/heal_checks.js` 15 hole checks and `node test/cover_checks.js` 20 Show holes and One layer checks. `MODEL=<a .glb with a body, tunic, belt, strap, underwear, knife and boots> node test/checks.js` runs 127 page checks in Chromium (Playwright). New garments: `node test/garment_checks.js` (13), `node test/cloth_quality_checks.js` (6), `node test/read_checks.js` (12, the man's and the woman's real cuts), `node test/hang_checks.js` (3), `node test/garment_bodies_checks.js` (12 generated bodies, a few minutes) and `node test/garment_page_checks.js` (6, the button in Chromium). Every check is proven: `BREAK=<name>` breaks its feature on purpose, and the check must then fail.
+- Checks: `node test/core_checks.js` runs 53 engine checks, `node test/heal_checks.js` 15 hole checks and `node test/cover_checks.js` 20 Show holes and One layer checks. `MODEL=<a .glb with a body, tunic, belt, strap, underwear, knife and boots> node test/checks.js` runs 127 page checks in Chromium (Playwright). New garments: `node test/garment_checks.js` (13), `node test/cloth_quality_checks.js` (6), `node test/read_checks.js` (12, the man's and the woman's real cuts), `node test/hang_checks.js` (3), `node test/garment_bodies_checks.js` (12 generated bodies, a few minutes) and `node test/garment_page_checks.js` (6, the button in Chromium). Bones and poses: `node test/rig_checks.js` (30: nine skeleton families, the export, the weights, the pose check, the clicked joints). Every check is proven: `BREAK=<name>` breaks its feature on purpose, and the check must then fail.
 
 ## Credits
 
