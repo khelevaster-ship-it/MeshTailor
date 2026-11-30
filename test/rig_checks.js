@@ -17,7 +17,9 @@ const BREAKS = {
   // no smoothing: where two bones meet, a garment's weight jumps from one to the other and the cloth tears
   rigsmooth: ["rig_core.js", "const rounds = opts.smooth === undefined ? 6 : opts.smooth;", "const rounds = 0;"],
   // a solid piece gets mixed weights like cloth, so a bracelet bends
-  rigsolid: ["app.js", 'rigid: p.role === "solid" && !S.noRigidSolids', "rigid: false"],
+  rigsolid: ["app.js", 'rigid: p.role === "solid" && (p.guess !== "cloth" || !!S.noGarmentBend) && !S.noRigidSolids', "rigid: false"],
+  // a garment still set to Solid (everything comes in Solid) goes out stiff on one bone, so a leg goes through a skirt
+  garmentbend: ["app.js", '(p.guess !== "cloth" || !!S.noGarmentBend)', "true"],
   // Mixamo's "UpLeg" is not read as a thigh
   rignames: ["rig_core.js", '["thigh", /^(thigh|upleg|', '["thigh", /^(thigh|'],
   // forward is not checked against the toes, so a figure facing the other way crouches backwards
@@ -239,6 +241,10 @@ function buildFigure(THREE, opt) {
   check("rigrest: every exported bone sits where the body's bone was (within 0.1 mm)", ex.boneOff <= 1e-4, ex.boneOff !== undefined ? (ex.boneOff * 1000).toFixed(3) + " mm" : "");
   check("export: every point's four weights sum to 1", ex.badSum === 0, ex.badSum + " points off");
   check("rigsolid: the bracelet (a solid piece) is all on one bone, so it never bends", ex.braceletBones === 1 && ex.braceletFull, ex.braceletBones + " bones");
+  const gb = await pg.evaluate(() => { const A = window.__clothpinApi, S = window.__clothpin, sl = S.pieces.find(p => p.name === "sleeve"); const was = sl.role; sl.role = "solid";
+    const rg = A.riggedGroup(true, null, true); sl.role = was; let bones = 0; if (rg) rg.group.traverse(o => { if (o.isSkinnedMesh && o.name === "sleeve") { const I = o.geometry.attributes.skinIndex, W = o.geometry.attributes.skinWeight, set = new Set(); for (let i = 0; i < I.count; i++) for (let c = 0; c < 4; c++) if (W.array[i * 4 + c] > 0.01) set.add(I.array[i * 4 + c]); bones = set.size; } });
+    return { guess: sl.guess, bones }; });
+  check("garmentbend: a garment left on Solid still bends with the body when exported (only real solids go stiff on one bone)", gb.guess === "cloth" && gb.bones > 1, JSON.stringify(gb));
   check("rigcopy: with the elbow bent 45 degrees the sleeve goes with the arm (95% of its points within 2 cm of their place round the arm, none past 6 cm)", ex.follow95 <= 0.02 && ex.followMax <= 0.06, ex.follow95 !== undefined ? "95%: " + (ex.follow95 * 100).toFixed(2) + " cm, worst " + (ex.followMax * 100).toFixed(2) + " cm" : "");
 
   // the pose check: a copy in the pose, with the cloth that goes into the body counted; nothing in the fitting changes

@@ -3089,7 +3089,7 @@
       else if (p.rig && p.rig.skel !== sk && (p.rig.k || 4) === 4 && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
         const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(n * 4); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w }; how = "own"; }
       else if (p.rig && p.rig.skel === sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
-      else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid: p.role === "solid" && !S.noRigidSolids, smooth: S.noWeightSmooth ? 0 : 6, surf }); how = p.role === "solid" && !S.noRigidSolids ? "one bone" : "copied"; }
+      else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid: p.role === "solid" && (p.guess !== "cloth" || !!S.noGarmentBend) && !S.noRigidSolids, smooth: S.noWeightSmooth ? 0 : 6, surf }); how = p.role === "solid" && !S.noRigidSolids ? "one bone" : "copied"; }
       if (S.noWeightCopy && p !== body) { wt = { idx: new Uint16Array(n * 4), w: new Float32Array(n * 4) }; for (let i = 0; i < n; i++) wt.w[i * 4] = 1; }
       // four weights a point for drawing; a body with eight keeps all eight in the file (JOINTS_1 / WEIGHTS_1)
       const K = wt.k || 4, I0 = new Uint16Array(n * 4), W0 = new Float32Array(n * 4);

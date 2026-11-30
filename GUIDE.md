@@ -138,7 +138,8 @@ Export (`dressed.glb`, or one file per piece) then carries them, so the next too
 - The body keeps its own weights.
 - Each garment gets the weights of the nearest spot on the body, then smoothed a little across the cloth, so it bends
   gently where two bones meet (the elbow, the knee) instead of tearing.
-- A **Solid** piece (boots, a knife, a bracelet) goes whole onto the one bone it sits on, so it never bends.
+- A **Solid** piece (boots, a knife, a bracelet) goes whole onto the one bone it sits on, so it never bends. A garment
+  still set to Solid (everything comes in Solid) bends with the body like cloth all the same.
 - Parts that came rigged with the body and were never moved (eyes, teeth) keep their own weights.
 - The figure comes out exactly where it was fitted: the pose it was loaded in becomes its rest pose.
 
@@ -194,7 +195,7 @@ Your work is kept in the browser as you go. Reopen the page and press **Continue
 - `body_core.js` makes New bodies (from `body_shapes.js`) and fits the game skeleton (from `game_skeleton.js`); both data files are built by `tools/make_body_data.py`.
 - `rig_core.js` holds the bones: which bone is which (by name or by clicked joints), the weights copied onto each piece, and the poses.
 - `garment_core.js` makes new garments from a cut (measure, cut flat panels, sew, hang, belt): `makeGarment` is the whole step, the same in the page, its worker (started from the cores' own text, `DrapeCore.source` + `GarmentCore.source`, so it also runs opened from disk) and the checks.
-- Checks: `node test/core_checks.js` runs 53 engine checks, `node test/heal_checks.js` 15 hole checks and `node test/cover_checks.js` 20 Show holes and One layer checks. `MODEL=<a .glb with a body, tunic, belt, strap, underwear, knife and boots> node test/checks.js` runs 127 page checks in Chromium (Playwright). New garments: `node test/garment_checks.js` (13), `node test/cloth_quality_checks.js` (6), `node test/read_checks.js` (12, the man's and the woman's real cuts), `node test/hang_checks.js` (3), `node test/garment_bodies_checks.js` (12 generated bodies, a few minutes) and `node test/garment_page_checks.js` (6, the button in Chromium). Bones and poses: `node test/rig_checks.js` (33: nine skeleton families, the export, the weights, the pose check, the clicked joints, and that joint clicking and Pin a note never clash). New body and the game skeleton: `node test/body_checks.js` (15). Twist and helper rules: `python3 -I test/skeleton_rules_check.py` (4). Every check is proven: `BREAK=<name>` breaks its feature on purpose, and the check must then fail.
+- Checks: `node test/core_checks.js` runs 53 engine checks, `node test/heal_checks.js` 15 hole checks and `node test/cover_checks.js` 20 Show holes and One layer checks. `MODEL=<a .glb with a body, tunic, belt, strap, underwear, knife and boots> node test/checks.js` runs 127 page checks in Chromium (Playwright). New garments: `node test/garment_checks.js` (13), `node test/cloth_quality_checks.js` (6), `node test/read_checks.js` (12, the man's and the woman's real cuts), `node test/hang_checks.js` (3), `node test/garment_bodies_checks.js` (12 generated bodies, a few minutes) and `node test/garment_page_checks.js` (6, the button in Chromium). Bones and poses: `node test/rig_checks.js` (34: nine skeleton families, the export, the weights, the pose check, the clicked joints, and that joint clicking and Pin a note never clash). New body and the game skeleton: `node test/body_checks.js` (15). Twist and helper rules: `python3 -I test/skeleton_rules_check.py` (4). Every check is proven: `BREAK=<name>` breaks its feature on purpose, and the check must then fail.
 
 ## Credits
 
