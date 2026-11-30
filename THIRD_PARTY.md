@@ -9,3 +9,5 @@
 | Page styling | `style.css` | Shared with MeshShears (MIT) |
 
 The cloth engine (`drape_core.js`) and the page (`app.js`) were written for this tool. They take ideas from published work on position-based cloth (Müller and others), and they copy no code.
+
+The body in the README picture (`docs/img/demo.jpg`) was made with MakeHuman (MPFB) from its base mesh and targets, which are CC0. The tunic on it was made by MeshTailor itself.

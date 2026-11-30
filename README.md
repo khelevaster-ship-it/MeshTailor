@@ -10,8 +10,11 @@
 > **Beta, and AI-made.** Claude (Anthropic) wrote the code and the checks, with the developer directing and judging
 > the results by eye. No outside programmer has reviewed it yet.
 
-<!-- PLACEHOLDER (not for release): a short screen recording or picture goes here: a garment picked up, draped on a
-body and pinned. Use a model you are free to show. -->
+## See it at work
+
+<p align="center"><img src="docs/img/demo.jpg" width="800" alt="MeshTailor with a generated body wearing a tunic MeshTailor made from flat panels. Two numbered pin notes sit on the tunic, one at the hem and one on the chest, and the Pin notes card on the right holds what to fix at each."></p>
+
+<p align="center"><sub>A tunic made by New garment from this cut, hung on a generated body, with two pin notes ready to hand to an AI helper.<br>The body is a MakeHuman body (CC0); the colours are plain test colours.</sub></p>
 
 **Part of a pair.** [MeshShears](https://github.com/khelevaster-ship-it/Meshshears) cuts a fused character model
 (body, clothes and props all one mesh) into separate pieces by painting on it. MeshTailor puts those pieces back on a
@@ -129,5 +132,5 @@ MeshTailor is AI-made (built by the developer with AI help).
 ## Credits and licence
 
 MIT. Free to use, change and share. See [LICENSE](LICENSE). It's built on three.js (MIT), with Google's Draco decoder
-(Apache 2.0), fflate (MIT) and coi-serviceworker (MIT). Full details are in [THIRD_PARTY.md](THIRD_PARTY.md). The cloth
+(Apache 2.0), fflate (MIT) and coi-serviceworker (MIT). The body in the README picture was made with MakeHuman (MPFB), whose base mesh and targets are CC0. Full details are in [THIRD_PARTY.md](THIRD_PARTY.md). The cloth
 engine takes ideas from published work on position-based cloth (Müller and others) and copies no code.
