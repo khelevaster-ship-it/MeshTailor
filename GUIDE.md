@@ -155,7 +155,23 @@ skeleton and from any rest pose: each bone is turned from where it points now. C
 2 mm into the body is marked in red and counted in the card. Nothing in the fitting changes: a left drag turns the view,
 and any edit, a tool key, Esc or **Rest** brings the fitting back.
 
-Limits: a body without a skeleton can't be rigged or posed here (add bones in a rigging tool first). The pose check
+**The game skeleton.** A body on MakeHuman's 13,380 skin points (a MakeHuman or MPFB body, with or without clothes in
+the same file) needs no skeleton of its own: MeshTailor fits its game skeleton to it as it opens. The whole skeleton is
+scaled and turned onto the body, each joint moves with the skin around it, and each bone is re-aimed down its length.
+It has 121 bones: 54 main bones to animate (named the common game way: `pelvis`, `spine_01`, `upperarm_l`...), 16 twist
+bones that spread a forearm's or thigh's roll along it, and 51 helper bones that hold shoulders, armpits, elbows, hips
+and knees in shape. Every point has eight weights; the export writes all eight. The card says "The game skeleton,
+fitted to this MakeHuman body". How the twist and helper bones follow the main ones is written out in
+[SKELETON.md](SKELETON.md), with reference code to port to any engine. In the pose check here they ride along with
+their parents instead.
+
+**New body.** In the Bones and pose check card (it works with nothing loaded, or from **Or start from a new body** on the start card):
+pick man, woman, child or elder and press **New body** for a new one each time, or open **Set it yourself** and set
+woman to man, age, muscle, weight and height, then **Make this body**. The body is made from MakeHuman's own shapes (CC0) in the page, with
+the game skeleton in it, and stands where the last body stood; a second New body replaces the first (the old one is
+hidden, not deleted). It is a plain body without face or detail shapes, meant for fitting and posing.
+
+Limits: a body without a skeleton that is not on MakeHuman's points can't be rigged or posed here (add bones in a rigging tool first). The pose check
 counts cloth points inside the body; a body part passing between two cloth points is not counted. The weights come from
 the nearest spot on the body, so a sleeve that hangs against the side can pick up some of the chest: try Arms up.
 
@@ -175,9 +191,10 @@ Your work is kept in the browser as you go. Reopen the page and press **Continue
 - `heal_core.js` finds and fills holes and has no libraries.
 - `drape_core.js` holds the cloth and has no libraries. It is position-based cloth (XPBD) on a light net welded from each garment; the full mesh rides on the net. The body becomes a distance grid, and the layers under the moving piece are stacked on that grid as a floor.
 - `app.js` is the page. three.js r128 is in `vendor/`.
+- `body_core.js` makes New bodies (from `body_shapes.js`) and fits the game skeleton (from `game_skeleton.js`); both data files are built by `tools/make_body_data.py`.
 - `rig_core.js` holds the bones: which bone is which (by name or by clicked joints), the weights copied onto each piece, and the poses.
 - `garment_core.js` makes new garments from a cut (measure, cut flat panels, sew, hang, belt): `makeGarment` is the whole step, the same in the page, its worker (started from the cores' own text, `DrapeCore.source` + `GarmentCore.source`, so it also runs opened from disk) and the checks.
-- Checks: `node test/core_checks.js` runs 53 engine checks, `node test/heal_checks.js` 15 hole checks and `node test/cover_checks.js` 20 Show holes and One layer checks. `MODEL=<a .glb with a body, tunic, belt, strap, underwear, knife and boots> node test/checks.js` runs 127 page checks in Chromium (Playwright). New garments: `node test/garment_checks.js` (13), `node test/cloth_quality_checks.js` (6), `node test/read_checks.js` (12, the man's and the woman's real cuts), `node test/hang_checks.js` (3), `node test/garment_bodies_checks.js` (12 generated bodies, a few minutes) and `node test/garment_page_checks.js` (6, the button in Chromium). Bones and poses: `node test/rig_checks.js` (30: nine skeleton families, the export, the weights, the pose check, the clicked joints). Every check is proven: `BREAK=<name>` breaks its feature on purpose, and the check must then fail.
+- Checks: `node test/core_checks.js` runs 53 engine checks, `node test/heal_checks.js` 15 hole checks and `node test/cover_checks.js` 20 Show holes and One layer checks. `MODEL=<a .glb with a body, tunic, belt, strap, underwear, knife and boots> node test/checks.js` runs 127 page checks in Chromium (Playwright). New garments: `node test/garment_checks.js` (13), `node test/cloth_quality_checks.js` (6), `node test/read_checks.js` (12, the man's and the woman's real cuts), `node test/hang_checks.js` (3), `node test/garment_bodies_checks.js` (12 generated bodies, a few minutes) and `node test/garment_page_checks.js` (6, the button in Chromium). Bones and poses: `node test/rig_checks.js` (30: nine skeleton families, the export, the weights, the pose check, the clicked joints). New body and the game skeleton: `node test/body_checks.js` (14). Twist and helper rules: `python3 -I test/skeleton_rules_check.py` (4). Every check is proven: `BREAK=<name>` breaks its feature on purpose, and the check must then fail.
 
 ## Credits
 

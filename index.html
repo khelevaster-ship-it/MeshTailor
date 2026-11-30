@@ -82,6 +82,7 @@
         <h1>Drop a body and its clothes here</h1>
         <p>One file with everything, or several: a body plus garments and props. .glb, .gltf, .obj, .fbx, .stl, .ply, or a <a href="https://github.com/khelevaster-ship-it/Meshshears" target="_blank" rel="noopener">MeshShears</a> .zip.</p>
         <button id="emptyOpen" class="primary">Choose files</button>
+        <button id="emptyBody" title="A new MakeHuman body with the game skeleton in it">Or start from a new body</button>
         <button id="resume" hidden>Continue where you left off</button>
         <p class="sub">Your models stay on your computer. Nothing is uploaded.</p>
       </div>
@@ -218,6 +219,18 @@
       </div>
       <div id="poseStatus" class="sub" style="margin-top:6px">Load a body with a skeleton to rig the export and try poses.</div>
       <div class="row" style="margin-top:6px"><button id="jointsGo" class="ghost" title="For a skeleton whose bone names say nothing: click each joint once">Show me the joints</button></div>
+      <h2 style="margin-top:12px">New body</h2>
+      <div class="sub">A MakeHuman body (free, CC0), with the game skeleton already in it. It replaces the body you have.</div>
+      <div class="row" style="margin-top:6px"><select id="nbKind" aria-label="Which kind of body"><option value="man">Man</option><option value="woman">Woman</option><option value="child">Child</option><option value="elder">Elder</option></select>
+        <button id="nbRandom" class="primary grow" title="A new body of this kind, different each time">New body</button></div>
+      <details id="nbMore" style="margin-top:6px"><summary class="sub">Set it yourself</summary>
+        <div class="row"><label for="nbGender" class="grow">Woman … man</label></div><input id="nbGender" type="range" min="0" max="100" value="100">
+        <div class="row"><label for="nbAge" class="grow">Age (10 … 90 years)</label><span id="nbAgeVal" class="val">25</span></div><input id="nbAge" type="range" min="19" max="100" value="50">
+        <div class="row"><label for="nbMuscle" class="grow">Muscle</label></div><input id="nbMuscle" type="range" min="0" max="100" value="50">
+        <div class="row"><label for="nbWeight" class="grow">Weight</label></div><input id="nbWeight" type="range" min="0" max="100" value="50">
+        <div class="row"><label for="nbHeight" class="grow">Height</label></div><input id="nbHeight" type="range" min="0" max="100" value="50">
+        <div class="row" style="margin-top:6px"><button id="nbMake">Make this body</button></div>
+      </details>
     </details>
 
     <details class="card" id="displayOpts">
@@ -251,6 +264,8 @@
 <script src="garment_core.js"></script>
 <script src="heal_core.js"></script>
 <script src="rig_core.js"></script>
+<script src="body_core.js"></script>
+<script src="game_skeleton.js"></script>
 <script src="cover_core.js"></script>
 <script src="pin_notes.js"></script>
 <script src="app.js"></script>

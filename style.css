@@ -158,6 +158,7 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #saveStatus.warn, .warn { color: var(--warn); }
 .preview-on #view { outline: 3px solid var(--accent); outline-offset: -3px; }
 .nomodel #panel > * { opacity: .5; pointer-events: none; }
+.nomodel #panel > #poseCheck { opacity: 1; pointer-events: auto; }   /* New body works before any model is loaded */
 .nomodel #faceTotal, .nomodel #faceWord, .nomodel #help { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 

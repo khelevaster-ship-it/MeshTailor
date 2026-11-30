@@ -170,10 +170,10 @@
   // made earlier, to reuse) }. Returns { idx: Uint16Array, w: Float32Array, bone (the one bone, when rigid) }
   function transferWeights(body, G, GT, opts) {
     opts = opts || {};
-    const S = opts.surf || surface(body.P, body.T), n = G.length / 3, maps = new Array(n);
+    const S = opts.surf || surface(body.P, body.T), n = G.length / 3, maps = new Array(n), BK = body.k || 4;   // the body's weights a point (4 or 8)
     for (let i = 0; i < n; i++) {
       const h = nearest(S, G[i * 3], G[i * 3 + 1], G[i * 3 + 2]), m = new Map();
-      if (h) for (let c = 0; c < 3; c++) { const v = body.T[h.t * 3 + c]; for (let k = 0; k < 4; k++) { const wt = body.w[v * 4 + k] * h.b[c]; if (wt > 0) m.set(body.idx[v * 4 + k], (m.get(body.idx[v * 4 + k]) || 0) + wt); } }
+      if (h) for (let c = 0; c < 3; c++) { const v = body.T[h.t * 3 + c]; for (let k = 0; k < BK; k++) { const wt = body.w[v * BK + k] * h.b[c]; if (wt > 0) m.set(body.idx[v * BK + k], (m.get(body.idx[v * BK + k]) || 0) + wt); } }
       maps[i] = m;
     }
     const idx = new Uint16Array(n * 4), w = new Float32Array(n * 4);
@@ -208,12 +208,12 @@
   }
 
   /* ---------- skinning on the processor (for the pose check's count) ---------- */
-  // P: rest points, idx/w: 4 a point, M: one 4x4 (column major) a bone, already bone-world * inverse-bind
-  function skin(P, idx, w, M) {
-    const n = P.length / 3, out = new Float32Array(P.length);
+  // P: rest points, idx/w: K a point (4 unless given), M: one 4x4 (column major) a bone, already bone-world * inverse-bind
+  function skin(P, idx, w, M, K) {
+    K = K || 4; const n = P.length / 3, out = new Float32Array(P.length);
     for (let i = 0; i < n; i++) {
       const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; let ox = 0, oy = 0, oz = 0;
-      for (let k = 0; k < 4; k++) { const wt = w[i * 4 + k]; if (!wt) continue; const e = M[idx[i * 4 + k]];
+      for (let k = 0; k < K; k++) { const wt = w[i * K + k]; if (!wt) continue; const e = M[idx[i * K + k]];
         ox += wt * (e[0] * x + e[4] * y + e[8] * z + e[12]); oy += wt * (e[1] * x + e[5] * y + e[9] * z + e[13]); oz += wt * (e[2] * x + e[6] * y + e[10] * z + e[14]); }
       out[i * 3] = ox; out[i * 3 + 1] = oy; out[i * 3 + 2] = oz;
     }

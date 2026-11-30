@@ -169,7 +169,7 @@
     for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) { idx[i * 4 + k] = comp4(I, i, k); w[i * 4 + k] = comp4(Wt, i, k) / wmax; s += w[i * 4 + k]; }
       if (s > 0) for (let k = 0; k < 4; k++) { w[i * 4 + k] /= s; if (w[i * 4 + k] > 0.05) used[idx[i * 4 + k]] = 1; } else w[i * 4] = 1; }
     rec.used = rec.used || used; if (rec.used !== used) for (let i = 0; i < used.length; i++) rec.used[i] |= used[i];
-    return { skel: rec, idx, w };
+    return { skel: rec, idx, w, k: 4 };
   }
 
   const SOLID_WORDS = /knife|dagger|sword|blade|axe|hatchet|spear|arrow|bow\b|boot|shoe|sandal|clog|buckle|bead|bracelet|bangle|ring\b|necklace|amulet|pendant|helmet|helm\b|shield|horn|bone|stone|tooth|claw|club|staff|hammer|pick\b|sheath|scabbard|button|brooch|pin\b|crown|mask|glasses|earring/i;
@@ -3045,11 +3045,26 @@
   }
   /* ---------- the body's bones in the export, and the pose check (rig_core.js) ---------- */
   // the body whose skeleton came with it (and still matches its points)
-  function rigBody() { return S.pieces.find(p => p.role === "body" && p.rig && p.rig.idx.length / 4 === p.mesh.geometry.attributes.position.count) || null; }
+  function rigBody() { autoSkeleton(); return S.pieces.find(p => p.role === "body" && p.rig && p.rig.idx.length / (p.rig.k || 4) === p.mesh.geometry.attributes.position.count) || null; }
+  // a body with no bones of its own, built on MakeHuman's 13,380 points: the game skeleton (game_skeleton.js) is
+  // fitted to it, joints moved to its shape, and its weights come with it (eight a point)
+  function autoSkeleton() {
+    if (S.noAutoSkeleton || !window.BodyCore || !window.MeshTailorSkeleton) return;
+    for (const p of S.pieces) {
+      if (p.role !== "body" || (p.rig && !p.rig.auto) || p.autoTried === p.mesh.geometry) continue;
+      p.autoTried = p.mesh.geometry; const g = p.mesh.geometry;
+      if (!BodyCore.onMakeHumanPoints(g.attributes.position.count, g.index && g.index.array)) continue;
+      p.mesh.updateMatrixWorld(); const P = new Float32Array(g.attributes.position.array); { const v = new THREE.Vector3(); for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(p.mesh.matrixWorld); P[i] = v.x; P[i + 1] = v.y; P[i + 2] = v.z; } }
+      const f = BodyCore.fitSkeleton(P); if (!f) continue;
+      // the fit is in the world as the body stands now; the rig keeps bones in the body's own frame
+      const inv = p.mesh.matrixWorld.clone().invert(), used = new Uint8Array(f.bones.length); for (let i = 0; i < f.idx.length; i++) if (f.w[i] > 0.05) used[f.idx[i]] = 1;
+      p.rig = { skel: { bones: f.bones.map(b => ({ name: b.name, parent: b.parent, kind: b.kind, world: new THREE.Matrix4().fromArray(b.world).premultiply(inv).toArray() })), used, game: true }, idx: f.idx, w: f.w, k: f.k, auto: true };
+    }
+  }
   // a group holding the body's bones and every piece as a skinned mesh on them, in the world as it stands now.
   // The body keeps its own weights; a piece that came rigged with the body and was never moved (eyes, teeth) keeps
   // its own; every other piece gets the body's weights copied on (a Solid piece all on one bone). only: one piece.
-  function riggedGroup(includeBody, only) {
+  function riggedGroup(includeBody, only, exact) {
     const body = rigBody(); if (!body) return null;
     const g = new THREE.Group(); body.mesh.updateMatrixWorld(); const M = body.mesh.matrixWorld, sk = body.rig.skel;
     const bones = sk.bones.map(b => { const o = new THREE.Bone(); o.name = b.name; return o; });
@@ -3058,7 +3073,7 @@
     g.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(bones), byName = new Map(sk.bones.map((b, i) => [b.name, i]));
     const bg = body.mesh.geometry.clone(); bg.applyMatrix4(M);
-    const BP = bg.attributes.position.array, BT = bg.index.array, surf = RigCore.surface(BP, BT), bodyW = { P: BP, T: BT, idx: body.rig.idx, w: body.rig.w };
+    const BP = bg.attributes.position.array, BT = bg.index.array, surf = RigCore.surface(BP, BT), bodyW = { P: BP, T: BT, idx: body.rig.idx, w: body.rig.w, k: body.rig.k || 4 };
     const parts = [];
     for (const p of S.pieces) {
       if (p.role === "hidden" || (p.aside && !S.noAsideExport) || (p.role === "body" && p !== body)) continue;
@@ -3067,18 +3082,21 @@
       p.mesh.updateMatrixWorld();
       const geo = p.mesh.geometry.clone(); geo.applyMatrix4(p.mesh.matrixWorld); geo.computeVertexNormals();
       const G = geo.attributes.position.array, n = G.length / 3; let wt = null, how = "copied";
-      if (p === body) { wt = { idx: body.rig.idx, w: body.rig.w }; how = "own"; }
-      else if (p.rig && p.rig.skel !== sk && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
+      if (p === body) { wt = { idx: body.rig.idx, w: body.rig.w, k: body.rig.k || 4 }; how = "own"; }
+      else if (p.rig && p.rig.skel !== sk && (p.rig.k || 4) === 4 && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
         const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(n * 4); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w }; how = "own"; }
-      else if (p.rig && p.rig.skel === sk && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w }; how = "own"; }
+      else if (p.rig && p.rig.skel === sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
       else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid: p.role === "solid" && !S.noRigidSolids, smooth: S.noWeightSmooth ? 0 : 6, surf }); how = p.role === "solid" && !S.noRigidSolids ? "one bone" : "copied"; }
       if (S.noWeightCopy && p !== body) { wt = { idx: new Uint16Array(n * 4), w: new Float32Array(n * 4) }; for (let i = 0; i < n; i++) wt.w[i * 4] = 1; }
-      geo.setAttribute("skinIndex", new THREE.BufferAttribute(new Uint16Array(wt.idx), 4));
-      geo.setAttribute("skinWeight", new THREE.BufferAttribute(new Float32Array(wt.w), 4));
+      // four weights a point for drawing; a body with eight keeps all eight in the file (JOINTS_1 / WEIGHTS_1)
+      const K = wt.k || 4, I0 = new Uint16Array(n * 4), W0 = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) { let s4 = 0; for (let k = 0; k < 4; k++) { I0[i * 4 + k] = wt.idx[i * K + k]; W0[i * 4 + k] = wt.w[i * K + k]; s4 += W0[i * 4 + k]; } if (!exact && K > 4 && s4 > 0) for (let k = 0; k < 4; k++) W0[i * 4 + k] /= s4; }
+      geo.setAttribute("skinIndex", new THREE.BufferAttribute(I0, 4)); geo.setAttribute("skinWeight", new THREE.BufferAttribute(W0, 4));
+      if (exact && K > 4 && !S.noEightWeights) { const I1 = new Uint16Array(n * 4), W1 = new Float32Array(n * 4); for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { I1[i * 4 + k] = wt.idx[i * K + 4 + k]; W1[i * 4 + k] = wt.w[i * K + 4 + k]; } geo.setAttribute("JOINTS_1", new THREE.BufferAttribute(I1, 4)); geo.setAttribute("WEIGHTS_1", new THREE.BufferAttribute(W1, 4)); }
       // three.js r128 draws a skinned mesh only with skinning switched on in its material (a copy: the fitting's own stays as it is)
       const skinMat = mt => { const c = mt.clone(); c.skinning = true; return c; }, mat = Array.isArray(p.mesh.material) ? p.mesh.material.map(skinMat) : skinMat(p.mesh.material);
       const m = new THREE.SkinnedMesh(geo, mat); m.name = p.name; g.add(m); m.bind(skeleton, new THREE.Matrix4());
-      parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: geo.attributes.skinIndex.array, w: geo.attributes.skinWeight.array });
+      parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: wt.idx, w: wt.w, k: K });
     }
     return { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)) };
   }
@@ -3092,12 +3110,12 @@
   // a spot ahead of each ankle: the middle of the body's points that hang on that foot (the toes reach further forward
   // than the heel goes back), to tell forward from backward
   function toesOf(rg, map) {
-    const out = {}, sk = rg.body.rig.skel, idx = rg.body.rig.idx, w = rg.body.rig.w, P = rg.bodyRest;
+    const out = {}, sk = rg.body.rig.skel, idx = rg.body.rig.idx, w = rg.body.rig.w, P = rg.bodyRest, K = rg.body.rig.k || 4;
     for (const s of ["L", "R"]) {
       const f = map["foot_" + s]; if (f === undefined) continue;
       const under = new Set([f]); let grew = true; while (grew) { grew = false; sk.bones.forEach((b, i) => { if (!under.has(i) && under.has(b.parent)) { under.add(i); grew = true; } }); }
       let x = 0, y = 0, z = 0, n = 0;
-      for (let i = 0; i < idx.length / 4; i++) if (w[i * 4] > 0.5 && under.has(idx[i * 4])) { x += P[i * 3]; y += P[i * 3 + 1]; z += P[i * 3 + 2]; n++; }
+      for (let i = 0; i < idx.length / K; i++) if (w[i * K] > 0.5 && under.has(idx[i * K])) { x += P[i * 3]; y += P[i * 3 + 1]; z += P[i * 3 + 2]; n++; }
       if (n) out[s] = new THREE.Vector3(x / n, y / n, z / n);
     }
     return out;
@@ -3126,11 +3144,11 @@
     if (res.lift && res.up) rg.group.position.addScaledVector(res.up, res.lift);
     rg.group.updateMatrixWorld(true); rg.skeleton.update();
     const Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements);
-    const bodyPart = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bodyPart.rest, bodyPart.idx, bodyPart.w, Ms), surf = RigCore.surface(BP, rg.bodyT);
+    const bodyPart = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bodyPart.rest, bodyPart.idx, bodyPart.w, Ms, bodyPart.k), surf = RigCore.surface(BP, rg.bodyT);
     const counts = [], dots = [];
     for (const q of rg.parts) {
       if (q.p === rg.body || q.p.role !== "cloth") continue;
-      const G = RigCore.skin(q.rest, q.idx, q.w, Ms), ins = RigCore.insidePoints(BP, rg.bodyT, G, 0.002 * S.unit, surf);
+      const G = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), ins = RigCore.insidePoints(BP, rg.bodyT, G, 0.002 * S.unit, surf);
       counts.push({ name: q.p.name, inside: ins.length, of: G.length / 3 }); for (const i of ins) dots.push(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]);
     }
     poseDots.geometry.setAttribute("position", new THREE.Float32BufferAttribute(dots, 3)); poseDots.geometry.computeBoundingSphere(); poseDots.visible = dots.length > 0;
@@ -3144,7 +3162,7 @@
     const el = $("poseStatus"); if (!el) return;
     if (msg) { el.textContent = msg; return; }
     const b = rigBody(); if (!b) { el.textContent = S.pieces.some(p => p.role === "body") ? "This body has no bones: the export is a still model. Load a body with a skeleton to rig and pose." : "Load a body with a skeleton to rig the export and try poses."; return; }
-    const r = boneRoles(b.rig.skel); el.textContent = b.rig.skel.bones.length + " bones" + (r.ok ? ", every limb found" + (S.jointsByClick ? " (from your clicks)" : "") + ". The export carries them, with the weights copied onto each piece." : ". I can't tell which bone is which: press Show me the joints.");
+    const r = boneRoles(b.rig.skel); el.textContent = (b.rig.auto ? "The game skeleton, fitted to this MakeHuman body: " : "") + b.rig.skel.bones.length + " bones" + (r.ok ? ", every limb found" + (S.jointsByClick ? " (from your clicks)" : "") + ". The export carries them, with the weights copied onto each piece." : ". I can't tell which bone is which: press Show me the joints.");
   }
   // click the joints: for a skeleton whose names say nothing. Each click takes the body bone that starts nearest
   function startJointClicks() {
@@ -3163,6 +3181,36 @@
     else jointPrompt();
     return true;
   }
+  /* ---------- New body (body_core.js; MakeHuman's shapes are loaded the first time) ---------- */
+  function loadScriptOnce(src) {
+    return new Promise((res, rej) => { if (document.querySelector('script[data-src="' + src + '"]')) return res(); const el = document.createElement("script"); el.src = src; el.dataset.src = src; el.onload = () => res(); el.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(el); });
+  }
+  const NB = ["Gender", "Age", "Muscle", "Weight", "Height"];
+  function nbValues() { const v = {}; for (const k of NB) v[k.toLowerCase()] = +$("nb" + k).value / 100; return v; }
+  function nbShow(v) { for (const k of NB) $("nb" + k).value = Math.round(v[k.toLowerCase()] * 100); nbAgeLabel(); }
+  function nbAgeLabel() { const a = +$("nbAge").value / 100; $("nbAgeVal").textContent = Math.round(a < 0.5 ? 1 + 48 * a : 25 + 130 * (a - 0.5)); }
+  // MakeHuman's age scale: 0.1875 is 10 years, 0.5 is 25, 1 is 90
+  async function newBody(values, label) {
+    showLoading("Making a body…");
+    try {
+      if (!window.MeshTailorBodyShapes) await loadScriptOnce("body_shapes.js");
+      const b = BodyCore.makeBody(values); if (!b) throw new Error("The body shapes could not be read.");
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(b.P, 3)); g.setIndex(new THREE.BufferAttribute(b.T, 1)); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xd9b59c, roughness: 0.8 })); m.name = "body";
+      const bytes = await glbOf(m);
+      for (const p of S.pieces) if (p.role === "body") p.role = "hidden";
+      const name = "new_body_" + (label || "set").replace(/\W+/g, "_") + ".glb";
+      await openFiles([new File([bytes], name)], { inPlace: true, quiet: true });
+      const nb = rigBody(); setPoseStatus();
+      toast("New body, " + (b.height).toFixed(2) + " m" + (nb && nb.rig.auto ? ", with the game skeleton (" + nb.rig.skel.bones.length + " bones)" : "") + ". The old body is hidden (Hidden in the list).", 5000);
+      return b;
+    } catch (e) { toast(e.message || String(e), 6000); console.error(e); return null; }
+    finally { hideLoading(); }
+  }
+  $("nbRandom").addEventListener("click", () => { const kind = $("nbKind").value, v = BodyCore.randomValues(kind, (Date.now() ^ (Math.random() * 4294967296)) >>> 0); nbShow(v); newBody(v, kind); });
+  $("nbMake").addEventListener("click", () => newBody(nbValues(), "set"));
+  $("emptyBody").addEventListener("click", () => $("nbRandom").click());
+  $("nbAge").addEventListener("input", nbAgeLabel); nbAgeLabel();
   function glbOf(obj) { return new Promise((res, rej) => new THREE.GLTFExporter().parse(obj, r => res(new Uint8Array(r)), { binary: true, onlyVisible: false })); }
   function download(bytes, name, type) {
     const url = URL.createObjectURL(new Blob([bytes], { type })), a = document.createElement("a");
@@ -3173,14 +3221,14 @@
     const bad = S.pieces.filter(p => p.role === "cloth" && p.cloth).map(p => [p.name, pokeCount(p)]).filter(a => a[1] > 0);
     return bad.length ? " Note: " + bad.map(a => a[0] + " has " + a[1] + " spots inside the body").join(", ") + "." : "";
   }
-  async function exportDressed() { showLoading("Making the file…"); try { closePose(); const rg = S.exportRig && !S.noRigExport ? riggedGroup(S.exportBody) : null; const b = await glbOf(rg ? rg.group : exportGroup(S.exportBody)); S.lastExport = b; download(b, "dressed.glb", "model/gltf-binary"); const w = pokeWarning() + asideNote(); toast("Saved dressed.glb" + (rg ? ", rigged on the body's " + rg.bones.length + " bones" : "") + "." + w, w ? 7000 : 2500); } finally { hideLoading(); } }
+  async function exportDressed() { showLoading("Making the file…"); try { closePose(); const rg = S.exportRig && !S.noRigExport ? riggedGroup(S.exportBody, null, true) : null; const b = await glbOf(rg ? rg.group : exportGroup(S.exportBody)); S.lastExport = b; download(b, "dressed.glb", "model/gltf-binary"); const w = pokeWarning() + asideNote(); toast("Saved dressed.glb" + (rg ? ", rigged on the body's " + rg.bones.length + " bones" : "") + "." + w, w ? 7000 : 2500); } finally { hideLoading(); } }
   async function exportEach() {
     showLoading("Making the files…");
     try { closePose();
       const files = {}, used = {};
       for (const p of S.pieces) {
         if (p.role === "hidden" || (p.role === "body" && !S.exportBody) || (p.aside && !S.noAsideExport)) continue;
-        const rg = S.exportRig && !S.noRigExport ? riggedGroup(p.role === "body", p) : null;
+        const rg = S.exportRig && !S.noRigExport ? riggedGroup(p.role === "body", p, true) : null;
         let g = rg ? rg.group : null;
         if (!g) { g = new THREE.Group(); p.mesh.updateMatrixWorld(); const geo = p.mesh.geometry.clone(); geo.applyMatrix4(p.mesh.matrixWorld); geo.computeVertexNormals();
           const m = new THREE.Mesh(geo, p.mesh.material); m.name = p.name; g.add(m); }
@@ -3385,6 +3433,6 @@
   requestAnimationFrame(frame);
 
   // hooks for the checks
-  window.__clothpinApi = { pinNotes: () => pinNotes, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { pinNotes: () => pinNotes, newBody, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();
