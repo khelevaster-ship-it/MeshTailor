@@ -33,6 +33,10 @@ const BREAKS = {
   // the way the body's triangles face is taken as it comes, so a body wound inward has every fitted point "inside"
   rigwinding: ["rig_core.js", "facing: out < 0 && !S_noFacing() ? -1 : 1", "facing: 1"],
   // the posed copy is drawn in the rest pose (three.js r128 needs skinning switched on in the material)
+  // Show me the joints is offered even where every bone is known by name
+  jointshide: ["app.js", "on || S.alwaysJointsButton ?", "true ?"],
+  // joint clicking and Pin a note can both be on, and joint clicking takes the clicks
+  modeswap: [["app.js", "pinNotes.active() && !S.noModeSwap)", "pinNotes.active() && false)"], ["app.js", "S.jointClick && !S.noModeSwap)", "S.jointClick && false)"]],
   posedraw: ["app.js", "c.skinning = true;", ""],
   // the pose check never finds cloth in the body
   posecount: ["rig_core.js", "if (d < -tol) out.push(i);", ""],
@@ -310,6 +314,21 @@ function buildFigure(THREE, opt) {
   check("rigclick: the clicked figure crouches like the named one (within 1 cm)", diff(refCrouch, uCrouch) <= 0.01, (diff(refCrouch, uCrouch) * 100).toFixed(2) + " cm");
   const kept = await pgU.evaluate(() => { const A = window.__clothpinApi, st = JSON.parse(JSON.stringify(A.stateJson())); window.__clothpin.jointsByClick = null; A.applyState(st); return A.boneRoles(A.rigBody().rig.skel).ok; });
   check("rigsave: the clicked joints are kept with the work", kept);
+
+  // "Show me the joints" only where it is needed; joint clicking and Pin a note never both on
+  const shown = async p => p.evaluate(() => { const el = document.getElementById("jointsGo"); return !!(el && el.offsetParent); });
+  const named = await shown(pg), unnamed = await shown(pgU);
+  check("jointshide: Show me the joints is hidden when every limb is known by name, and offered when it is not", !named && unnamed, JSON.stringify({ named, unnamed }));
+  await pgU.click("#jointsGo"); await pgU.click("#pinNoteToggle");
+  const mid = await pgU.evaluate(() => { const F = window.__fig, j = F.joints.hips, cam = window.__clothpinApi.camera, r = document.getElementById("view").getBoundingClientRect(), v = new THREE.Vector3(j[0], j[1], j[2] + 0.1).project(cam);
+    return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, joints: JSON.stringify(window.__clothpin.jointsByClick) }; });
+  await pgU.mouse.click(mid.x, mid.y); await pgU.waitForTimeout(80);
+  const sw = await pgU.evaluate(() => ({ clicking: !!window.__clothpin.jointClick, pins: window.__clothpinApi.pinNotes().get().pins.length, joints: JSON.stringify(window.__clothpin.jointsByClick) }));
+  check("modeswap: turning Pin a note on stops joint clicking, and the next click drops a pin (the joints stay as they were)", !sw.clicking && sw.pins === 1 && sw.joints === mid.joints, JSON.stringify(sw));
+  await pgU.click("#jointsGo");
+  const sw2 = await pgU.evaluate(() => ({ clicking: !!window.__clothpin.jointClick, pinOn: window.__clothpinApi.pinNotes().active() }));
+  check("modeswap: Show me the joints turns Pin a note off", sw2.clicking && !sw2.pinOn, JSON.stringify(sw2));
+  await pgU.keyboard.press("Escape");
 
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   await browser.close();

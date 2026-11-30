@@ -3161,12 +3161,15 @@
   function setPoseStatus(msg) {
     const el = $("poseStatus"); if (!el) return;
     if (msg) { el.textContent = msg; return; }
-    const b = rigBody(); if (!b) { el.textContent = S.pieces.some(p => p.role === "body") ? "This body has no bones: the export is a still model. Load a body with a skeleton to rig and pose." : "Load a body with a skeleton to rig the export and try poses."; return; }
-    const r = boneRoles(b.rig.skel); el.textContent = (b.rig.auto ? "The game skeleton, fitted to this MakeHuman body: " : "") + b.rig.skel.bones.length + " bones" + (r.ok ? ", every limb found" + (S.jointsByClick ? " (from your clicks)" : "") + ". The export carries them, with the weights copied onto each piece." : ". I can't tell which bone is which: press Show me the joints.");
+    const b = rigBody(); if (!b) { showJointsButton(false); el.textContent = S.pieces.some(p => p.role === "body") ? "This body has no bones: the export is a still model. Load a body with a skeleton to rig and pose." : "Load a body with a skeleton to rig the export and try poses."; return; }
+    const r = boneRoles(b.rig.skel); showJointsButton(!r.ok || !!S.jointsByClick); el.textContent = (b.rig.auto ? "The game skeleton, fitted to this MakeHuman body: " : "") + b.rig.skel.bones.length + " bones" + (r.ok ? ", every limb found" + (S.jointsByClick ? " (from your clicks)" : "") + ". The export carries them, with the weights copied onto each piece." : ". I can't tell which bone is which: press Show me the joints.");
   }
+  // "Show me the joints" is offered only where it is needed: bones whose names say nothing (or joints clicked before)
+  function showJointsButton(on) { const el = $("jointsGo"); if (el && el.parentElement) el.parentElement.style.display = on || S.alwaysJointsButton ? "" : "none"; }
   // click the joints: for a skeleton whose names say nothing. Each click takes the body bone that starts nearest
   function startJointClicks() {
     const b = rigBody(); if (!b) { setPoseStatus(); return; }
+    if (pinNotes && pinNotes.active() && !S.noModeSwap) pinNotes.setActive(false);
     closePose(); S.jointClick = { k: 0, map: {}, taken: new Set() }; jointPrompt();
   }
   function jointPrompt() { const j = S.jointClick; if (!j) return; setPoseStatus("Click " + RigCore.CLICKS[j.k][1] + " (" + (j.k + 1) + " of " + RigCore.CLICKS.length + "). Esc stops."); }
@@ -3427,6 +3430,9 @@
     modelName: () => (S.files[0] && S.files[0].name || "").replace(/\.[^.]+$/, ""),
     onChange: () => markDirty(), render: () => kick(),
   }) : null;
+
+  // turning Pin a note on stops joint clicking, so its clicks go to pins
+  if (pinNotes && $("pinNoteToggle")) $("pinNoteToggle").addEventListener("click", () => { if (pinNotes.active() && S.jointClick && !S.noModeSwap) { S.jointClick = null; setPoseStatus(); } });
 
   /* ---------- start ---------- */
   setTool("grab"); setGravity("down"); setHand(4); updateUndoUI(); resize(); placeCamera();
