@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" role="img" aria-label="MeshTailor. Put cut-out clothes back on a body, in your browser.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" role="img" aria-label="MeshTailor. Make new clothes from a cut, fitted to any body, gear and all.">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0d1117"/><stop offset="1" stop-color="#0f2226"/></linearGradient>
     <radialGradient id="glow" cx="0.5" cy="0" r="0.75"><stop offset="0" stop-color="#39c5cf" stop-opacity="0.20"/><stop offset="1" stop-color="#39c5cf" stop-opacity="0"/></radialGradient>
@@ -12,8 +12,8 @@
     <text x="48" y="30" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="31" font-weight="650" fill="#f0f6fc" letter-spacing="-0.3">Mesh<tspan fill="#39c5cf">Tailor</tspan></text>
   </g>
   <g font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="44" font-weight="750" fill="#ffffff" text-anchor="middle" letter-spacing="-0.8">
-    <text x="400" y="168">Put cut-out clothes back</text>
-    <text x="400" y="222">on a body, in your browser.</text>
+    <text x="400" y="168">Make new clothes from a cut,</text>
+    <text x="400" y="222">fitted to any body, gear and all.</text>
   </g>
   <rect x="368" y="254" width="64" height="4" rx="2" fill="#39c5cf"/>
 </svg>

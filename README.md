@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/img/hero.svg" width="800" alt="MeshTailor. Put cut-out clothes back on a body, in your browser."></p>
+<p align="center"><img src="docs/img/hero.svg" width="800" alt="MeshTailor. Make new clothes from a cut, fitted to any body, gear and all."></p>
 
-<p align="center">A browser tool for fitting clothes, armour and props onto a 3D body by hand.<br>Pick a garment up, drape it with real cloth, pin it, tighten it and export the dressed model.</p>
+<p align="center">A browser tool that turns clothes cut out of a 3D model into clean new garments and fits them,<br>with their belts, boots and gear, onto any body. Then drape, pin and fix by hand, and export the dressed model.</p>
 
 <p align="center"><img src="https://img.shields.io/badge/version-0.9%20beta-39c5cf" alt="Version 0.9, beta"> <img src="https://img.shields.io/badge/checks-proven%20by%20breaking-39c5cf" alt="Every check proven by breaking its feature"> <img src="https://img.shields.io/badge/runs%20in-your%20browser-8b949e" alt="Runs in your browser"> <img src="https://img.shields.io/badge/uploads-none-8b949e" alt="Your model is never uploaded"> <img src="https://img.shields.io/badge/licence-MIT-8b949e" alt="MIT licence"></p>
 
@@ -17,12 +17,12 @@
 <p align="center"><sub>A tunic made by New garment from this cut, hung on a generated body, with two pin notes ready to hand to an AI helper.<br>The body is a MakeHuman body (CC0); the colours are plain test colours.</sub></p>
 
 **Part of a pair.** [MeshShears](https://github.com/khelevaster-ship-it/Meshshears) cuts a fused character model
-(body, clothes and props all one mesh) into separate pieces by painting on it. MeshTailor puts those pieces back on a
+(body, clothes and props all one mesh) into separate pieces by painting on it. MeshTailor makes new garments from those pieces and fits them, with their gear, onto a
 body. Pairs you tick in MeshShears' **Keep joined** (a bag and its strap) arrive here already joined where they meet.
 
 ## Start
 
-**Try it:** https://khelevaster-ship-it.github.io/meshtailor/
+**Try it:** https://khelevaster-ship-it.github.io/MeshTailor/
 
 Or grab a copy (the green **Code** button, then **Download ZIP**), unzip it and double-click `index.html`. That works
 offline, and your model never gets uploaded anywhere.
@@ -33,10 +33,10 @@ or carry it over yourself.
 
 ## What it does
 
-Set a garment to Cloth and it drapes with real cloth physics; knives, boots and buckles stay Solid and never
-bend. Gravity keys pull the cloth down, onto the body, sideways or off it while you work.
-
 **New garment from this cut:** pick a garment cut out of a Meshy model and MeshTailor measures it and makes a brand-new one from flat panels, sewn and hung on the body with real cloth, belt drawn in. Its type (two shoulders or one) and how fitted it is are kept with the cut. It wears the paint of the cut itself (or another painted piece), and the belts, boots and gear are fitted onto it. It is made in the background with a progress bar, so you can keep working.
+
+You can also fit pieces by hand. Set a garment to Cloth and it drapes with real cloth physics; knives, boots and buckles stay Solid and never
+bend. Gravity keys pull the cloth down, onto the body, sideways or off it while you work.
 
 Then the fixes, all by hand and all undoable:
 
