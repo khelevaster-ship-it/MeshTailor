@@ -16,6 +16,8 @@ const BREAKS = {
   // the skeleton is not put into a MakeHuman body by itself
   autoskel: ["app.js", "if (S.noAutoSkeleton || !window.BodyCore || !window.MeshTailorSkeleton) return;", "return;"],
   // the export keeps only four of the eight weights a point
+  // the bones go out with the game skeleton's 0.01 scale (Blender shows the body 100 times too big at rest)
+  bonescale: ["app.js", "if (!S.keepBoneScale) for (const m of W)", "if (false) for (const m of W)"],
   eight: ["app.js", "if (exact && K > 4 && !S.noEightWeights) {", "if (false) {"],
   // New body leaves the old body in place as a second body
   nbreplace: ["app.js", '      for (const p of S.pieces) if (p.role === "body") p.role = "hidden";\n', ""],
@@ -97,6 +99,12 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     const m = J.meshes[J.nodes.find(n => n.name === "body" && n.mesh !== undefined).mesh].primitives[0].attributes, a0 = acc(m.WEIGHTS_0), a1 = m.WEIGHTS_1 !== undefined ? acc(m.WEIGHTS_1) : null;
     let bad = 0, used8 = 0; for (let i = 0; i < a0.length / 4; i++) { let s = a0[i * 4] + a0[i * 4 + 1] + a0[i * 4 + 2] + a0[i * 4 + 3]; if (a1) { const t = a1[i * 4] + a1[i * 4 + 1] + a1[i * 4 + 2] + a1[i * 4 + 3]; s += t; if (t > 1e-4) used8++; } if (Math.abs(s - 1) > 2e-3) bad++; }
     Object.assign(ex, { bad, used8 }); }
+  // every bone at scale 1 in the file, so other tools show the body its real size at rest
+  if (glb) { const jl = glb.readUInt32LE(12), J = JSON.parse(glb.slice(20, 20 + jl).toString()), bin = glb.slice(20 + jl + 8), sk = J.skins[0], a = J.accessors[sk.inverseBindMatrices], v = J.bufferViews[a.bufferView], o = (v.byteOffset || 0) + (a.byteOffset || 0);
+    const I = new Float32Array(bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + a.count * 64)); let worst = 0;
+    for (let i = 0; i < a.count; i++) for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(Math.hypot(I[i * 16 + c * 4], I[i * 16 + c * 4 + 1], I[i * 16 + c * 4 + 2]) - 1));
+    for (const n of J.nodes) if (n.scale) worst = Math.max(worst, ...n.scale.map(x => Math.abs(x - 1)));
+    check("bonescale: every bone in the export is at scale 1 (other tools show the body its real size at rest)", worst < 1e-4, "worst " + worst.toExponential(2)); }
   check("eight: the export carries the 121 bones (twist and helper bones too) and all eight weights a point, summing to 1", ex.bones === 121 && ex.twist && ex.helper && ex.second && ex.bad === 0 && ex.used8 > 1000, JSON.stringify(ex));
   // the poses work on it
   await pg.click('#poseList button[data-pose="crouch"]'); await pg.waitForTimeout(300);

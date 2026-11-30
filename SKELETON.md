@@ -44,7 +44,11 @@ C  = [[0,1,0],[0,0,1],[1,0,0]]          C4 = C as a 4x4, with 1 in the corner
 ```
 
 a world matrix in the rules' frame `Mr` becomes glTF's `Mg = C4 @ Mr`, and back: `Mr = C4.T @ Mg`. (Only the left side
-changes: each bone keeps its own axes.) MeshTailor's export writes the bones this way, with the 0.01 scale kept.
+changes: each bone keeps its own axes.)
+
+MeshTailor's export writes the bones at scale 1, in metres, as glTF expects (a scaled bone makes other tools show the
+body a hundred times too big at rest). To use a bone from the file with the rules, put the 0.01 back:
+`Mr = C4.T @ Mg @ S`, with `S = diag(0.01, 0.01, 0.01, 1)`.
 
 ## Twist bones
 
@@ -110,7 +114,7 @@ does **not** always list a parent first (`spine_04` is last, after the clavicles
 you build world matrices down the chain, go by the `parent` names, not the list order.
 
 **On a body fitted by MeshTailor** (another height or build), set `rules["rest"]` to that body's own rest matrices
-before you call the rules: from the exported file, `rest = C4.T @ inverse(inverseBindMatrix)` for each bone. The
+before you call the rules: from the exported file, `rest = C4.T @ inverse(inverseBindMatrix) @ S` for each bone. The
 helpers' tables were learned on the reference body, so on a body far from it (a small child, a very heavy body) they
 are a close guess, not exact.
 

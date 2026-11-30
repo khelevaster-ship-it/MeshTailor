@@ -3069,6 +3069,9 @@
     const g = new THREE.Group(); body.mesh.updateMatrixWorld(); const M = body.mesh.matrixWorld, sk = body.rig.skel;
     const bones = sk.bones.map(b => { const o = new THREE.Bone(); o.name = b.name; return o; });
     const W = sk.bones.map(b => new THREE.Matrix4().fromArray(b.world).premultiply(M));
+    // bones go out at scale 1 (metres, as glTF expects): a scaled bone (the game skeleton's 0.01, made in centimetres)
+    // makes Blender and Unreal show the body a hundred times too big at rest and shrink it back when posed
+    if (!S.keepBoneScale) for (const m of W) { const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); m.decompose(p, q, s); m.compose(p, q, new THREE.Vector3(1, 1, 1)); }
     sk.bones.forEach((b, i) => { const L = b.parent >= 0 ? W[b.parent].clone().invert().multiply(W[i]) : W[i].clone(); L.decompose(bones[i].position, bones[i].quaternion, bones[i].scale); (b.parent >= 0 ? bones[b.parent] : g).add(bones[i]); });
     g.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(bones), byName = new Map(sk.bones.map((b, i) => [b.name, i]));

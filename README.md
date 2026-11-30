@@ -106,7 +106,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 33 pass; 17 breaks each fail |
-| New body and the game skeleton | `node test/body_checks.js` | 14 pass; 6 breaks each fail |
+| New body and the game skeleton | `node test/body_checks.js` | 15 pass; 7 breaks each fail |
 | Twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 4 pass; 3 breaks each fail |
 
 The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
