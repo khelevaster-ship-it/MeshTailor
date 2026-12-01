@@ -149,6 +149,8 @@
     const ax = Array.from({ length: nY }, () => [0, 0, 0]);
     for (const U of under) for (let i = 0; i < U.length; i += 3) if (inBox(U[i], U[i + 1], U[i + 2])) { const a = ax[yb(U[i + 1])]; a[0] += U[i]; a[1] += U[i + 2]; a[2]++; }
     for (let k = 0; k < nY; k++) { if (ax[k][2]) { ax[k][0] /= ax[k][2]; ax[k][1] /= ax[k][2]; } else ax[k] = null; }
+    // (or one axis given: a half belt's box holds only half of what it goes round, so its own middle is off to one side)
+    if (opts && opts.axis) for (let k = 0; k < nY; k++) ax[k] = [opts.axis[0], opts.axis[1], 1];
     for (let k = 0; k < nY; k++) if (!ax[k]) { let j = 1; while (!ax[k] && j < nY) { const a = ax[k - j] || ax[k + j]; if (a && a[2] !== undefined) ax[k] = [a[0], a[1], a[2]]; j++; } }
     const cell = (x, y, z) => { const k = yb(y); if (k < 0 || k >= nY || !ax[k]) return -1; const a = Math.atan2(z - ax[k][1], x - ax[k][0]); return k * NA + Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)); };
     const rad = (x, y, z) => { const k = yb(y); return Math.hypot(x - ax[k][0], z - ax[k][1]); };
@@ -187,7 +189,7 @@
   function measureWorn(inp) {
     const t0 = Date.now(), u = inp.u || 1, P = inp.P, T = inp.T || new Uint32Array(0), S = inp.src || P, mm = v => 1000 * v / u, out = {};
     out.inside = inp.field && BRK !== "noinside" ? inp.field.insideCount(P, 0.001 * u) : 0;   // (break noinside)
-    const C = cellsOf(P, inp.under || [], u, null, T), gaps = [], showCells = [];
+    const C = cellsOf(P, inp.under || [], u, inp.axis ? { axis: inp.axis } : null, T), gaps = [], showCells = [];
     let show = 0, cells = 0;
     for (const [c, mx] of C.pMax) { if (!C.uMax.has(c)) continue; cells++; const um = C.uMax.get(c); if (C.uOut.has(c) && BRK !== "noshow" /* break noshow */) { show++; showCells.push(c); } gaps.push(mm(C.pMin.get(c) - um)); }
     out.cells = cells; out.show = show; out.showShare = cells ? show / cells : 0; out.showCells = showCells; out.cellNA = C.NA; out.cellY0 = C.y0; out.cellH = C.hy;
@@ -378,7 +380,7 @@
       for (const i of vs) for (let c = 0; c < 3; c++) P[i * 3 + c] = Q[i * 3 + c];
       // (clearing a rider off the cloth under it, by swinging it on where it hangs, is step 7's rider fit)
  }
-    return { P, ring: nr, riders: riders.length, isRing };
+    return { P, ring: nr, riders: riders.length, isRing, c: [cx, cz], arc };
   }
 
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
@@ -417,7 +419,7 @@
   function fitWorn(inp) {
     const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}, o = inp.opts || {}; let P, method, fellBack = null;
     const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P, layers = (c.x ? [c.x] : []).concat(inp.layers || []);
-    const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, noCross: !inp.T || inp.T.length > 60000 });
+    let axisOut = null; const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
     if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
       const r = fitRing(from, inp.T, { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H }), so = { field: F, layers, u, H: inp.body.H, T: inp.T };
       if (r.noRing) { P = rigidSeat(inp.P, so).P; method = "rigid seat"; fellBack = "not a ring (no part goes round the waist): moved whole"; }
@@ -427,7 +429,8 @@
         const sub = (() => { if (!r.isRing || !r.riders) return null; const map = new Int32Array(r.isRing.length).fill(-1); let k = 0; for (let i = 0; i < map.length; i++) if (r.isRing[i]) map[i] = k++;
           const T2 = []; for (let t = 0; t < inp.T.length; t += 3) { const a2 = map[inp.T[t]], b2 = map[inp.T[t + 1]], c2 = map[inp.T[t + 2]]; if (a2 >= 0 && b2 >= 0 && c2 >= 0) T2.push(a2, b2, c2); }
           const pick = Q => { const O = new Float32Array(k * 3); for (let i = 0; i < map.length; i++) if (map[i] >= 0) for (let c = 0; c < 3; c++) O[map[i] * 3 + c] = Q[i * 3 + c]; return O; }; return { T: new Uint32Array(T2), pick }; })();
-        const mr = Q => sub ? measureWorn({ P: sub.pick(Q), src: sub.pick(inp.P), T: sub.T, u, field: F, under: [inp.body.P].concat(layers), layers }) : measure(Q);
+        const mr = Q => sub ? measureWorn({ P: sub.pick(Q), src: sub.pick(inp.P), T: sub.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c }) : measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c, noCross: inp.T.length > 60000 });
+        axisOut = r.c;
         if (!r.old && BRK !== "nokeep" && inp.T) { const m0 = mr(inp.P); let why = worse(mr(P), m0, o.stretchCap || 0.3, true);
           if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, true);
             if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } } }
