@@ -1602,7 +1602,9 @@
     if (src) { const g = src.mesh.geometry, m = (Array.isArray(src.mesh.material) ? src.mesh.material : [src.mesh.material])[0], im = m && m.map && m.map.image;
       if (im && g.attributes.uv) { const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.drawImage(im, 0, 0);
         const d = cx.getImageData(0, 0, cv.width, cv.height); const flip = m.map.flipY, UV = new Float32Array(g.attributes.uv.array); if (flip) for (let i = 1; i < UV.length; i += 2) UV[i] = 1 - UV[i];
-        paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } }; } }
+        paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } };
+        // Clothe's reference paint: carried by place on the reference, on its own body (garment_core placeOnRef)
+        if (src === p && p.refCut && p.refCut.cut.length === paint.P.length) { paint.P = new Float32Array(p.refCut.cut); paint.ref = { body: { P: new Float32Array(p.refCut.from.P), T: new Uint32Array(p.refCut.from.T) } }; } } }
     const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
     return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
       gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };

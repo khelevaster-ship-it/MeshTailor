@@ -1057,7 +1057,14 @@
         let e = eMemo.get(ek); if (e === undefined) { e = nearIn(edgeG, mx, my, mz, 6, v => eS.loop[v] === lid); eMemo.set(ek, e); }
         if (e) { const v0 = e[0], qx = src.P[v0 * 3] + x - bx, qy = src.P[v0 * 3 + 1] + y - by, qz = src.P[v0 * 3 + 2] + z - bz;
           const m = nearIn(bandG, qx, qy, qz, 3, v => Math.abs(eS.d[v] - dn) < 0.006 * u, v => 4 * Math.abs(eS.d[v] - dn)); if (m) return [src.UV[m[0] * 2], src.UV[m[0] * 2 + 1], m[1]]; } }
-      const h = gridIn0.nearest(x, y, z, 4); if (!h) return null; h[0] = inMap[h[0]]; return uvOf(h); };
+      let h = gridIn0.nearest(x, y, z, 4); if (!h) return null;
+      // a point off the paintable cloth (in a hole's rim, a strap's slot) takes the cloth mirrored across where it leaves it, so
+      // the fill carries the cloth's own grain and shading; the nearest paintable point alone gave every such point the same
+      // spot and filled the hole in flat blocks (Joel 1 Dec: "a little less obvious than this"; break paintmirror)
+      if (h[3] > 0.003 * u && BRK !== "paintmirror") { const t = h[0], a = inT[t * 3] * 3, b = inT[t * 3 + 1] * 3, c = inT[t * 3 + 2] * 3, w0 = 1 - h[1] - h[2];
+        const qx = w0 * src.P[a] + h[1] * src.P[b] + h[2] * src.P[c], qy = w0 * src.P[a + 1] + h[1] * src.P[b + 1] + h[2] * src.P[c + 1], qz = w0 * src.P[a + 2] + h[1] * src.P[b + 2] + h[2] * src.P[c + 2];
+        const h2 = gridIn0.nearest(2 * qx - x, 2 * qy - y, 2 * qz - z, 4); if (h2 && h2[3] < 0.5 * h[3]) h = h2; }
+      h[0] = inMap[h[0]]; return uvOf(h); };
     const colourAt = (t, s1, t1) => { const a = src.T[t * 3], b = src.T[t * 3 + 1], c = src.T[t * 3 + 2], w0 = 1 - s1 - t1;
       const uu = w0 * src.UV[a * 2] + s1 * src.UV[b * 2] + t1 * src.UV[c * 2], vv = w0 * src.UV[a * 2 + 1] + s1 * src.UV[b * 2 + 1] + t1 * src.UV[c * 2 + 1];
       const px = Math.max(0, Math.min(im.w - 1, Math.floor(uu * im.w))), py = Math.max(0, Math.min(im.h - 1, Math.floor(vv * im.h))), o = (py * im.w + px) * im.ch; return [im.data[o], im.data[o + 1], im.data[o + 2]]; };
@@ -1199,10 +1206,55 @@
   function wearsGear(wearer) { return BRK === "gearall" || !wearer || GEAR_BY_WEARER[wearer] !== false; }
   // a body under 1.45 m (in the model's metres) is taken for a child until told otherwise
   function guessWearer(P, u) { let lo = Infinity, hi = -Infinity; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return (hi - lo) / (u || 1) < 1.45 ? "child" : "man"; }
+  // paint by place on the garment (Clothe: the paint is a reference's, on another body). Each point of the new garment is taken
+  // to the place on the reference garment at the same height between the bodies' marks (floor, armpit, neck) and the same
+  // direction round the body; the paint is then carried there, on the reference's own body. (Before: carried by the nearest
+  // point to the reference warped onto this body, which the graded garment does not follow: it flares and hangs elsewhere, so
+  // the paint came out in facets and the hem's border in blobs; Joel 1 Dec "why does the paint come out so bad"; break paintplace)
+  // Cloth facing up or down (a shoulder's top) has no one place round the body: it keeps the warped nearest point.
+  function placeOnRef(Pn, Tn, Ln, ref, Lr) {
+    const n = Pn.length / 3, out = new Float32Array(Pn.length), kr = [[Ln.ly, Lr.ly], [Ln.armpit, Lr.armpit], [Ln.neck, Lr.neck]];
+    const mapY = y => { if (y <= kr[0][0]) return kr[0][1] + (y - kr[0][0]) * Lr.H / Ln.H; for (let k = 1; k < 3; k++) if (y <= kr[k][0]) { const t = (y - kr[k - 1][0]) / (kr[k][0] - kr[k - 1][0]); return kr[k - 1][1] + t * (kr[k][1] - kr[k - 1][1]); } return kr[2][1] + (y - kr[2][0]) * Lr.H / Ln.H; };
+    const cN = Ln.mid(Ln.armpit - 0.12 * Ln.H), cR = Lr.mid(Lr.armpit - 0.12 * Lr.H), rr = (Lr.half(Lr.armpit + 0.01 * Lr.H) || 1) / (Ln.half(Ln.armpit + 0.01 * Ln.H) || 1);
+    // the reference's outer surface as a table of height and direction round its body: each cell the outermost point there
+    const RP = ref.P, RT = ref.T, dy = 0.003 * Lr.H, NA = 720; let y0 = Infinity, y1 = -Infinity; for (let i = 1; i < RP.length; i += 3) { y0 = Math.min(y0, RP[i]); y1 = Math.max(y1, RP[i]); }
+    const NY = Math.max(1, Math.ceil((y1 - y0) / dy) + 1), best = new Float32Array(NY * NA).fill(-1), pt = new Float32Array(NY * NA * 3), TW = Math.PI * 2;
+    const ang = (x, z, c) => Math.atan2(z - c[1], x - c[0]);
+    for (let t = 0; t < RT.length; t += 3) { const a = RT[t] * 3, b = RT[t + 1] * 3, c = RT[t + 2] * 3;
+      const e1 = [RP[b] - RP[a], RP[b + 1] - RP[a + 1], RP[b + 2] - RP[a + 2]], e2 = [RP[c] - RP[a], RP[c + 1] - RP[a + 1], RP[c + 2] - RP[a + 2]], nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0], nl = Math.hypot(nx, ny, nz);
+      if (!nl || Math.abs(ny / nl) > 0.7) continue;
+      const V = [a, b, c].map(i => [RP[i + 1], ang(RP[i], RP[i + 2], cR), RP[i], RP[i + 2]]); for (let k = 1; k < 3; k++) { while (V[k][1] - V[0][1] > Math.PI) V[k][1] -= TW; while (V[k][1] - V[0][1] < -Math.PI) V[k][1] += TW; }
+      const ylo = Math.min(V[0][0], V[1][0], V[2][0]), yhi = Math.max(V[0][0], V[1][0], V[2][0]), alo = Math.min(V[0][1], V[1][1], V[2][1]), ahi = Math.max(V[0][1], V[1][1], V[2][1]);
+      const den = (V[1][0] - V[2][0]) * (V[0][1] - V[2][1]) + (V[2][1] - V[1][1]) * (V[0][0] - V[2][0]); if (Math.abs(den) < 1e-14) continue;
+      for (let iy = Math.floor((ylo - y0) / dy); iy <= Math.ceil((yhi - y0) / dy); iy++) { if (iy < 0 || iy >= NY) continue; const yy = y0 + iy * dy;
+        for (let ia = Math.floor(alo / TW * NA); ia <= Math.ceil(ahi / TW * NA); ia++) { const aa = ia / NA * TW;
+          const w0 = ((V[1][0] - V[2][0]) * (aa - V[2][1]) + (V[2][1] - V[1][1]) * (yy - V[2][0])) / den, w1 = ((V[2][0] - V[0][0]) * (aa - V[2][1]) + (V[0][1] - V[2][1]) * (yy - V[2][0])) / den, w2 = 1 - w0 - w1;
+          if (w0 < -0.02 || w1 < -0.02 || w2 < -0.02) continue;
+          const x = w0 * V[0][2] + w1 * V[1][2] + w2 * V[2][2], z = w0 * V[0][3] + w1 * V[1][3] + w2 * V[2][3], r = Math.hypot(x - cR[0], z - cR[1]), cell = iy * NA + (((ia % NA) + NA) % NA);
+          if (r > best[cell]) { best[cell] = r; pt[cell * 3] = x; pt[cell * 3 + 1] = yy; pt[cell * 3 + 2] = z; } } } }
+    // each new point's facing (from its triangles), then its place
+    const N = new Float32Array(n * 3); for (let t = 0; t < Tn.length; t += 3) { const a = Tn[t] * 3, b = Tn[t + 1] * 3, c = Tn[t + 2] * 3, e1 = [Pn[b] - Pn[a], Pn[b + 1] - Pn[a + 1], Pn[b + 2] - Pn[a + 2]], e2 = [Pn[c] - Pn[a], Pn[c + 1] - Pn[a + 1], Pn[c + 2] - Pn[a + 2]];
+      const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0]; for (const v of [a, b, c]) { N[v] += nx; N[v + 1] += ny; N[v + 2] += nz; } }
+    let placed = 0;
+    for (let i = 0; i < n; i++) { const x = Pn[i * 3], y = Pn[i * 3 + 1], z = Pn[i * 3 + 2], y2 = mapY(y), nl = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1;
+      // (the warped place: the fallback, and where the cloth faces up or down)
+      out[i * 3] = cR[0] + (x - cN[0]) * rr; out[i * 3 + 1] = y2; out[i * 3 + 2] = cR[1] + (z - cN[1]) * rr;
+      if (Math.abs(N[i * 3 + 1] / nl) > 0.7) continue;
+      const iy = Math.round((y2 - y0) / dy), ia = Math.round(ang(x, z, cN) / TW * NA); let hit = -1;
+      for (let r = 0; r <= 3 && hit < 0; r++) for (let dyi = -r; dyi <= r && hit < 0; dyi++) for (let dai = -r; dai <= r; dai++) { if (Math.max(Math.abs(dyi), Math.abs(dai)) !== r) continue; const yy = iy + dyi; if (yy < 0 || yy >= NY) continue;
+        const cell = yy * NA + ((((ia + dai) % NA) + NA) % NA); if (best[cell] >= 0) { hit = cell; break; } }
+      if (hit < 0) continue; out[i * 3] = pt[hit * 3]; out[i * 3 + 1] = pt[hit * 3 + 1]; out[i * 3 + 2] = pt[hit * 3 + 2]; placed++; }
+    return { P: out, placed };
+  }
   function finishGarment(inp) {
     const u = inp.u || 1, g = inp.g, F = new inp.D.BodyField(inp.body.P, inp.body.T, 0.01 * u, 0.15 * u), say = inp.onStep || (() => {});
     say(inp.paint ? "Carrying your paint onto the new garment" : "Laying out the garment's picture", 0.9);
-    const pack = packPanels(g.x, g.T, g.uv, g.side), pic = inp.paint ? carryPaint(pack, inp.paint, inp.sz || 2048, u, F) : null;
+    const pack = packPanels(g.x, g.T, g.uv, g.side); let pk = pack, pF = F;
+    // a reference's paint (Clothe): carried by place, on the reference's own body
+    if (inp.paint && inp.paint.ref && BRK !== "paintplace") { const R = inp.paint.ref, RF = new inp.D.BodyField(R.body.P, R.body.T, 0.01 * u, 0.15 * u);
+      const pl = placeOnRef(pack.P, pack.T, bodyLandmarks(F, u, inp.body.P), { P: inp.paint.P, T: inp.paint.T }, bodyLandmarks(RF, u, R.body.P));
+      pk = Object.assign({}, pack, { P: pl.P }); pF = RF; }   // (the garment itself stays where it hangs)
+    const pic = inp.paint ? carryPaint(pk, inp.paint, inp.sz || 2048, u, pF) : null;
     if ((inp.belts || []).length) say("Drawing the belt tight", 0.95);
     // every accessory goes through the fit core's one entry when it is loaded (it measures each fit: inside the body, showing
     // through, gap, stretch, wall thickness, rigid error; fitting plan step 4), else the fits below directly
