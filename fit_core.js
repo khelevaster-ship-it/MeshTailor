@@ -45,7 +45,7 @@
     for (let i = 0; i < n; i++) { if (rep[i] === i) welded++; if (!used[i] && T.length) continue; const r = find(rep[i]); (groups.get(r) || groups.set(r, []).get(r)).push(i); }
     const parts = Array.from(groups.values()).sort((a, b) => b.length - a.length).map(v => ({ n: v.length, verts: Int32Array.from(v) }));
     const id = new Int32Array(n).fill(-1); parts.forEach((p, k) => { for (const i of p.verts) id[i] = k; });
-    return { id, parts, welded };
+    return { id, parts, welded, rep };
   }
 
   // a piece's kind from its shape and where it sits on the body (L: the garment core's bodyLandmarks of the body it is on,
@@ -262,6 +262,8 @@
     // the points each handle's footprint reads (a sample of the piece, up to 6,000)
     const st = Math.max(1, Math.floor(n / 6000)), samp = []; for (let i = 0; i < n; i += st) samp.push(i);
     const pairs = opts.T && opts.T.length && BRK !== "nopairs" ? (opts.pairs || wallPairs(P0, opts.T, u, true)) : null;
+    // copies of one point (a seam or picture edge split in the file) always take one move, so a seam never opens (break seamopen)
+    const wrep = opts.T && BRK !== "seamopen" ? pieceParts(P0, opts.T, 0.0001 * u).rep : null, same = mv => { if (wrep) for (let i = 0; i < n; i++) { const r = wrep[i]; if (r !== i) for (let c = 0; c < 3; c++) mv[i * 3 + c] = mv[r * 3 + c]; } };
     for (let round = 0; round < (opts.rounds || 3); round++) {
       const hsY = grid(rf, samp, P), hh = new Float64Array(samp.length), hn = new Float64Array(samp.length * 3);
       samp.forEach((i, j) => { hh[j] = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); hn[j * 3] = nrm[0]; hn[j * 3 + 1] = nrm[1]; hn[j * 3 + 2] = nrm[2]; });
@@ -284,9 +286,15 @@
         if (w) for (let c = 0; c < 3; c++) mv[i * 3 + c] = m[c] / w; }
       // a point and its partner across the wall (read once on the piece as drawn) take the same move: the wall keeps its thickness
       if (pairs) for (let k = 0; k < pairs.length; k += 3) { const a = pairs[k] * 3, b = pairs[k + 1] * 3; for (let c = 0; c < 3; c++) { const m = 0.5 * (mv[a + c] + mv[b + c]); mv[a + c] = m; mv[b + c] = m; } }
-      let moved = 0; for (let i = 0; i < n * 3; i++) { P[i] += mv[i]; moved = Math.max(moved, Math.abs(mv[i])); }
+      same(mv); let moved = 0; for (let i = 0; i < n * 3; i++) { P[i] += mv[i]; moved = Math.max(moved, Math.abs(mv[i])); }
       if (moved < 0.0002 * u) break;
     }
+    // the last few points the smooth moves left under what they rest on (an edge curling round a shoulder's sharp turn) are
+    // lifted out on their own, their wall partner with them: at most a few, and only out (break seatout: left inside)
+    if (BRK !== "seatout") { const lift = new Float32Array(n * 3); let any = false;
+      for (let i = 0; i < n; i++) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); if (h < 0.5 * clear) { const m = clear - h; any = true; for (let c = 0; c < 3; c++) lift[i * 3 + c] = m * nrm[c]; } }
+      if (any && pairs) for (let k = 0; k < pairs.length; k += 3) { const a = pairs[k] * 3, b = pairs[k + 1] * 3; for (let c = 0; c < 3; c++) { const m = Math.abs(lift[a + c]) > Math.abs(lift[b + c]) ? lift[a + c] : lift[b + c]; lift[a + c] = lift[b + c] = m; } }
+      if (any) { same(lift); for (let i = 0; i < n * 3; i++) P[i] += lift[i]; } }
     return { P, handles: nh };
   }
 
@@ -324,7 +332,7 @@
     const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}, o = inp.opts || {}; let P, method, fellBack = null;
     const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P, layers = (c.x ? [c.x] : []).concat(inp.layers || []);
     const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, noCross: !inp.T || inp.T.length > 60000 });
-    if (inp.kind === "belt") { P = G.fitBelt(from, c.x, c.belt, u, c.T, F); method = "old fitBelt"; }
+    if (inp.kind === "belt") { P = G.fitBelt(from, c.x || inp.body.P, c.belt, u, c.x ? c.T : null, c.x ? F : null); method = "old fitBelt"; }   // (no garment yet: drawn onto the body)
     else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < from.length; i += 3) mx += from[i]; P = G.fitBoot(from, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
@@ -341,7 +349,19 @@
     return { P, report, method, fellBack };
   }
 
-  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, seatSoft, heightField, rigidSeat };
+  // the page's Fit accessories run: every piece fitted from the place it was drawn in, in one go (the body's field built once).
+  // inp: { D (the drape core), u, body: { P, T }, cloth: { x, T, belt } or null, pieces: [{ kind, P, T, rigid }], onStep }
+  function fitPieces(inp) {
+    const u = inp.u || 1, say = inp.onStep || (() => {}), B = inp.body, F = new inp.D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
+    let lo = Infinity, hi = -Infinity; for (let i = 1; i < B.P.length; i += 3) { lo = Math.min(lo, B.P[i]); hi = Math.max(hi, B.P[i]); }
+    const out = { P: [], reports: [] };
+    inp.pieces.forEach((q, k) => { say("Fitting piece " + (k + 1) + " of " + inp.pieces.length, (k + 0.5) / inp.pieces.length);
+      const r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, field: F, H: hi - lo } });
+      out.P.push(r.P); out.reports.push(r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }); });
+    return out;
+  }
+
+  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, seatSoft, heightField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);

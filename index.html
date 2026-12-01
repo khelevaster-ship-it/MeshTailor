@@ -162,6 +162,8 @@
         <div class="row"><label for="fitKind" class="grow">What it is</label>
           <select id="fitKind" aria-label="What this piece is, for fitting it"><option value="">Automatic</option><option value="belt">Belt, sash</option><option value="footwear">Boots, shoes, wraps</option><option value="strap">Strap, baldric</option><option value="pelt">Pelt, cape</option><option value="gear">Rigid gear (knife, pouch, bag)</option><option value="soft">Other soft piece</option><option value="none">Leave alone</option></select></div>
         <div class="row"><span id="kindHow" class="sub grow"></span></div>
+        <div class="row"><button id="fitWorn" title="Fit this piece onto the body and the garment under it, from the place it was drawn in (a soft piece keeps its shape; Ctrl+Z undoes it)">Fit onto the body</button></div>
+        <div class="row"><span id="fitNote" class="sub grow"></span></div>
       </div>
       <div id="clothOpts">
         <div class="row"><label for="fabric" class="grow">Fabric</label>
@@ -202,6 +204,7 @@
         <div class="row"><label for="gWearer" class="grow">Worn by</label>
           <select id="gWearer" aria-label="Who this body is: men and women wear all the gear, elders and children only the belt and boots"><option value="man">Man (all the gear)</option><option value="woman">Woman (all the gear)</option><option value="elder">Elder (belt and boots)</option><option value="child">Child (belt and boots)</option></select></div>
         <label class="switch"><input id="gQuick" type="checkbox"> Quick (2 cm cloth, for a first look)</label>
+        <div class="row"><button id="fitAll" title="Fit every worn accessory (belts, boots, gear, straps, pelts) onto the body and this garment, each from the place it was drawn in (Ctrl+Z undoes them all)">Fit all accessories</button></div>
         <div class="row"><button id="newGarment" class="primary" title="Measure this cut and make a brand-new garment from flat panels to its numbers, hung on this body with its belt drawn in (Ctrl+Z goes back to the cut)">New garment from this cut</button></div>
       </div>
       <div id="coverBox" hidden>

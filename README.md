@@ -109,6 +109,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | What each accessory is (kinds) | `node test/fit_kind_checks.js` | 6 pass; 4 breaks each fail |
 | How well an accessory sits (the fit measures) | `node test/fit_measure_checks.js` | 6 pass; 4 breaks each fail |
 | A soft piece seated smoothly (pelt, strap: walls kept, floating pulled in, sunk pushed out, refit agrees, a worse fit falls back) | `node test/fit_seat_checks.js` | 6 pass; 5 breaks each fail |
+| Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 6 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 34 pass; 18 breaks each fail |
 | New body and the game skeleton | `node test/body_checks.js` | 15 pass; 7 breaks each fail |
