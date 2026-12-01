@@ -1592,7 +1592,8 @@
         const d = cx.getImageData(0, 0, cv.width, cv.height); const flip = m.map.flipY, UV = new Float32Array(g.attributes.uv.array); if (flip) for (let i = 1; i < UV.length; i += 2) UV[i] = 1 - UV[i];
         paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } }; } }
     const gearRigid = q => q.role === "solid" && pieceKind(q) === "gear";
-    return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(ptsOf), boots: fp.boots.map(ptsOf), gear: fp.gear.map(q => ({ P: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q) })) };
+    return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(ptsOf), boots: fp.boots.map(ptsOf), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
+      gear: fp.gear.map(q => ({ P: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
   }
   // the garment is made on a core of its own (a worker started from the two cores' own text, so it also works when the tool
   // is opened from disk, the way MeshShears finds pieces): the page stays live, a bar shows the step and the time left, and
@@ -1690,9 +1691,9 @@
       // the type is kept with the cut from now on (read once if it was left to the cut)
       if (!p.opts.gType) p.opts.gType = r.type.shoulders;
       p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, sure: r.type.sure !== false, readNotes: (r.report && r.report.readNotes) || [], fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
-        painted: !!(fin && fin.picture), paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
+        fitReports: fin && fin.reports ? fin.reports : [], painted: !!(fin && fin.picture), paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
       garmentLook(p, fin && fin.picture);
-      if (fin) { const fp = finishParts(p); [[fp.belts, fin.belts], [fp.boots, fin.boots], [fp.gear, fin.gear]].forEach(([qs, Ws]) => qs.forEach((q, k) => { if (Ws[k]) { placeWorn(q, Ws[k]); p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
+      if (fin) { const fp = finishParts(p); let ri = 0; [[fp.belts, fin.belts], [fp.boots, fin.boots], [fp.gear, fin.gear]].forEach(([qs, Ws]) => qs.forEach((q, k) => { if (Ws[k] && p.garment.fitReports[ri]) { p.garment.fitReports[ri].piece = q.name; ri++; } if (Ws[k]) { placeWorn(q, Ws[k]); p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
         const pn = p.garment.paintFrom, src = pn && pn !== p.name ? S.pieces.find(q => q.name === pn) : null; if (src && !S.keepPaintSource) src.role = "hidden"; }
       if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p); writeMesh(p, true);
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty();

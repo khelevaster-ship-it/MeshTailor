@@ -94,7 +94,145 @@
     return null;
   }
 
-  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind };
+  // ---------- step 4: the measures every fit is judged by ----------
+  const GC = () => (typeof module !== "undefined" && module.exports ? require("./garment_core.js") : root.GarmentCore);
+  // the best rigid move (rotation + shift) taking A onto B (Horn's quaternion method; idx: the points to use, all if left out)
+  function bestRigid(A, B, idx) {
+    const ids = idx || Array.from({ length: A.length / 3 }, (_, i) => i), n = ids.length, ca = [0, 0, 0], cb = [0, 0, 0];
+    for (const i of ids) for (let c = 0; c < 3; c++) { ca[c] += A[i * 3 + c] / n; cb[c] += B[i * 3 + c] / n; }
+    const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const i of ids) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) S[a][b] += (A[i * 3 + a] - ca[a]) * (B[i * 3 + b] - cb[b]);
+    const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = S;
+    const N = [[xx + yy + zz, yz - zy, zx - xz, xy - yx], [yz - zy, xx - yy - zz, xy + yx, zx + xz], [zx - xz, xy + yx, -xx + yy - zz, yz + zy], [xy - yx, zx + xz, yz + zy, -xx - yy + zz]];
+    // largest eigenvector of the 4 x 4 (Jacobi)
+    const M = N.map(r => r.slice()), V = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+    for (let sweep = 0; sweep < 30; sweep++) { let off = 0; for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) off += M[p][q] * M[p][q]; if (off < 1e-30) break;
+      for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) { if (Math.abs(M[p][q]) < 1e-300) continue;
+        const th = (M[q][q] - M[p][p]) / (2 * M[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+        for (let k = 0; k < 4; k++) { const a = M[k][p], b = M[k][q]; M[k][p] = c * a - sn * b; M[k][q] = sn * a + c * b; }
+        for (let k = 0; k < 4; k++) { const a = M[p][k], b = M[q][k]; M[p][k] = c * a - sn * b; M[q][k] = sn * a + c * b; }
+        for (let k = 0; k < 4; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - sn * b; V[k][q] = sn * a + c * b; } } }
+    let bi = 0; for (let k = 1; k < 4; k++) if (M[k][k] > M[bi][bi]) bi = k;
+    const [w, x, y, z] = [V[0][bi], V[1][bi], V[2][bi], V[3][bi]];
+    const R = [[w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]];
+    const t = [0, 1, 2].map(r => cb[r] - (R[r][0] * ca[0] + R[r][1] * ca[1] + R[r][2] * ca[2]));
+    const apply = (P, out) => { const O = out || new Float32Array(P.length); for (let i = 0; i < P.length; i += 3) { const a = P[i], b = P[i + 1], c = P[i + 2]; for (let r = 0; r < 3; r++) O[i + r] = R[r][0] * a + R[r][1] * b + R[r][2] * c + t[r]; } return O; };
+    return { R, t, apply };
+  }
+  const quant = (arr, q) => { if (!arr.length) return 0; const a = Float64Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(q * a.length))]; };
+  // the points of each wall paired across it, read on the piece as drawn (a point and the nearest point facing the other way
+  // within 3 cm): the thickness at those pairs is compared after a fit (a crushed boot's walls come together)
+  function wallPairs(P, T, u) {
+    const n = P.length / 3, N = new Float32Array(P.length);
+    for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0]; for (const i of [a, b, c]) { N[i] += nx; N[i + 1] += ny; N[i + 2] += nz; } }
+    for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l; }
+    const cs = 0.015 * u, grid = new Map(), key = (x, y, z) => x + "," + y + "," + z, g = v => Math.floor(v / cs);
+    for (let i = 0; i < n; i++) { const k = key(g(P[i * 3]), g(P[i * 3 + 1]), g(P[i * 3 + 2])); (grid.get(k) || grid.set(k, []).get(k)).push(i); }
+    const pairs = []; const step = Math.max(1, Math.floor(n / 4000));
+    for (let i = 0; i < n; i += step) { let best = -1, bd = 0.03 * u; const gx = g(P[i * 3]), gy = g(P[i * 3 + 1]), gz = g(P[i * 3 + 2]);
+      for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (const j of grid.get(key(gx + dx, gy + dy, gz + dz)) || []) {
+        if (N[i * 3] * N[j * 3] + N[i * 3 + 1] * N[j * 3 + 1] + N[i * 3 + 2] * N[j * 3 + 2] > -0.5) continue;
+        const d = Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]); if (d > 1e-6 * u && d < bd) { bd = d; best = j; } }
+      if (best >= 0) pairs.push(i, best, bd); }
+    return pairs;
+  }
+  // cells round the piece's own axis: per 1 cm of height and 64 directions round the middle of what is under it there, the
+  // piece's outermost and innermost reach and the outermost reach of what is under it (body and lower layers). Under that the
+  // ring form of the plan: belts, boots, a strap round the trunk; a pelt's top is read in step 9
+  function cellsOf(P, under, u, opts, T) {
+    const hy = (opts && opts.hstep || 0.01) * u, NA = 64; let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], P[i + c]); hi[c] = Math.max(hi[c], P[i + c]); }
+    const pad = 0.01 * u, yb = y => Math.floor((y - lo[1]) / hy), nY = yb(hi[1]) + 1;
+    const inBox = (x, y, z) => x > lo[0] - pad && x < hi[0] + pad && z > lo[2] - pad && z < hi[2] + pad && y >= lo[1] && y <= hi[1];
+    // the axis at each height: the middle of what is under the piece there
+    const ax = Array.from({ length: nY }, () => [0, 0, 0]);
+    for (const U of under) for (let i = 0; i < U.length; i += 3) if (inBox(U[i], U[i + 1], U[i + 2])) { const a = ax[yb(U[i + 1])]; a[0] += U[i]; a[1] += U[i + 2]; a[2]++; }
+    for (let k = 0; k < nY; k++) { if (ax[k][2]) { ax[k][0] /= ax[k][2]; ax[k][1] /= ax[k][2]; } else ax[k] = null; }
+    for (let k = 0; k < nY; k++) if (!ax[k]) { let j = 1; while (!ax[k] && j < nY) { const a = ax[k - j] || ax[k + j]; if (a && a[2] !== undefined) ax[k] = [a[0], a[1], a[2]]; j++; } }
+    const cell = (x, y, z) => { const k = yb(y); if (k < 0 || k >= nY || !ax[k]) return -1; const a = Math.atan2(z - ax[k][1], x - ax[k][0]); return k * NA + Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)); };
+    const rad = (x, y, z) => { const k = yb(y); return Math.hypot(x - ax[k][0], z - ax[k][1]); };
+    const pMax = new Map(), pMin = new Map(), uMax = new Map(), fine = new Map(), uOut = new Map(), FA = 4 * NA;
+    const fcell = (x, y, z) => { const k = yb(y); const a = Math.atan2(z - ax[k][1], x - ax[k][0]); return k * FA + Math.min(FA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * FA)); };
+    for (let i = 0; i < P.length; i += 3) { const c = cell(P[i], P[i + 1], P[i + 2]); if (c < 0) continue; const r = rad(P[i], P[i + 1], P[i + 2]); pMax.set(c, Math.max(pMax.has(c) ? pMax.get(c) : -Infinity, r)); pMin.set(c, Math.min(pMin.has(c) ? pMin.get(c) : Infinity, r));
+      const f = fcell(P[i], P[i + 1], P[i + 2]); fine.set(f, Math.max(fine.has(f) ? fine.get(f) : -Infinity, r)); }
+    // the piece's triangles by cell (every cell between their corners'), for the look outward from each point under it
+    const triAt = new Map();
+    if (T && T.length) for (let t = 0; t < T.length; t += 3) { const ks = [], as = [];
+      for (let q = 0; q < 3; q++) { const j = T[t + q] * 3, k = yb(P[j + 1]); if (k < 0 || k >= nY || !ax[k]) { ks.length = 0; break; } ks.push(k); as.push(Math.floor((Math.atan2(P[j + 2] - ax[k][1], P[j] - ax[k][0]) + Math.PI) / (2 * Math.PI) * NA)); }
+      if (ks.length < 3) continue; const k0 = Math.min(...ks), k1 = Math.max(...ks); let a0 = Math.min(...as), a1 = Math.max(...as); if (a1 - a0 > NA / 2) { const w = as.map(a => a < NA / 2 ? a + NA : a); a0 = Math.min(...w); a1 = Math.max(...w); }
+      for (let k = k0; k <= k1; k++) for (let a = a0 - 1; a <= a1 + 1; a++) { const c = k * NA + ((a % NA) + NA) % NA; (triAt.get(c) || triAt.set(c, []).get(c)).push(t); } }
+    // from a point under the piece, straight out from the axis: does it meet the piece at all (Moller-Trumbore)
+    const rayHits = (x, y, z, c) => { const k = yb(y); let dx = x - ax[k][0], dz = z - ax[k][1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      for (const t of triAt.get(c) || []) { const a = T[t] * 3, b = T[t + 1] * 3, d = T[t + 2] * 3;
+        const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[d] - P[a], P[d + 1] - P[a + 1], P[d + 2] - P[a + 2]];
+        const pv = [-dz * e2[1], dz * e2[0] - dx * e2[2], dx * e2[1]];   // dir x e2, dir = (dx, 0, dz)
+        const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-18) continue;
+        const iv = 1 / det, tv = [x - P[a], y - P[a + 1], z - P[a + 2]], uu = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * iv; if (uu < -1e-6 || uu > 1 + 1e-6) continue;
+        const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]], vv = (dx * qv[0] + dz * qv[2]) * iv; if (vv < -1e-6 || uu + vv > 1 + 1e-6) continue;
+        const dist = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * iv; if (dist > -0.0005 * u) return true; }
+      return false; };
+    for (const U of under) for (let i = 0; i < U.length; i += 3) { if (!inBox(U[i], U[i + 1], U[i + 2])) continue; const c = cell(U[i], U[i + 1], U[i + 2]); if (c < 0 || !pMax.has(c)) continue; const r = rad(U[i], U[i + 1], U[i + 2]);
+      if (r > pMax.get(c) + 0.01 * u) continue;   // (more than 1 cm past the piece is beside it, not under it: the other foot was 12 mm off a boot)
+      if (T && T.length) { if (!rayHits(U[i], U[i + 1], U[i + 2], c)) uOut.set(c, (uOut.get(c) || 0) + 1); }   // seen from outside: nothing of the piece on the way out
+      else { const f = fcell(U[i], U[i + 1], U[i + 2]), lim = fine.has(f) ? fine.get(f) : pMax.get(c); if (r > lim + 0.0005 * u) uOut.set(c, (uOut.get(c) || 0) + 1); }
+      uMax.set(c, Math.max(uMax.has(c) ? uMax.get(c) : -Infinity, r)); }
+    return { pMax, pMin, uMax, uOut, NA, nY, y0: lo[1], hy };
+  }
+  // measureWorn(inp): how well a piece sits. inp: { P (now), T, src (as drawn; null = same as P), u, field (the body's
+  // D.BodyField), under: [Float32Array] what lies beneath (body points, garment, lower layers), rigid, secs }
+  // Returns { inside, cells, show, showShare, showCells, gapP50, gapP90, sunkP90, stretchP95, stretchMax, thickP95, flipped,
+  // parts, partsSrc, crossings, crossingsSrc, rigidErr, secs } with lengths in mm (show: footprint cells where what is under
+  // the piece reaches out past the piece itself: seen from outside, the cloth or skin shows through)
+  function measureWorn(inp) {
+    const t0 = Date.now(), u = inp.u || 1, P = inp.P, T = inp.T || new Uint32Array(0), S = inp.src || P, mm = v => 1000 * v / u, out = {};
+    out.inside = inp.field && BRK !== "noinside" ? inp.field.insideCount(P, 0.001 * u) : 0;   // (break noinside)
+    const C = cellsOf(P, inp.under || [], u, null, T), gaps = [], showCells = [];
+    let show = 0, cells = 0;
+    for (const [c, mx] of C.pMax) { if (!C.uMax.has(c)) continue; cells++; const um = C.uMax.get(c); if (C.uOut.has(c) && BRK !== "noshow" /* break noshow */) { show++; showCells.push(c); } gaps.push(mm(C.pMin.get(c) - um)); }
+    out.cells = cells; out.show = show; out.showShare = cells ? show / cells : 0; out.showCells = showCells; out.cellNA = C.NA; out.cellY0 = C.y0; out.cellH = C.hy;
+    out.gapP50 = quant(gaps, 0.5); out.gapP90 = quant(gaps, 0.9); out.sunkP90 = -quant(gaps, 0.1);
+    // edges: stretch after taking out one even scale
+    if (T.length) { const r = []; for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k] * 3, b = T[t + (k + 1) % 3] * 3;
+        const l0 = Math.hypot(S[a] - S[b], S[a + 1] - S[b + 1], S[a + 2] - S[b + 2]); if (l0 < 1e-9 * u) continue; r.push(Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) / l0); }
+      const sc = quant(r, 0.5) || 1, dev = r.map(v => Math.abs(v / sc - 1)); out.scale = sc; out.stretchP95 = quant(dev, 0.95); out.stretchMax = dev.reduce((a, b) => b > a ? b : a, 0); }
+    else { out.scale = 1; out.stretchP95 = 0; out.stretchMax = 0; }
+    // wall thickness at the pairs read on the piece as drawn
+    { const pr = inp.pairs || (T.length ? wallPairs(S, T, u) : []), d = [];
+      for (let k = 0; k < pr.length; k += 3) { const i = pr[k] * 3, j = pr[k + 1] * 3, l = Math.hypot(P[i] - P[j], P[i + 1] - P[j + 1], P[i + 2] - P[j + 2]); d.push(Math.abs(l / (pr[k + 2] * (out.scale || 1)) - 1)); }
+      out.thickP95 = BRK === "nothick" ? 0 : quant(d, 0.95); out.pairs = pr.length / 3; }   // (break nothick)
+    // faces turned over (after the piece's own best rigid turn is taken out)
+    if (T.length) { const R = bestRigid(S, P).R; let f = 0;
+      for (let t = 0; t < T.length; t += 3) { const n = Q => { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [Q[b] - Q[a], Q[b + 1] - Q[a + 1], Q[b + 2] - Q[a + 2]], e2 = [Q[c] - Q[a], Q[c + 1] - Q[a + 1], Q[c + 2] - Q[a + 2]];
+          return [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; };
+        const n0 = n(S), n1 = n(P), m0 = [0, 1, 2].map(r => R[r][0] * n0[0] + R[r][1] * n0[1] + R[r][2] * n0[2]); if (m0[0] * n1[0] + m0[1] * n1[1] + m0[2] * n1[2] < 0) f++; }
+      out.flipped = f; }
+    else out.flipped = 0;
+    if (T.length) { out.parts = pieceParts(P, T, 0.0005 * u).parts.length; out.partsSrc = inp.partsSrc !== undefined ? inp.partsSrc : pieceParts(S, T, 0.0005 * u).parts.length;
+      if (!inp.noCross) { const G = GC(); out.crossings = G.selfCrossings(P, T); out.crossingsSrc = inp.crossingsSrc !== undefined ? inp.crossingsSrc : G.selfCrossings(S, T); } }
+    // a rigid piece: how far it is from a rigid move of itself as drawn, as a share of its size
+    { const m = bestRigid(S, P), Q = m.apply(S); let e = 0, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < P.length; i += 3) { e += (P[i] - Q[i]) ** 2 + (P[i + 1] - Q[i + 1]) ** 2 + (P[i + 2] - Q[i + 2]) ** 2; for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], S[i + c]); hi[c] = Math.max(hi[c], S[i + c]); } }
+      out.rigidErr = BRK === "norigid" ? 0 : Math.sqrt(e / Math.max(1, P.length / 3)) / (Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1); }   // (break norigid)
+    out.secs = (Date.now() - t0) / 1000;
+    return out;
+  }
+
+  // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
+  // step's old fits (fitBelt, fitBoot, gearOutside), so the numbers show today's state; the steps after this replace them
+  // kind by kind. inp: { kind, P, T, rigid, u, cloth: { x, T, belt }, body: { P, field }, side }. Returns { P, report, method }
+  function fitWorn(inp) {
+    const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}; let P, method;
+    if (inp.kind === "belt") { P = G.fitBelt(inp.P, c.x, c.belt, u, c.T, F); method = "old fitBelt"; }
+    else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < inp.P.length; i += 3) mx += inp.P[i]; P = G.fitBoot(inp.P, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
+    else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
+    else { P = c.x ? G.gearOutside(inp.P, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(inp.P); method = "old gearOutside"; }
+    const report = inp.T && !inp.noMeasure ? measureWorn({ P, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(c.x ? [c.x] : []), noCross: inp.T.length > 60000 }) : null;
+    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; }
+    return { P, report, method };
+  }
+
+  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);

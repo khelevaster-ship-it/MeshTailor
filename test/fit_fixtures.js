@@ -1,0 +1,73 @@
+// Synthetic accessories for the fitting checks (no figure from anyone's game): built round the test body
+// (garment_body.json, or a child made from it) and a known two-shoulder tunic put round it. Each returns { P, T } in model
+// units; tube and band meshes are welded, two walls joined at their rims, like a cut Meshy shell.
+"use strict";
+const D = require("../drape_core.js"), G = require("../garment_core.js"), fs = require("fs"), path = require("path");
+const dec = (s, T) => { const b = Buffer.from(s, "base64"); return new T(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
+
+function body(kind) {
+  const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "garment_body.json"))), u = fx.unit, BT = dec(fx.T, Uint32Array);
+  let BP = dec(fx.P, Float32Array);
+  if (kind === "child") { BP = new Float32Array(BP); let ly = Infinity, cx = 0, cz = 0; for (let i = 0; i < BP.length; i += 3) { ly = Math.min(ly, BP[i + 1]); cx += BP[i]; cz += BP[i + 2]; } cx /= BP.length / 3; cz /= BP.length / 3;
+    for (let i = 0; i < BP.length; i += 3) { BP[i] = cx + (BP[i] - cx) * 0.55; BP[i + 1] = ly + (BP[i + 1] - ly) * 0.7; BP[i + 2] = cz + (BP[i + 2] - cz) * 0.55; } }
+  const F = new D.BodyField(BP, BT, 0.01 * u, 0.15 * u), L = G.bodyLandmarks(F, u, BP);
+  return { u, BP, BT, F, L, H: L.H };
+}
+// a known tunic round the body (the pattern put round it, not hung: quick, and the same every run)
+function tunic(B) {
+  const L = B.L, H = B.H, s = H / 1.3304;   // (the pattern is in the test body's units; a child's is scaled with its height)
+  const m = { top: [[0.068, 1.091], [0.1, 1.09], [0.13, 1.075], [0.16, 1.055], [0.2, 1.009], [0.24, 0.963]].map(([x, y]) => [x * s, L.ly + (y - L.ly) * s]),
+    sides: [[0.85, 0.19], [0.62, 0.21], [0.39, 0.24]].map(([y, w]) => [L.ly + (y - L.ly) * s, w * s]), hemY: L.ly + (0.39 - L.ly) * s, armholeY: L.armpit - 0.08 * H, neckDepth: 0.01 * s };
+  const c = G.dress(B.F, B.u, m, { D, h: 0.012, secs: 1 / 60, yRef: L.armpit - 0.08 * H }).coarse;
+  return { P: new Float32Array(c.P0), T: new Uint32Array(c.mesh.T) };
+}
+// a tube or band: rings[k] = { y, r(a) } (radius of the inner wall at angle a about centre c[k]); two walls `thick` apart,
+// joined at the top and bottom rims; NA points round
+function tube(rings, NA, thick) {
+  const nR = rings.length, P = new Float32Array(nR * NA * 2 * 3), T = [];
+  for (let k = 0; k < nR; k++) for (let a = 0; a < NA; a++) for (let w = 0; w < 2; w++) { const g = rings[k], an = a / NA * 2 * Math.PI, r = g.r(an) + w * thick, i = ((k * NA + a) * 2 + w) * 3;
+    P[i] = g.c[0] + r * Math.cos(an); P[i + 1] = g.y; P[i + 2] = g.c[1] + r * Math.sin(an); }
+  const id = (k, a, w) => (k * NA + ((a + NA) % NA)) * 2 + w;
+  for (let k = 0; k + 1 < nR; k++) for (let a = 0; a < NA; a++) for (let w = 0; w < 2; w++) { const q = [id(k, a, w), id(k, a + 1, w), id(k + 1, a + 1, w), id(k + 1, a, w)]; if (w) T.push(q[0], q[1], q[2], q[0], q[2], q[3]); else T.push(q[0], q[2], q[1], q[0], q[3], q[2]); }
+  for (const k of [0, nR - 1]) for (let a = 0; a < NA; a++) { const q = [id(k, a, 0), id(k, a + 1, 0), id(k, a + 1, 1), id(k, a, 1)]; if (k) T.push(q[0], q[1], q[2], q[0], q[2], q[3]); else T.push(q[0], q[2], q[1], q[0], q[3], q[2]); }
+  return { P, T: new Uint32Array(T), NA, nR };
+}
+// the outermost reach of a set of points round a centre, per angle bin, in a height band (smoothed, gaps filled)
+function reach(S, c, y0, y1, NA) {
+  const r = new Float64Array(NA).fill(-1);
+  for (let i = 0; i < S.length; i += 3) { if (S[i + 1] < y0 || S[i + 1] > y1) continue; const a = Math.atan2(S[i + 2] - c[1], S[i] - c[0]), b = Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)); r[b] = Math.max(r[b], Math.hypot(S[i] - c[0], S[i + 2] - c[1])); }
+  for (let it = 0; it < NA; it++) for (let b = 0; b < NA; b++) if (r[b] < 0) { const l = r[(b + NA - 1) % NA], q = r[(b + 1) % NA]; if (l >= 0 || q >= 0) r[b] = Math.max(l, q); }
+  const o = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = 0; for (let d = -1; d <= 1; d++) m = Math.max(m, r[(b + d + NA) % NA]); o[b] = m; }
+  return a => { let b = Math.floor((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) / (2 * Math.PI) * NA); return o[Math.min(NA - 1, b)]; };
+}
+// a belt 3 cm tall round the tunic at the waist, 2 mm off the cloth, 5 mm thick
+function belt(B, cloth) {
+  const L = B.L, u = B.u, y0 = L.crotch + 0.45 * (L.armpit - L.crotch), c = L.mid(y0), R = reach(cloth.P, c, y0 - 0.005 * u, y0 + 0.035 * u, 128), rings = [];
+  // (the angle of reach() is measured from -pi; tube() from 0: shift)
+  for (let k = 0; k <= 6; k++) rings.push({ y: y0 + k * 0.005 * u, c, r: a => R(a > Math.PI ? a - 2 * Math.PI : a) + 0.002 * u });
+  return Object.assign(tube(rings, 128, 0.005 * u), { y0, c, gap: 0.002 * u, thick: 0.005 * u });
+}
+// a boot round one leg (sd +1: +x, the figure's left): floor to 25% of the height, 3 mm off the leg, 5 mm thick, nRings rings of
+// NA points (128 x 64 is about 33,000 faces, a Meshy boot)
+function boot(B, sd, NA, nRings) {
+  const L = B.L, u = B.u, top = L.ly + 0.25 * B.H, mA = L.mid(L.armpit), rings = [];
+  for (let k = 0; k < nRings; k++) { const y = L.ly + 0.003 * u + (top - L.ly - 0.003 * u) * k / (nRings - 1);
+    // the leg's own section at that height (the body sliced on a 4 mm grid), the one on this side
+    const ps = G.sliceParts(B.F, Math.max(y, L.ly + 0.006 * u), 0.004 * u).filter(p => p.n > 10 && sd * (p.cx - mA[0]) > 0); if (!ps.length) continue;
+    const p = ps[0], c = [p.cx, p.cz]; let r = 0; for (const q of p.pts) r = Math.max(r, Math.hypot(q[0] - c[0], q[1] - c[1]));
+    // (the leg's reach just above and below too: between two rings the leg must not come out of the tube)
+    for (const dy of [-0.006, 0.006]) { const yy = y + dy * u; if (yy < L.ly + 0.004 * u) continue; for (const q2 of G.sliceParts(B.F, yy, 0.004 * u).filter(p => p.n > 10 && sd * (p.cx - mA[0]) > 0).slice(0, 1)) for (const q of q2.pts) r = Math.max(r, Math.hypot(q[0] - c[0], q[1] - c[1])); }
+    rings.push({ y, c, r: () => r + 0.003 * u }); }
+  return Object.assign(tube(rings, NA, 0.005 * u), { rings });
+}
+// a knife (rigid): a box 3 x 20 x 2 cm beside the right hip, as a closed mesh of 6 faces split 4 x 20
+function knife(B) {
+  const L = B.L, u = B.u, y = L.crotch + 0.02 * B.H, mA = L.mid(L.armpit), x = mA[0] - L.half(y) - 0.04 * u, cm = 0.01 * u, P = [], T = [];
+  const nx = 3, ny = 20, nz = 2, id = new Map(), v = (i, j, k) => { const key = i + "," + j + "," + k; if (!id.has(key)) { id.set(key, P.length / 3); P.push(x - i * cm, y - 0.1 * u + j * cm, mA[1] + k * cm); } return id.get(key); };
+  const face = (fix, a, b, na, nb, flip) => { for (let i = 0; i < na; i++) for (let j = 0; j < nb; j++) { const q = [fix(i, j), fix(i + 1, j), fix(i + 1, j + 1), fix(i, j + 1)].map(t => v(...t)); if (flip) T.push(q[0], q[2], q[1], q[0], q[3], q[2]); else T.push(q[0], q[1], q[2], q[0], q[2], q[3]); } };
+  face((i, j) => [i, j, 0], 0, 0, nx, ny, true); face((i, j) => [i, j, nz], 0, 0, nx, ny, false);
+  face((i, k) => [i, 0, k], 0, 0, nx, nz, false); face((i, k) => [i, ny, k], 0, 0, nx, nz, true);
+  face((j, k) => [0, j, k], 0, 0, ny, nz, true); face((j, k) => [nx, j, k], 0, 0, ny, nz, false);
+  return { P: new Float32Array(P), T: new Uint32Array(T) };
+}
+module.exports = { body, tunic, belt, boot, knife, tube, reach };
