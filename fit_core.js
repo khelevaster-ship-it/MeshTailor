@@ -341,9 +341,9 @@
     { const op = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -2; d <= 2; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; }; rin.set(op(op(rin, Math.min), Math.max));
       // (a braided or knotted belt's inner face is bumpy at the bins' scale: read against that, each point's height off it
       // jumped from bin to bin and the short edges of Tobb's braid stretched to 3 times their length (ring fit 32%, so it
-      // stayed as drawn, on his cut tunic and on a made one). The inner face is eased over 6 mm of the way round;
-      // break beltbumps: as read)
-      if (BRK !== "beltbumps") { let rm0 = 0; for (let b = 0; b < NA; b++) rm0 += rin[b] / NA; const hb = Math.max(2, Math.round(0.006 * u / Math.max(rm0, 1e-9) / TAU * NA));
+      // stayed as drawn, on his cut tunic and on a made one). The inner face is eased over 6 mm of the way round; a belt whose
+      // eased fit is not kept is fitted again as read (o.asRead: a smooth two-wall belt over a pelt); break beltbumps: as read)
+      if (BRK !== "beltbumps" && !o.asRead) { let rm0 = 0; for (let b = 0; b < NA; b++) rm0 += rin[b] / NA; const hb = Math.max(2, Math.round(0.006 * u / Math.max(rm0, 1e-9) / TAU * NA));
         for (let it = 0; it < 3; it++) { const c2 = Float64Array.from(rin); for (let b = 0; b < NA; b++) { let sm = 0; for (let d = -hb; d <= hb; d++) sm += c2[(b + d + NA) % NA]; rin[b] = sm / (2 * hb + 1); } } } }
     // the band: the ring's middle onto the band's middle (no band: where it is)
     const dy = o.band ? (o.band[0] + o.band[1]) / 2 - ym : 0, w = y1 - y0, lo = y0 + dy + (o.onBody ? -0.05 : 0.2) * w, hi = y0 + dy + (o.onBody ? 1.05 : 0.8) * w;   // (on bare skin, its whole width: the body is not gathered)
@@ -731,7 +731,9 @@
     const layers = (c.x ? [c.x] : []).concat(inp.layers || []).concat(BRK === "layerorder" || inp.kind === "strap" ? [] : (inp.under || []).filter(q => q && q.X).map(q => q.X));
     let axisOut = null; const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
     if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
-      const r = fitRing(from, inp.T, { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H }), so = { field: F, layers, u, H: inp.body.H, T: inp.T };
+      const ro = { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H };
+      // (on a copy: the retry below starts again from the drawn place)
+      let r = fitRing(new Float32Array(from), inp.T, ro); const so = { field: F, layers, u, H: inp.body.H, T: inp.T };
       if (r.noRing) { P = rigidSeat(inp.P, so).P; method = "rigid seat"; fellBack = "not a ring (no part goes round the waist): moved whole"; }
       else { P = r.P; method = r.old ? "old fitBelt" : "ring fit";
         // a ring fit worse than as drawn is not kept (the same chain as a soft piece's)
@@ -742,6 +744,9 @@
         const mr = Q => sub ? measureWorn({ P: sub.pick(Q), src: sub.pick(inp.P), T: sub.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c }) : measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c, noCross: inp.T.length > 60000 });
         axisOut = r.c;
         if (!r.old && BRK !== "nokeep" && inp.T) { const m0 = mr(inp.P); let why = worse(mr(P), m0, o.stretchCap || 0.3, true);
+          // (the eased fit not kept: fitted again with the inner face as read, and that one kept if it is)
+          if (why.length && !r.noRing && BRK !== "noeaseretry") { const r2 = fitRing(new Float32Array(from), inp.T, Object.assign({}, ro, { asRead: true }));
+            if (!r2.noRing && !r2.old) { const why2 = worse(mr(r2.P), m0, o.stretchCap || 0.3, true); if (!why2.length) { r = r2; P = r2.P; why = why2; } } }
           if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, BRK === "rigidbelow" ? true : "rigid");
             if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } } }
     else if (inp.kind === "footwear") { const r = fitFootwear(from, inp.T, { field: F, bodyP: inp.body.P, bodyT: inp.body.T, u }); P = r.P; method = r.old ? "old fitBoot" : "boot fit";
