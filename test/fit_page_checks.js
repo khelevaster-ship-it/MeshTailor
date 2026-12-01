@@ -4,6 +4,7 @@
 //   fitsave (the fit is not kept through a save and load)     fitguard (Out of the body runs on a pelt set to Cloth)
 //   seatout (the smooth seat leaves an edge point inside)    seamopen (copies of a point split in the file move apart)
 //   noderead (the ring fit reads node's process, which the page's worker does not have)
+//   easeretry (a ring fit whose eased inner face is not kept is not tried again as read: the belt stays rigid)
 // Synthetic only: the test body (garment_body.json) with a Pelt (a tunic's left shoulder, lifted 10 mm off) and a small
 // unlabelled box at the hip (Thing, rigid gear). Fitting plan step 5: the button, refit from as drawn, one undo, kept in saves.
 "use strict";
@@ -21,6 +22,8 @@ const BREAKS = {
   // a core reading node's process in the page's own worker (1 Dec: the ring fit's tuning knob stopped New garment on Tobb)
   noderead: ["fit_core.js", "Math.round(hw * hw)", "(process.env.RINGEASE ? 1 : Math.round(hw * hw))"],
   seamopen: ["fit_core.js", "opts.T && BRK !== \"seamopen\" ?", "false ?"],
+  // the eased ring fit not kept and not tried again as read: the fixture's smooth two-wall belt over the pelt stays rigid (1 Dec)
+  easeretry: ["fit_core.js", "BRK !== \"noeaseretry\") {", "false) {"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 const dec = (s, T) => { const b = Buffer.from(s, "base64"); return new T(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
@@ -97,7 +100,7 @@ function figureObj() {
   const all = await pg.evaluate(async () => { const S = window.__clothpin, A = window.__clothpinApi; const pel = S.pieces.find(p => p.name === "Pelt"), th = S.pieces.find(p => p.name === "Thing");
     const n0 = S.undo.length, rs = await A.fitAccessories(null), names = (rs || []).map(r => r.piece + ":" + r.method), both = !!pel.fit && !!th.fit, srcP = pel.fit.src;
     A.undo(); return { names, both, steps: S.undo.length - n0, after: { pelt: !!pel.fit && window.__d(pel.fit.src, srcP) > 0 ? "changed" : !!pel.fit, thing: !!th.fit } }; });
-  check("all: Fit all accessories fits the Pelt, the Thing and the Belt (ring fit) in one run, and one Ctrl+Z takes the run back (break fitundo)",
+  check("all: Fit all accessories fits the Pelt, the Thing and the Belt (ring fit) in one run, and one Ctrl+Z takes the run back (break fitundo; easeretry: the belt stays rigid)",
     all.both && all.names.length === 3 && all.names.includes("Belt:ring fit") && all.steps === 0 && all.after.pelt === true && all.after.thing === false, JSON.stringify(all));
 
   // 5. Out of the body on a pelt set to Cloth does not run: it offers Fit instead (break fitguard)
