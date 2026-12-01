@@ -402,11 +402,16 @@
     if (m.inside > m0.inside) why.push(m.inside + " points inside the body (as drawn " + m0.inside + ")");
     // (a ring is judged by what shows through it, not by points under the cloth: the skirt flaring out under a belt's lower
     // edge reads as under the cloth there, as it does on a real belt)
-    if (ring && m.show > m0.show) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
-    if (!ring && m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
-    if (m.flipped > m0.flipped) why.push(m.flipped + " faces turned over");
+    // (the show-through count on a belt wanders by a fifth between fits that look the same (Tobb's front half: 54, 52, 53 of
+    // about 110 as drawn, ring fit and rigid seat, 1 Dec), so a ring is turned down only past that; ring === "rigid" is a belt
+    // moved whole, judged by the points under the cloth as well, as a rigid seat can leave a belt sunk in the gathers)
+    if (ring && m.show > m0.show + Math.max(5, 0.2 * m0.show)) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
+    if ((!ring || ring === "rigid") && m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
+    // (a ring of a few thousand faces laid round the gathers may turn one or two at a seam: up to 3 more than drawn are let by)
+    if (m.flipped > m0.flipped + (ring ? 3 : 0)) why.push(m.flipped + " faces turned over");
     if (m.stretchP95 > cap) why.push("stretch " + (100 * m.stretchP95).toFixed(0) + "%");
-    if (m.crossings !== undefined && m.crossings > (m0.crossings || 0) + 10) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
+    // (a belt's two walls drawn close cross here and there wherever it is laid: a ring is allowed up to twice as many as drawn)
+    if (m.crossings !== undefined && m.crossings > (m0.crossings || 0) + (ring ? Math.max(10, m0.crossings || 0) : 10)) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
     if (m.parts !== undefined && m.parts !== m0.parts) why.push(m.parts + " parts (as drawn " + m0.parts + ")");
     return why;
   }
@@ -432,7 +437,7 @@
         const mr = Q => sub ? measureWorn({ P: sub.pick(Q), src: sub.pick(inp.P), T: sub.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c }) : measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c, noCross: inp.T.length > 60000 });
         axisOut = r.c;
         if (!r.old && BRK !== "nokeep" && inp.T) { const m0 = mr(inp.P); let why = worse(mr(P), m0, o.stretchCap || 0.3, true);
-          if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, true);
+          if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, BRK === "rigidbelow" ? true : "rigid");
             if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } } }
     else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < from.length; i += 3) mx += from[i]; P = G.fitBoot(from, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
@@ -450,19 +455,125 @@
     return { P, report, method, fellBack };
   }
 
+  // rideRigid (fitting plan step 7, path C): a rigid piece (a knife, a hanger, a pouch) hosted by the piece it touched as
+  // drawn takes the best rigid move of the host's points it touched (before and after the host's fit), then swings on where
+  // it hangs (about the level line along the host at that point) until its back rests 1 to 4 mm off the cloth. Never bent.
+  // o: { field, cloth (points), u, clear, far }. Returns { P, host: true, swing (degrees) } or null when it touched nothing
+  // clothField: how far a point is above the cloth along the cloth's own way out (each cloth point's normal, from its faces, turned
+  // to agree with the body's way out there), or above the body, whichever is less. heightField's plane through the nearest cloth
+  // point with the body's normal misreads gear at the side of the body, where the two ways out part; a rigid piece pushed out by
+  // it ran on and on (87 mm on 1 Dec, before the push was capped at 4 mm). The checks read rigid gear with it, apart from the
+  // fit's own heightField, so the two disagreeing shows. Same call shape as heightField: (x, y, z, out) -> height, out = the way out there
+  function clothField(field, X, T, u) {
+    if (!X || !T) return heightField(field, X ? [X] : [], u);
+    const n = X.length / 3, N = new Float32Array(X.length), cs = 0.02 * u, g = new Map(), s = [0, 0, 0, 0];
+    for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [X[b] - X[a], X[b + 1] - X[a + 1], X[b + 2] - X[a + 2]], e2 = [X[c] - X[a], X[c + 1] - X[a + 1], X[c + 2] - X[a + 2]];
+      const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; for (const v of [a, b, c]) for (let k = 0; k < 3; k++) N[v + k] += cr[k]; }
+    for (let i = 0; i < n; i++) { field.sample(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], s); let l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1;
+      if (isFinite(s[0]) && N[i * 3] * s[1] + N[i * 3 + 1] * s[2] + N[i * 3 + 2] * s[3] < 0) l = -l; for (let k = 0; k < 3; k++) N[i * 3 + k] /= l;
+      const key = Math.floor(X[i * 3] / cs) + "," + Math.floor(X[i * 3 + 1] / cs) + "," + Math.floor(X[i * 3 + 2] / cs); (g.get(key) || g.set(key, []).get(key)).push(i); }
+    return (x, y, z, out) => { field.sample(x, y, z, s); let h = s[0], nx = s[1], ny = s[2], nz = s[3]; if (!isFinite(h)) { h = 1e9; nx = 0; ny = 0; nz = 0; }
+      const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let bd = Infinity, bi = -1;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (X[i * 3] - x) ** 2 + (X[i * 3 + 1] - y) ** 2 + (X[i * 3 + 2] - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+      if (bi >= 0) { const hl = (x - X[bi * 3]) * N[bi * 3] + (y - X[bi * 3 + 1]) * N[bi * 3 + 1] + (z - X[bi * 3 + 2]) * N[bi * 3 + 2]; if (hl < h) { h = hl; nx = N[bi * 3]; ny = N[bi * 3 + 1]; nz = N[bi * 3 + 2]; } }
+      if (out) { out[0] = nx; out[1] = ny; out[2] = nz; } return h; };
+  }
+  function riderHeights(P, hf, st) { let mn = Infinity; const nrm = [0, 0, 0], at = [0, 0, 0], n = P.length / 3; let lowI = 0;
+    for (let i = 0; i < n; i += st) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); if (h < mn) { mn = h; lowI = i; at[0] = nrm[0]; at[1] = nrm[1]; at[2] = nrm[2]; } } return { min: mn, n: at, low: lowI }; }
+  function rideRigid(P0, hostSrc, hostNow, o) {
+    const u = o.u || 1, n = P0.length / 3, R = 0.015 * u, cs = R, g = new Map();
+    for (let i = 0; i < n; i++) { const k = Math.floor(P0[i * 3] / cs) + "," + Math.floor(P0[i * 3 + 1] / cs) + "," + Math.floor(P0[i * 3 + 2] / cs); if (!g.has(k)) g.set(k, []); g.get(k).push(i); }
+    const touch = [];
+    for (let j = 0; j < hostSrc.length / 3; j++) { const x = hostSrc[j * 3], y = hostSrc[j * 3 + 1], z = hostSrc[j * 3 + 2], gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let hit = false;
+      for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) for (let dz = -1; dz <= 1 && !hit; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) if (Math.hypot(P0[i * 3] - x, P0[i * 3 + 1] - y, P0[i * 3 + 2] - z) < R) { hit = true; break; }
+      if (hit) touch.push(j); }
+    // (counted from the rider's side too: a hanger drawn as a few corners touches a knife at only those corners, while many of
+    // the knife's points touch the hanger; a rider is hosted with 3 or more contacts either way)
+    let near = 0; { const hg = new Map(); for (let j = 0; j < hostSrc.length / 3; j++) { const k = Math.floor(hostSrc[j * 3] / cs) + "," + Math.floor(hostSrc[j * 3 + 1] / cs) + "," + Math.floor(hostSrc[j * 3 + 2] / cs); if (!hg.has(k)) hg.set(k, []); hg.get(k).push(j); }
+      for (let i = 0; i < n; i++) { const x = P0[i * 3], y = P0[i * 3 + 1], z = P0[i * 3 + 2], gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let hit = false;
+        for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) for (let dz = -1; dz <= 1 && !hit; dz++) for (const j of hg.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) if (Math.hypot(hostSrc[j * 3] - x, hostSrc[j * 3 + 1] - y, hostSrc[j * 3 + 2] - z) < R) { hit = true; break; }
+        if (hit) near++; } }
+    const contacts = touch.length + near;
+    if (!touch.length || contacts < 3) return null;
+    // (the move is read from the host around the contact: its 40 nearest points as drawn, so a few corners still give a steady fit)
+    const cc = [0, 0, 0]; for (const j of touch) for (let c = 0; c < 3; c++) cc[c] += hostSrc[j * 3 + c] / touch.length;
+    let pool = touch; if (touch.length < 40) { const nh = hostSrc.length / 3, dd = new Float64Array(nh), id = []; for (let j = 0; j < nh; j++) { dd[j] = Math.hypot(hostSrc[j * 3] - cc[0], hostSrc[j * 3 + 1] - cc[1], hostSrc[j * 3 + 2] - cc[2]); id.push(j); }
+      id.sort((a, b) => dd[a] - dd[b]); pool = id.slice(0, Math.min(40, nh)); }
+    const m = bestRigid(hostSrc, hostNow, pool); let P = m.apply(P0);
+    // (a rider lying in or along its host, touching it over a third of its points or more (a knife in its sheath), is carried as
+    // its host moves and never swung or pushed on its own)
+    if (near >= n / 3 && o.field && BRK !== "rigidbend") return { P, host: true, swing: 0, slide: 0, touch: contacts, carried: true };
+    if (!o.field || BRK === "rigidbend") return { P: BRK === "rigidbend" && o.cloth ? GC().gearOutside(P, o.cloth, o.clothT, o.field, false, u) : P, host: true, swing: 0, touch: contacts };
+    // where it hangs: the middle of the host points it touched, now; the swing turns about the level line through it that runs
+    // along the host (across the body's way out there)
+    const pv = [0, 0, 0]; for (const j of touch) for (let c = 0; c < 3; c++) pv[c] += hostNow[j * 3 + c] / touch.length;
+    const hf = heightField(o.field, o.cloth ? [o.cloth] : [], u), nrm = [0, 0, 0]; hf(pv[0], pv[1], pv[2], nrm);
+    let ax = [nrm[2], 0, -nrm[0]]; const al = Math.hypot(ax[0], ax[2]) || 1; ax = [ax[0] / al, 0, ax[2] / al];
+    const turn = (Q, th) => { const c = Math.cos(th), s2 = Math.sin(th), O = new Float32Array(Q.length);
+      for (let i = 0; i < Q.length; i += 3) { const v = [Q[i] - pv[0], Q[i + 1] - pv[1], Q[i + 2] - pv[2]], d = ax[0] * v[0] + ax[1] * v[1] + ax[2] * v[2], cr = [ax[1] * v[2] - ax[2] * v[1], ax[2] * v[0] - ax[0] * v[2], ax[0] * v[1] - ax[1] * v[0]];
+        for (let k = 0; k < 3; k++) O[i + k] = pv[k] + v[k] * c + cr[k] * s2 + ax[k] * d * (1 - c); } return O; };
+    // how it rests: its back may press into the cloth up to 3 mm (cloth is soft and gives under a knife; a rigid piece swung until
+    // nothing of it touched the skirt stood out 42 degrees like a wing on Tobb, 1 Dec), swinging at most 15 degrees and pushed out at
+    // most 4 mm; what is still deeper after that is reported as pressing the cloth (break wideswing: up to 45 degrees, no press)
+    const wide = BRK === "wideswing", st = Math.max(1, Math.floor(n / 2000)), lo = wide ? 0.001 * u : -0.003 * u, hi = 0.004 * u, maxK = wide ? 90 : 30, maxSlide = wide ? Infinity : 0.004 * u, h0 = riderHeights(P, hf, st).min;
+    if (h0 >= lo && h0 <= hi) return { P, host: true, swing: 0, slide: 0, press: 0, touch: contacts };
+    // every swing within the limit, each with the slide out along the cloth's way out that its lowest point would still need:
+    // the least slide wins, then the least swing
+    let best = null;
+    for (let k = 0; k <= maxK; k++) for (const sg of (k ? [1, -1] : [1])) { const th = sg * k * 0.5 * Math.PI / 180, Q = th ? turn(P, th) : P, hh = riderHeights(Q, hf, st), slide = Math.max(0, lo - hh.min);
+      if (hh.min > hi) continue;
+      if (!best || slide < best.slide - 1e-6 * u) best = { Q, th, slide }; }
+    if (!best) return { P, host: true, swing: 0, slide: 0, press: 0, touch: contacts };
+    let Q = best.Q, slid = 0; if (best.slide > 0) { Q = new Float32Array(Q); let need = Math.min(best.slide, maxSlide); const nn = [nrm[0], nrm[1], nrm[2]];
+      // (along the cloth's way out where it hangs, one steady direction, in a few rounds until its lowest point is clear or the
+      // slide is spent: the way out at the lowest point swings about at the side of the body)
+      for (let it = 0; it < 6 && need > 1e-5 * u; it++) { for (let i = 0; i < Q.length; i += 3) for (let c = 0; c < 3; c++) Q[i + c] += need * nn[c]; slid += need; const hh = riderHeights(Q, hf, st); need = Math.min(Math.max(0, lo + 0.0002 * u - hh.min), maxSlide - slid); } }
+    const press = Math.max(0, -riderHeights(Q, hf, st).min);
+    return { P: Q, host: true, swing: best.th * 180 / Math.PI, slide: slid, press, touch: contacts };
+  }
+  // fitRigid: rigid gear hosted by nothing: moved whole just clear of what is under it when it is in it; a bag hanging beside
+  // the skirt (clear of it already) is left where it was drawn (break gearfar: laid on the cloth whatever)
+  function fitRigid(P0, o) {
+    const u = o.u || 1, hf = heightField(o.field, o.cloth ? [o.cloth] : [], u), st = Math.max(1, Math.floor(P0.length / 3 / 3000)), h = riderHeights(P0, hf, st), clear = 0.002 * u;
+    if (h.min >= clear && BRK !== "gearfar") return { P: new Float32Array(P0), moved: 0 };
+    const m = clear - h.min, P = new Float32Array(P0); for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) P[i + c] += m * h.n[c]; return { P, moved: m };
+  }
+  // fitBatch: every worn piece in the order they rest on each other (boots, belts, straps, pelts and soft pieces, then the
+  // rigid gear, each riding what it touched as drawn once that is fitted: a sheath, then the knife in it). items: [{ kind, P,
+  // T, rigid }]; ctx: { u, body: { P, T, field, H }, cloth: { x, T, belt } }. Returns { P: [], reports: [] } in items' order
+  function fitBatch(items, ctx, say) {
+    const u = ctx.u || 1, c = ctx.cloth || {}, out = { P: new Array(items.length), reports: new Array(items.length) }, rank = { footwear: 0, belt: 1, strap: 2, pelt: 3, soft: 3, none: 5, gear: 9 };
+    const order = items.map((q, k) => k).sort((a, b) => (rank[items[a].kind] || 4) - (rank[items[b].kind] || 4) || a - b), done = [];
+    const one = k => { const q = items[k], r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: c, body: ctx.body }); out.P[k] = r.P; out.reports[k] = r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }; done.push(k); };
+    // (a piece fitted before and not fitted now comes as { P: as drawn, fixed: where it is }: a host only)
+    for (const k of order) if (items[k].fixed) { out.P[k] = items[k].fixed; out.reports[k] = null; done.push(k); }
+    const todo = order.filter(k => !items[k].fixed);
+    let i = 0; for (; i < todo.length && items[todo[i]].kind !== "gear"; i++) { if (say) say(i, items.length); one(todo[i]); }
+    let pend = todo.slice(i);
+    while (pend.length) { let moved = false;
+      for (const k of pend.slice()) { const q = items[k]; let r = null;
+        // (the host: of the pieces already fitted, the one it touched most as drawn)
+        if (BRK !== "noride") for (const h of done) { if (items[h].kind === "none") continue; const t = rideRigid(q.P, items[h].P, out.P[h], { field: ctx.body.field, cloth: c.x || null, clothT: c.T, u }); if (t && (!r || t.touch > r.touch)) { r = t; r.hostIdx = h; } }
+        if (!r) continue;
+        out.P[k] = r.P; const m = q.T ? measureWorn({ P: r.P, src: q.P, T: q.T, u, field: ctx.body.field, under: [ctx.body.P].concat(c.x ? [c.x] : []), layers: c.x ? [c.x] : [], noCross: q.T.length > 60000 }) : { };
+        delete m.showCells; m.method = "rides " + (items[r.hostIdx].name || "piece " + (r.hostIdx + 1)) + (r.swing ? ", swung " + r.swing.toFixed(1) + "°" : "") + (r.slide > 0.0005 * u ? ", pushed out " + (1000 * r.slide / u).toFixed(1) + " mm (drawn deeper than it can hang)" : "") + (r.press > 0.0005 * u ? ", presses the cloth " + (1000 * r.press / u).toFixed(1) + " mm" : ""); m.kind = "gear"; m.host = r.hostIdx; out.reports[k] = m;
+        done.push(k); pend = pend.filter(x => x !== k); moved = true; }
+      if (!moved) { for (const k of pend) { const q = items[k], r = fitRigid(q.P, { field: ctx.body.field, cloth: c.x || null, clothT: c.T, u }); out.P[k] = r.P;
+          const m = q.T ? measureWorn({ P: r.P, src: q.P, T: q.T, u, field: ctx.body.field, under: [ctx.body.P].concat(c.x ? [c.x] : []), layers: c.x ? [c.x] : [], noCross: q.T.length > 60000 }) : {};
+          delete m.showCells; m.method = r.moved ? "moved whole, clear of the cloth" : "left where drawn (clear already)"; m.kind = "gear"; out.reports[k] = m; done.push(k); } pend = []; } }
+    return out;
+  }
+
   // the page's Fit accessories run: every piece fitted from the place it was drawn in, in one go (the body's field built once).
   // inp: { D (the drape core), u, body: { P, T }, cloth: { x, T, belt } or null, pieces: [{ kind, P, T, rigid }], onStep }
   function fitPieces(inp) {
     const u = inp.u || 1, say = inp.onStep || (() => {}), B = inp.body, F = new inp.D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
     let lo = Infinity, hi = -Infinity; for (let i = 1; i < B.P.length; i += 3) { lo = Math.min(lo, B.P[i]); hi = Math.max(hi, B.P[i]); }
-    const out = { P: [], reports: [] };
-    inp.pieces.forEach((q, k) => { say("Fitting piece " + (k + 1) + " of " + inp.pieces.length, (k + 0.5) / inp.pieces.length);
-      const r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, T: B.T, field: F, H: hi - lo } });
-      out.P.push(r.P); out.reports.push(r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }); });
-    return out;
+    return fitBatch(inp.pieces, { u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, T: B.T, field: F, H: hi - lo } },
+      (k, n) => say("Fitting piece " + (k + 1) + " of " + n, (k + 0.5) / n));
   }
 
-  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, seatSoft, heightField, rigidSeat };
+  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);

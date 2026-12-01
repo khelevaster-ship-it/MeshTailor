@@ -115,7 +115,7 @@ Only a piece without a label is asked about. For an unlabelled cut, New garment 
 - **Quick:** 2 cm cloth for a first look; leave it off for the finished 1 cm cloth.
 - **New garment from this cut:** the cut is measured (length, widths, neck, armholes, where the belt sits) and a brand-new garment is cut from two flat panels to those numbers, sewn at the shoulders and sides, hung on the body with real cloth and its belt drawn in. It takes the cut's place and is set to Cloth. It is made on a core of its own, so the page stays live, even opened from disk: a bar at the bottom shows the step it is on and the time left, and **Stop** ends it with the cut left as it was. Ctrl+Z goes back to the cut.
 
-It then wears your paint (carried from the painted garment, hand prints and bands included), the belts are drawn tight onto its belt band, the boots onto the legs, and the rest of the gear (strap, pelt, knife, bag) is kept outside it.
+It then wears your paint (carried from the painted garment, hand prints and bands included), the belts are drawn tight onto its belt band, the boots onto the legs, and the rest of the gear (strap, pelt, knife, bag) is kept outside it. Rigid gear rides what it hangs from: a knife hung from a belt loop moves with the loop, unbent, and rests against the skirt: it may press the cloth up to 3 mm, as a real knife does, and swings at most 15 degrees on its loop (a sheath first, then the knife in it). If it was drawn deeper than that, it is pushed out up to 4 mm and the card says how much it still presses the cloth. Gear touching nothing (a bag beside the hip, clear of the cloth) is left where you drew it.
 
 ## Pin notes for your AI helper
 

@@ -114,4 +114,20 @@ function beltWithHangers(B, cloth, angles, off) {
   if (off) for (let i = 0; i < Pf.length; i += 3) { const dx = Pf[i] - b.c[0], dz = Pf[i + 2] - b.c[1], r = Math.hypot(dx, dz), k = (r + (off.out || 0)) / r; Pf[i] = b.c[0] + dx * k; Pf[i + 2] = b.c[1] + dz * k; Pf[i + 1] += off.up || 0; }
   return Object.assign({}, b, { P: Pf, T: new Uint32Array(T), hangers: parts, ringN: b.P.length / 3 });
 }
-module.exports = { body, tunic, belt, boot, knife, tube, reach, slab, folds, beltWithHangers };
+// a box hanging from a point: w (along the belt) x h (down) x d (out from the body) metres, its top at y, its outer face at
+// radius r about centre c, at angle a (radians); a closed 8-corner box, two triangles a face
+function hungBox(c, a, r, y, w, h, d) {
+  // (each face a grid about 4 mm apart, as a modelled piece of gear is dense, not a box of eight corners)
+  const ca = Math.cos(a), sa = Math.sin(a), tx = -sa, tz = ca, P = [], T = [], step = Math.max(w, h, d) / 30;
+  const at = (dr, dt, dy) => [c[0] + (r + dr) * ca + dt * tx, y + dy, c[1] + (r + dr) * sa + dt * tz];
+  const face = (o, e1, e2, n1, n2, flip) => { const b = P.length / 3;
+    for (let i = 0; i <= n1; i++) for (let j = 0; j <= n2; j++) { const v = o.map((x, k) => x + e1[k] * i / n1 + e2[k] * j / n2); P.push(at(v[0], v[1], v[2])[0], at(v[0], v[1], v[2])[1], at(v[0], v[1], v[2])[2]); }
+    for (let i = 0; i < n1; i++) for (let j = 0; j < n2; j++) { const p0 = b + i * (n2 + 1) + j, p1 = p0 + n2 + 1; if (flip) T.push(p0, p0 + 1, p1, p1, p0 + 1, p1 + 1); else T.push(p0, p1, p0 + 1, p1, p1 + 1, p0 + 1); } };
+  const nd = Math.max(1, Math.round(d / step)), nw = Math.max(1, Math.round(w / step)), nh = Math.max(1, Math.round(h / step));
+  // (box local axes: dr out from the body (-d..0), dt along (-w/2..w/2), dy down (-h..0))
+  face([-d, -w / 2, -h], [0, w, 0], [0, 0, h], nw, nh, false); face([0, -w / 2, -h], [0, w, 0], [0, 0, h], nw, nh, true);
+  face([-d, -w / 2, -h], [d, 0, 0], [0, 0, h], nd, nh, true); face([-d, w / 2, -h], [d, 0, 0], [0, 0, h], nd, nh, false);
+  face([-d, -w / 2, -h], [d, 0, 0], [0, w, 0], nd, nw, false); face([-d, -w / 2, 0], [d, 0, 0], [0, w, 0], nd, nw, true);
+  return { P: new Float32Array(P), T: new Uint32Array(T) };
+}
+module.exports = { body, tunic, belt, boot, knife, tube, reach, slab, folds, beltWithHangers, hungBox };

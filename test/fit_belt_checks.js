@@ -1,5 +1,5 @@
 // The belt drawn onto the garment as a ring (fitting plan step 6): node test/fit_belt_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: oldbelt belttight beltparts beltangle beltjoin)
+//   (BREAK=<name> makes one feature wrong on purpose: oldbelt belttight beltparts beltangle beltjoin nokeep rigidbelow)
 // Synthetic only (test/fit_fixtures.js): a known tunic gathered at the waist (16 folds, valleys 12 mm), on the man and the
 // child; a two-wall belt drawn on the ungathered cut (so it cuts through the gathers), raised 10 mm, with two hanger blocks
 // under it; and the same belt floating 12 mm out. The ring must sit on the fold crests, keep its shape round, and the
@@ -77,6 +77,14 @@ for (const fig of ["man", "child"]) {
   ok("halves: a belt cut in front and back halves is read as one belt round the waist, and each half is fitted on the crests as an arc (break beltjoin)",
     !!read && !alone && Math.abs((read[0] + read[1]) / 2 - (b.y0 + 0.015 * u + 0.01 * u)) < 0.01 * u && fits.every(x => x.r.method === "ring fit" && x.m.inside === 0 && x.m.show <= x.show0 && x.cg.p50 <= 2 && x.cg.p90 <= 4 && x.m.flipped === 0),
     "read " + (read ? "band at " + f(1000 * ((read[0] + read[1]) / 2 - b.y0) / u) + " mm over the belt's foot" : "no belt") + " (one half alone: " + (alone ? "a belt" : "none") + "); " + fits.map((x, k) => (k ? "back: " : "front: ") + x.r.method + (x.r.fellBack ? " (" + x.r.fellBack + ")" : "") + ", crest gap p50/p90 " + f(x.cg.p50) + "/" + f(x.cg.p90) + " mm, showing " + x.m.show + ", stretch p95 " + f(100 * x.m.stretchP95) + "%").join("; ")); }
+// the keep chain: a ring fit turned down (here by a stretch cap of 0.1% no ring fit can meet) falls back to a rigid seat only
+// when that does not sink the belt deeper into the gathers than drawn; the child's belt drawn 12 mm out would go 2.0x deeper
+// under the cloth moved whole (1 Dec), so it stays as drawn (Tobb's front half went to a rigid seat 1,021 points under the cloth)
+{ const B = X.body("child"), u = B.u, cloth0 = X.tunic(B), yb = X.belt(B, cloth0).y0 + 0.015 * u, cloth = X.folds(B, cloth0, 0.006 * u, 16, yb), band = [yb - 0.015 * u, yb + 0.015 * u];
+  const bt = X.beltWithHangers(B, cloth0, [40, 140], { out: 0.012 * u }), r = K.fitWorn({ kind: "belt", P: bt.P, T: bt.T, u, cloth: { x: cloth.P, T: cloth.T, belt: band }, body: { P: B.BP, field: B.F, H: B.H }, opts: { stretchCap: 0.001 } });
+  const m0 = K.measureWorn({ P: bt.P, src: bt.P, T: bt.T, u, field: B.F, under: [B.BP, cloth.P], layers: [cloth.P] });
+  ok("child: a ring fit turned down falls back to a rigid seat only if that sinks the belt no deeper than drawn, else stays as drawn (breaks nokeep, rigidbelow)",
+    r.method !== "ring fit" && r.report.below <= m0.below + 10, r.method + (r.fellBack ? " (" + r.fellBack + ")" : "") + "; under the cloth as drawn " + m0.below + ", now " + r.report.below); }
 console.log("time " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
 console.log(fail ? fail + " belt check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all " + pass + " belt checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : ""));
 process.exit(fail ? 1 : 0);

@@ -109,7 +109,8 @@ watching that check fail. The results are AI-made and checked by their author.
 | What each accessory is (kinds) | `node test/fit_kind_checks.js` | 6 pass; 4 breaks each fail |
 | How well an accessory sits (the fit measures) | `node test/fit_measure_checks.js` | 6 pass; 4 breaks each fail |
 | A soft piece seated smoothly (pelt, strap: walls kept, floating pulled in, sunk pushed out, refit agrees, a worse fit falls back) | `node test/fit_seat_checks.js` | 6 pass; 5 breaks each fail |
-| A belt drawn onto the garment as a ring (on the gathers' crests, let out evenly, hangers riding it unbent, a belt cut in halves read and fitted as one; man and child) | `node test/fit_belt_checks.js` | 9 pass; 5 breaks each fail |
+| A belt drawn onto the garment as a ring (on the gathers' crests, let out evenly, hangers riding it unbent, a belt cut in halves read and fitted as one, a turned-down ring fit falling back only to a seat no deeper than drawn; man and child) | `node test/fit_belt_checks.js` | 10 pass; 7 breaks each fail |
+| Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 7 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 34 pass; 18 breaks each fail |

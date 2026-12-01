@@ -1594,7 +1594,7 @@
         paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } }; } }
     const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
     return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
-      gear: fp.gear.map(q => ({ P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
+      gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
   }
   // the garment is made on a core of its own (a worker started from the two cores' own text, so it also works when the tool
   // is opened from disk, the way MeshShears finds pieces): the page stays live, a bar shows the step and the time left, and
@@ -1724,8 +1724,10 @@
     const toWorld = (A, m) => { const W = new Float32Array(A), v = new THREE.Vector3(); for (let i = 0; i < W.length; i += 3) { v.fromArray(W, i).applyMatrix4(m); v.toArray(W, i); } return W; };
     const ptsOf = q => { q.mesh.updateMatrixWorld(); if (q.cloth && q.role === "cloth") return new Float32Array(q.mesh.geometry.attributes.position.array); return toWorld(q.mesh.geometry.attributes.position.array, q.aside ? q.mesh.parent.matrixWorld : q.mesh.matrixWorld); };
     const sf = bodySurf(body), gp = S.pieces.find(q => q.garment && q.role === "cloth");
-    const pieces = list.map(q => ({ kind: pieceKind(q), P: q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q), T: new Uint32Array(q.mesh.geometry.index ? q.mesh.geometry.index.array : []), rigid: q.fit ? q.fit.rigid : pieceKind(q) === "gear" }));
+    const pieces = list.map(q => ({ name: q.name, kind: pieceKind(q), P: q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q), T: new Uint32Array(q.mesh.geometry.index ? q.mesh.geometry.index.array : []), rigid: q.fit ? q.fit.rigid : pieceKind(q) === "gear" }));
     const src = pieces.map(x => new Float32Array(x.P));
+    // (pieces fitted before and not fitted now ride along as hosts only: a knife fitted alone still hangs from its fitted belt)
+    for (const q of S.pieces) if (q.fit && !list.includes(q) && q.role !== "hidden") pieces.push({ name: q.name, kind: q.fit.kind, P: new Float32Array(q.fit.src), fixed: ptsOf(q), T: new Uint32Array(0) });
     const inp = { fitOnly: true, u: S.unit, body: { P: sf.P, T: sf.T }, cloth: gp ? { x: ptsOf(gp), T: new Uint32Array(gp.mesh.geometry.index.array), belt: gp.garment.belt || null } : null, pieces };
     S.garmentBusy = true; $("making").hidden = false; makingNote("Fitting " + (list.length === 1 ? list[0].name : list.length + " pieces") + "…", 0); const t0 = performance.now();
     try {

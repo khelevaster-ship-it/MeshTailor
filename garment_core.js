@@ -1043,12 +1043,24 @@
     // through, gap, stretch, wall thickness, rigid error; fitting plan step 4), else the fits below directly
     const FC = typeof module !== "undefined" && module.exports ? (() => { try { return require("./fit_core.js"); } catch (e) { return null; } })() : root.FitCore;
     let Hb = 0; if (FC) { let lo = Infinity, hi = -Infinity; for (let i = 1; i < inp.body.P.length; i += 3) { lo = Math.min(lo, inp.body.P[i]); hi = Math.max(hi, inp.body.P[i]); } Hb = hi - lo; }
-    const reports = [], viaFit = (kind, A, T, rigid) => { const r = FC.fitWorn({ kind, P: A, T, rigid, u, cloth: { x: g.x, T: g.T, belt: g.belt }, body: { P: inp.body.P, field: F, H: Hb } }); if (r.report) reports.push(r.report); return r.P; };
-    const belts = (inp.belts || []).map((A, k) => FC && BRK !== "nofitcore" ? viaFit("belt", A, (inp.beltsT || [])[k]) : fitBelt(A, g.x, g.belt, u, g.T, F));
-    if ((inp.boots || []).length) say("Fitting the boots to the legs", 0.97);
-    const boots = (inp.boots || []).map((A, k) => { if (FC && BRK !== "nofitcore") return viaFit("footwear", A, (inp.bootsT || [])[k]); let mx = 0; for (let i = 0; i < A.length; i += 3) mx += A[i]; return fitBoot(A, inp.body.P, Math.sign(mx) || 1, F, u); });
-    if ((inp.gear || []).length && wearsGear(inp.wearer)) say("Putting the gear on over it", 0.99);
-    const wears = wearsGear(inp.wearer), gear = (inp.gear || []).map(q => !wears ? null : FC && BRK !== "nofitcore" ? viaFit(q.kind || "gear", q.P, q.T, !!q.rigid) : gearOutside(q.P, g.x, g.T, F, !!q.rigid, u));   // (null: left off)
+    const reports = [];
+    // every accessory through the fit core's batch when it is loaded (boots, belts, soft pieces, then the gear riding what it
+    // touched as drawn; fitting plan step 7), else the old fits directly (break nofitcore)
+    const wears = wearsGear(inp.wearer); let belts, boots, gear;
+    if (FC && BRK !== "nofitcore") {
+      const items = [].concat((inp.belts || []).map((A, k) => ({ kind: "belt", P: A, T: (inp.beltsT || [])[k], name: "belt " + (k + 1) })), (inp.boots || []).map((A, k) => ({ kind: "footwear", P: A, T: (inp.bootsT || [])[k], name: "boot " + (k + 1) })),
+        wears ? (inp.gear || []).map((q, k) => ({ kind: q.kind || "gear", P: q.P, T: q.T, rigid: !!q.rigid, name: q.name || "gear " + (k + 1) })) : []);
+      if ((inp.boots || []).length) say("Fitting the boots, the belt and the gear", 0.97);
+      const r = FC.fitBatch(items, { u, cloth: { x: g.x, T: g.T, belt: g.belt }, body: { P: inp.body.P, T: inp.body.T, field: F, H: Hb } });
+      const nb = (inp.belts || []).length, nt = (inp.boots || []).length; r.reports.forEach(m => { if (m) reports.push(m); });
+      belts = r.P.slice(0, nb); boots = r.P.slice(nb, nb + nt); gear = wears ? r.P.slice(nb + nt) : (inp.gear || []).map(() => null);
+    } else {
+      belts = (inp.belts || []).map(A => fitBelt(A, g.x, g.belt, u, g.T, F));
+      if ((inp.boots || []).length) say("Fitting the boots to the legs", 0.97);
+      boots = (inp.boots || []).map(A => { let mx = 0; for (let i = 0; i < A.length; i += 3) mx += A[i]; return fitBoot(A, inp.body.P, Math.sign(mx) || 1, F, u); });
+      if ((inp.gear || []).length && wears) say("Putting the gear on over it", 0.99);
+      gear = (inp.gear || []).map(q => !wears ? null : gearOutside(q.P, g.x, g.T, F, !!q.rigid, u));   // (null: left off)
+    }
     return { pack, picture: pic, belts, boots, gear, reports };
   }
 
