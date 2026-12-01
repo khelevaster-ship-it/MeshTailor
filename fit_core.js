@@ -1,0 +1,579 @@
+// Fit core: the accessory fitting stage (belts, straps, pelts, boots, rigid gear) put onto the garment and the body under
+// them. Step 3 of the fitting plan (30 Nov 2026): what each piece is (its kind), by name, else guessed from its shape and
+// where it sits on the body, and a piece's connected parts after welding coincident points. Plain JavaScript, no
+// libraries: the same file runs in the page, in the garment worker (from .source) and in the checks.
+(function fitCoreSource(root) {
+  "use strict";
+  const BRK = (typeof process !== "undefined" && process.env && process.env.DRAPE_BREAK) || "";
+  // the kinds, in the order the chooser shows them; "none" is Leave alone
+  const KINDS = ["belt", "footwear", "strap", "pelt", "gear", "soft", "none"];
+  const KIND_TEXT = { belt: "Belt, sash", footwear: "Boots, shoes, wraps", strap: "Strap, baldric", pelt: "Pelt, cape", gear: "Rigid gear (knife, pouch, bag)", soft: "Other soft piece", none: "Leave alone" };
+  // rigid gear is tested before belts ("Belt pouch" is a pouch, "knife belt hanger" a hanger) and footwear covers Meshy's
+  // own "Footwear" and leg wraps (both fell into the gear path on 30 Nov; break kindname: the old belt/boot test only)
+  const NAME_RULES = [
+    ["gear", /bag|pouch|purse|knife|dagger|sheath|scabbard|tool|axe|hammer|horn|cup|flask|bead|buckle|herb|amulet|pendant|hanger|quiver/i],
+    ["belt", /belt|sash|girdle|cinch/i],
+    ["footwear", /boot|shoe|sandal|footwear|foot ?wrap|leg ?wrap|puttee|slipper|moccasin|^wraps?\b/i],
+    ["strap", /strap|baldric|sling|bandolier/i],
+    ["pelt", /pelt|cape|mantle|cloak|shawl|stole|fur\b|hide/i],
+  ];
+  function kindByName(name) {
+    const s = String(name || "").replace(/[_\-.]+/g, " ");
+    if (BRK === "kindname") return /belt|sash|girdle|cinch/i.test(s) ? "belt" : /boot|shoe|sandal/i.test(s) ? "footwear" : null;
+    for (const [k, re] of NAME_RULES) if (re.test(s)) return k;
+    return null;
+  }
+
+  // weld points closer than tol (a cut piece often has every triangle's corners apart, or the two walls of a belt joined
+  // only at points that lie on top of each other), then its connected parts. Returns { id: Int32Array part per point,
+  // parts: [{ n, verts }] largest first, welded: the number of distinct points } (break partweld: no welding)
+  function pieceParts(P, T, tol) {
+    const n = P.length / 3, rep = new Int32Array(n), cell = tol > 0 ? tol : 1e-6, H = new Map();
+    for (let i = 0; i < n; i++) {
+      if (BRK === "partweld") { rep[i] = i; continue; }
+      const x = Math.floor(P[i * 3] / cell), y = Math.floor(P[i * 3 + 1] / cell), z = Math.floor(P[i * 3 + 2] / cell); let found = -1;
+      for (let dx = -1; dx <= 1 && found < 0; dx++) for (let dy = -1; dy <= 1 && found < 0; dy++) for (let dz = -1; dz <= 1 && found < 0; dz++) {
+        const b = H.get((x + dx) + "," + (y + dy) + "," + (z + dz)); if (!b) continue;
+        for (const j of b) if (Math.abs(P[j * 3] - P[i * 3]) <= tol && Math.abs(P[j * 3 + 1] - P[i * 3 + 1]) <= tol && Math.abs(P[j * 3 + 2] - P[i * 3 + 2]) <= tol) { found = j; break; } }
+      if (found >= 0) rep[i] = rep[found]; else { rep[i] = i; const k = x + "," + y + "," + z; (H.get(k) || H.set(k, []).get(k)).push(i); }
+    }
+    const par = new Int32Array(n); for (let i = 0; i < n; i++) par[i] = i;
+    const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+    for (let t = 0; t < T.length; t += 3) { const a = find(rep[T[t]]), b = find(rep[T[t + 1]]), c = find(rep[T[t + 2]]); if (a !== b) par[a] = b; const b2 = find(b); if (find(c) !== b2) par[find(c)] = b2; }
+    const used = new Uint8Array(n); for (let t = 0; t < T.length; t++) used[T[t]] = 1;
+    const groups = new Map(); let welded = 0;
+    for (let i = 0; i < n; i++) { if (rep[i] === i) welded++; if (!used[i] && T.length) continue; const r = find(rep[i]); (groups.get(r) || groups.set(r, []).get(r)).push(i); }
+    const parts = Array.from(groups.values()).sort((a, b) => b.length - a.length).map(v => ({ n: v.length, verts: Int32Array.from(v) }));
+    const id = new Int32Array(n).fill(-1); parts.forEach((p, k) => { for (const i of p.verts) id[i] = k; });
+    return { id, parts, welded, rep };
+  }
+
+  // a piece's kind from its shape and where it sits on the body (L: the garment core's bodyLandmarks of the body it is on,
+  // P the piece's points in the same frame, model units, the figure facing +z). Sizes are fractions of the body's height,
+  // so a child is read the same as a man. Returns { kind, why } (break kindguess: always "soft")
+  function guessKind(P, L, bodyP, u) {
+    if (BRK === "kindguess") return { kind: "soft", why: "not guessed" };
+    const H = L.H, n = P.length / 3; if (!n) return { kind: "none", why: "empty" };
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { const v = P[i * 3 + c]; if (v < lo[c]) lo[c] = v; if (v > hi[c]) hi[c] = v; }
+    const ext = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], big = Math.max(...ext), yl = (lo[1] - L.ly) / H, yh = (hi[1] - L.ly) / H;
+    // round the trunk: from how many of 36 directions about the trunk's middle at the piece's height it is seen
+    const ringSeen = () => { const ym = (lo[1] + hi[1]) / 2, m = L.mid(Math.max(L.crotch, Math.min(L.armpit, ym))), seen = new Uint8Array(36);
+      for (let i = 0; i < n; i++) { const a = Math.atan2(P[i * 3 + 2] - m[1], P[i * 3] - m[0]); seen[Math.min(35, Math.floor((a + Math.PI) / (2 * Math.PI) * 36))] = 1; }
+      return seen.reduce((a, b) => a + b, 0); };
+    // on the floor round a foot: its lowest point within 8% of the height of the ground, its top below the knee-ish 45%
+    if (yl < 0.08 && yh < 0.45) return { kind: "footwear", why: "on the floor, up to " + Math.round(100 * yh) + "% of the height" };
+    // a ring round the trunk, between the hip and the armpit, not tall
+    if (lo[1] > L.crotch - 0.1 * H && hi[1] < L.armpit + 0.02 * H && ext[1] < 0.14 * H && ringSeen() >= 27) return { kind: "belt", why: "a ring round the trunk" };
+    // over a shoulder: at the three shoulder stations (as the tunic read uses): all three on a side is a pelt, fewer a strap
+    const mA = L.mid(L.armpit), wA = L.half(L.armpit + 0.01 * H); let best = 0;
+    for (const sd of [1, -1]) { let st = 0;
+      for (const f of [0.35, 0.6, 0.85]) { const xs = mA[0] + sd * f * wA; let topY = -Infinity; for (let i = 0; i < bodyP.length; i += 3) if (Math.abs(bodyP[i] - xs) < 0.01 * u && bodyP[i + 1] < L.neck) topY = Math.max(topY, bodyP[i + 1]);
+        let c = 0; for (let i = 0; i < n; i++) if (Math.abs(P[i * 3] - xs) < 0.015 * u && P[i * 3 + 1] > topY - 0.01 * u && P[i * 3 + 1] < topY + 0.08 * u) c++; if (c > 5) st++; }
+      best = Math.max(best, st); }
+    if (best === 3) return { kind: "pelt", why: "wide over a shoulder" };
+    if (best > 0 && big > 0.25 * H) return { kind: "strap", why: "long and narrow over a shoulder" };
+    // small and compact, below the shoulders: rigid gear (a knife, a pouch, a buckle)
+    if (big < 0.2 * H && hi[1] < L.shoulder) return { kind: "gear", why: "small and compact (" + Math.round(100 * big / H) + "% of the height)" };
+    return { kind: "soft", why: "none of the above" };
+  }
+
+  // the garment's pattern from the label it was given while cutting (MeshShears names each piece's file after its label):
+  // the label indexes MeshTailor's patterns, so a labelled cut is never asked about (Joel, 1 Dec 2026: "its automatic ...
+  // anything unlabeled will ask"). Returns { family, shoulders, label } for a pattern MeshTailor has, { family, missing: true }
+  // for a garment it has no pattern for yet, or null for no garment label (break labelindex: always null)
+  const GARMENT_RULES = [
+    [/toga|one ?shoulder|sari/i, { family: "tunic", shoulders: "one" }],
+    [/tunic|shirt|blouse|dress|gown|robe|smock|chemise|kirtle|tabard|frock|jerkin|vest|top\b/i, { family: "tunic", shoulders: "two" }],
+    [/pants|trousers|breeches|shorts|leggings|skirt|kilt|loincloth|sleeve|hood|hat|cap\b|glove|mitten|coat|jacket/i, { missing: true }],
+  ];
+  function garmentByName(name) {
+    if (BRK === "labelindex") return null;
+    const s = String(name || "").replace(/[_\-.]+/g, " ");
+    for (const [re, v] of GARMENT_RULES) { const m = s.match(re); if (m) return Object.assign({ label: m[0].toLowerCase() }, v, v.missing ? { family: m[0].toLowerCase() } : {}); }
+    return null;
+  }
+
+  // ---------- step 4: the measures every fit is judged by ----------
+  const GC = () => (typeof module !== "undefined" && module.exports ? require("./garment_core.js") : root.GarmentCore);
+  // the best rigid move (rotation + shift) taking A onto B (Horn's quaternion method; idx: the points to use, all if left out)
+  function bestRigid(A, B, idx) {
+    const ids = idx || Array.from({ length: A.length / 3 }, (_, i) => i), n = ids.length, ca = [0, 0, 0], cb = [0, 0, 0];
+    for (const i of ids) for (let c = 0; c < 3; c++) { ca[c] += A[i * 3 + c] / n; cb[c] += B[i * 3 + c] / n; }
+    const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const i of ids) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) S[a][b] += (A[i * 3 + a] - ca[a]) * (B[i * 3 + b] - cb[b]);
+    const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = S;
+    const N = [[xx + yy + zz, yz - zy, zx - xz, xy - yx], [yz - zy, xx - yy - zz, xy + yx, zx + xz], [zx - xz, xy + yx, -xx + yy - zz, yz + zy], [xy - yx, zx + xz, yz + zy, -xx - yy + zz]];
+    // largest eigenvector of the 4 x 4 (Jacobi)
+    const M = N.map(r => r.slice()), V = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
+    for (let sweep = 0; sweep < 30; sweep++) { let off = 0; for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) off += M[p][q] * M[p][q]; if (off < 1e-30) break;
+      for (let p = 0; p < 4; p++) for (let q = p + 1; q < 4; q++) { if (Math.abs(M[p][q]) < 1e-300) continue;
+        const th = (M[q][q] - M[p][p]) / (2 * M[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+        for (let k = 0; k < 4; k++) { const a = M[k][p], b = M[k][q]; M[k][p] = c * a - sn * b; M[k][q] = sn * a + c * b; }
+        for (let k = 0; k < 4; k++) { const a = M[p][k], b = M[q][k]; M[p][k] = c * a - sn * b; M[q][k] = sn * a + c * b; }
+        for (let k = 0; k < 4; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - sn * b; V[k][q] = sn * a + c * b; } } }
+    let bi = 0; for (let k = 1; k < 4; k++) if (M[k][k] > M[bi][bi]) bi = k;
+    const [w, x, y, z] = [V[0][bi], V[1][bi], V[2][bi], V[3][bi]];
+    const R = [[w * w + x * x - y * y - z * z, 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), w * w - x * x + y * y - z * z, 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), w * w - x * x - y * y + z * z]];
+    const t = [0, 1, 2].map(r => cb[r] - (R[r][0] * ca[0] + R[r][1] * ca[1] + R[r][2] * ca[2]));
+    const apply = (P, out) => { const O = out || new Float32Array(P.length); for (let i = 0; i < P.length; i += 3) { const a = P[i], b = P[i + 1], c = P[i + 2]; for (let r = 0; r < 3; r++) O[i + r] = R[r][0] * a + R[r][1] * b + R[r][2] * c + t[r]; } return O; };
+    return { R, t, apply };
+  }
+  const quant = (arr, q) => { if (!arr.length) return 0; const a = Float64Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(q * a.length))]; };
+  // the points of each wall paired across it, read on the piece as drawn (a point and the nearest point facing the other way
+  // within 3 cm): the thickness at those pairs is compared after a fit (a crushed boot's walls come together)
+  function wallPairs(P, T, u, all) {
+    const n = P.length / 3, N = new Float32Array(P.length);
+    for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0]; for (const i of [a, b, c]) { N[i] += nx; N[i + 1] += ny; N[i + 2] += nz; } }
+    for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l; }
+    const cs = 0.015 * u, grid = new Map(), key = (x, y, z) => x + "," + y + "," + z, g = v => Math.floor(v / cs);
+    for (let i = 0; i < n; i++) { const k = key(g(P[i * 3]), g(P[i * 3 + 1]), g(P[i * 3 + 2])); (grid.get(k) || grid.set(k, []).get(k)).push(i); }
+    const pairs = []; const step = all ? 1 : Math.max(1, Math.floor(n / 4000));
+    for (let i = 0; i < n; i += step) { let best = -1, bd = 0.03 * u; const gx = g(P[i * 3]), gy = g(P[i * 3 + 1]), gz = g(P[i * 3 + 2]);
+      for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (const j of grid.get(key(gx + dx, gy + dy, gz + dz)) || []) {
+        if (N[i * 3] * N[j * 3] + N[i * 3 + 1] * N[j * 3 + 1] + N[i * 3 + 2] * N[j * 3 + 2] > -0.5) continue;
+        const d = Math.hypot(P[i * 3] - P[j * 3], P[i * 3 + 1] - P[j * 3 + 1], P[i * 3 + 2] - P[j * 3 + 2]); if (d > 1e-6 * u && d < bd) { bd = d; best = j; } }
+      if (best >= 0) pairs.push(i, best, bd); }
+    return pairs;
+  }
+  // cells round the piece's own axis: per 1 cm of height and 64 directions round the middle of what is under it there, the
+  // piece's outermost and innermost reach and the outermost reach of what is under it (body and lower layers). Under that the
+  // ring form of the plan: belts, boots, a strap round the trunk; a pelt's top is read in step 9
+  function cellsOf(P, under, u, opts, T) {
+    const hy = (opts && opts.hstep || 0.01) * u, NA = 64; let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], P[i + c]); hi[c] = Math.max(hi[c], P[i + c]); }
+    const pad = 0.01 * u, yb = y => Math.floor((y - lo[1]) / hy), nY = yb(hi[1]) + 1;
+    const inBox = (x, y, z) => x > lo[0] - pad && x < hi[0] + pad && z > lo[2] - pad && z < hi[2] + pad && y >= lo[1] && y <= hi[1];
+    // the axis at each height: the middle of what is under the piece there
+    const ax = Array.from({ length: nY }, () => [0, 0, 0]);
+    for (const U of under) for (let i = 0; i < U.length; i += 3) if (inBox(U[i], U[i + 1], U[i + 2])) { const a = ax[yb(U[i + 1])]; a[0] += U[i]; a[1] += U[i + 2]; a[2]++; }
+    for (let k = 0; k < nY; k++) { if (ax[k][2]) { ax[k][0] /= ax[k][2]; ax[k][1] /= ax[k][2]; } else ax[k] = null; }
+    // (or one axis given: a half belt's box holds only half of what it goes round, so its own middle is off to one side)
+    if (opts && opts.axis) for (let k = 0; k < nY; k++) ax[k] = [opts.axis[0], opts.axis[1], 1];
+    for (let k = 0; k < nY; k++) if (!ax[k]) { let j = 1; while (!ax[k] && j < nY) { const a = ax[k - j] || ax[k + j]; if (a && a[2] !== undefined) ax[k] = [a[0], a[1], a[2]]; j++; } }
+    const cell = (x, y, z) => { const k = yb(y); if (k < 0 || k >= nY || !ax[k]) return -1; const a = Math.atan2(z - ax[k][1], x - ax[k][0]); return k * NA + Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)); };
+    const rad = (x, y, z) => { const k = yb(y); return Math.hypot(x - ax[k][0], z - ax[k][1]); };
+    const pMax = new Map(), pMin = new Map(), uMax = new Map(), fine = new Map(), uOut = new Map(), FA = 4 * NA;
+    const fcell = (x, y, z) => { const k = yb(y); const a = Math.atan2(z - ax[k][1], x - ax[k][0]); return k * FA + Math.min(FA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * FA)); };
+    for (let i = 0; i < P.length; i += 3) { const c = cell(P[i], P[i + 1], P[i + 2]); if (c < 0) continue; const r = rad(P[i], P[i + 1], P[i + 2]); pMax.set(c, Math.max(pMax.has(c) ? pMax.get(c) : -Infinity, r)); pMin.set(c, Math.min(pMin.has(c) ? pMin.get(c) : Infinity, r));
+      const f = fcell(P[i], P[i + 1], P[i + 2]); fine.set(f, Math.max(fine.has(f) ? fine.get(f) : -Infinity, r)); }
+    // the piece's triangles by cell (every cell between their corners'), for the look outward from each point under it
+    const triAt = new Map();
+    if (T && T.length) for (let t = 0; t < T.length; t += 3) { const ks = [], as = [];
+      for (let q = 0; q < 3; q++) { const j = T[t + q] * 3, k = yb(P[j + 1]); if (k < 0 || k >= nY || !ax[k]) { ks.length = 0; break; } ks.push(k); as.push(Math.floor((Math.atan2(P[j + 2] - ax[k][1], P[j] - ax[k][0]) + Math.PI) / (2 * Math.PI) * NA)); }
+      if (ks.length < 3) continue; const k0 = Math.min(...ks), k1 = Math.max(...ks); let a0 = Math.min(...as), a1 = Math.max(...as); if (a1 - a0 > NA / 2) { const w = as.map(a => a < NA / 2 ? a + NA : a); a0 = Math.min(...w); a1 = Math.max(...w); }
+      for (let k = k0; k <= k1; k++) for (let a = a0 - 1; a <= a1 + 1; a++) { const c = k * NA + ((a % NA) + NA) % NA; (triAt.get(c) || triAt.set(c, []).get(c)).push(t); } }
+    // from a point under the piece, straight out from the axis: does it meet the piece at all (Moller-Trumbore)
+    const rayHits = (x, y, z, c) => { const k = yb(y); let dx = x - ax[k][0], dz = z - ax[k][1]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+      for (const t of triAt.get(c) || []) { const a = T[t] * 3, b = T[t + 1] * 3, d = T[t + 2] * 3;
+        const e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[d] - P[a], P[d + 1] - P[a + 1], P[d + 2] - P[a + 2]];
+        const pv = [-dz * e2[1], dz * e2[0] - dx * e2[2], dx * e2[1]];   // dir x e2, dir = (dx, 0, dz)
+        const det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-18) continue;
+        const iv = 1 / det, tv = [x - P[a], y - P[a + 1], z - P[a + 2]], uu = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * iv; if (uu < -1e-6 || uu > 1 + 1e-6) continue;
+        const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]], vv = (dx * qv[0] + dz * qv[2]) * iv; if (vv < -1e-6 || uu + vv > 1 + 1e-6) continue;
+        const dist = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * iv; if (dist > -0.0005 * u) return true; }
+      return false; };
+    for (const U of under) for (let i = 0; i < U.length; i += 3) { if (!inBox(U[i], U[i + 1], U[i + 2])) continue; const c = cell(U[i], U[i + 1], U[i + 2]); if (c < 0 || !pMax.has(c)) continue; const r = rad(U[i], U[i + 1], U[i + 2]);
+      if (r > pMax.get(c) + 0.01 * u) continue;   // (more than 1 cm past the piece is beside it, not under it: the other foot was 12 mm off a boot)
+      if (T && T.length) { if (!rayHits(U[i], U[i + 1], U[i + 2], c)) uOut.set(c, (uOut.get(c) || 0) + 1); }   // seen from outside: nothing of the piece on the way out
+      else { const f = fcell(U[i], U[i + 1], U[i + 2]), lim = fine.has(f) ? fine.get(f) : pMax.get(c); if (r > lim + 0.0005 * u) uOut.set(c, (uOut.get(c) || 0) + 1); }
+      uMax.set(c, Math.max(uMax.has(c) ? uMax.get(c) : -Infinity, r)); }
+    return { pMax, pMin, uMax, uOut, NA, nY, y0: lo[1], hy };
+  }
+  // measureWorn(inp): how well a piece sits. inp: { P (now), T, src (as drawn; null = same as P), u, field (the body's
+  // D.BodyField), under: [Float32Array] what lies beneath (body points, garment, lower layers), rigid, secs }
+  // Returns { inside, cells, show, showShare, showCells, gapP50, gapP90, sunkP90, stretchP95, stretchMax, thickP95, flipped,
+  // parts, partsSrc, crossings, crossingsSrc, rigidErr, secs } with lengths in mm (show: footprint cells where what is under
+  // the piece reaches out past the piece itself: seen from outside, the cloth or skin shows through)
+  function measureWorn(inp) {
+    const t0 = Date.now(), u = inp.u || 1, P = inp.P, T = inp.T || new Uint32Array(0), S = inp.src || P, mm = v => 1000 * v / u, out = {};
+    out.inside = inp.field && BRK !== "noinside" ? inp.field.insideCount(P, 0.001 * u) : 0;   // (break noinside)
+    const C = cellsOf(P, inp.under || [], u, inp.axis ? { axis: inp.axis } : null, T), gaps = [], showCells = [];
+    let show = 0, cells = 0;
+    for (const [c, mx] of C.pMax) { if (!C.uMax.has(c)) continue; cells++; const um = C.uMax.get(c); if (C.uOut.has(c) && BRK !== "noshow" /* break noshow */) { show++; showCells.push(c); } gaps.push(mm(C.pMin.get(c) - um)); }
+    out.cells = cells; out.show = show; out.showShare = cells ? show / cells : 0; out.showCells = showCells; out.cellNA = C.NA; out.cellY0 = C.y0; out.cellH = C.hy;
+    out.gapP50 = quant(gaps, 0.5); out.gapP90 = quant(gaps, 0.9); out.sunkP90 = -quant(gaps, 0.1);
+    // edges: stretch after taking out one even scale
+    if (T.length) { const r = []; for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k] * 3, b = T[t + (k + 1) % 3] * 3;
+        const l0 = Math.hypot(S[a] - S[b], S[a + 1] - S[b + 1], S[a + 2] - S[b + 2]); if (l0 < 1e-9 * u) continue; r.push(Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) / l0); }
+      const sc = quant(r, 0.5) || 1, dev = r.map(v => Math.abs(v / sc - 1)); out.scale = sc; out.stretchP95 = quant(dev, 0.95); out.stretchMax = dev.reduce((a, b) => b > a ? b : a, 0); }
+    else { out.scale = 1; out.stretchP95 = 0; out.stretchMax = 0; }
+    // wall thickness at the pairs read on the piece as drawn
+    { const pr = inp.pairs || (T.length ? wallPairs(S, T, u) : []), d = [];
+      for (let k = 0; k < pr.length; k += 3) { const i = pr[k] * 3, j = pr[k + 1] * 3, l = Math.hypot(P[i] - P[j], P[i + 1] - P[j + 1], P[i + 2] - P[j + 2]); d.push(Math.abs(l / (pr[k + 2] * (out.scale || 1)) - 1)); }
+      out.thickP95 = BRK === "nothick" ? 0 : quant(d, 0.95); out.pairs = pr.length / 3; }   // (break nothick)
+    // faces turned over (after the piece's own best rigid turn is taken out)
+    if (T.length) { const R = bestRigid(S, P).R; let f = 0;
+      for (let t = 0; t < T.length; t += 3) { const n = Q => { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [Q[b] - Q[a], Q[b + 1] - Q[a + 1], Q[b + 2] - Q[a + 2]], e2 = [Q[c] - Q[a], Q[c + 1] - Q[a + 1], Q[c + 2] - Q[a + 2]];
+          return [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; };
+        const n0 = n(S), n1 = n(P), m0 = [0, 1, 2].map(r => R[r][0] * n0[0] + R[r][1] * n0[1] + R[r][2] * n0[2]); if (m0[0] * n1[0] + m0[1] * n1[1] + m0[2] * n1[2] < 0) f++; }
+      out.flipped = f; }
+    else out.flipped = 0;
+    if (T.length) { out.parts = pieceParts(P, T, 0.0005 * u).parts.length; out.partsSrc = inp.partsSrc !== undefined ? inp.partsSrc : pieceParts(S, T, 0.0005 * u).parts.length;
+      if (!inp.noCross) { const G = GC(); out.crossings = G.selfCrossings(P, T); out.crossingsSrc = inp.crossingsSrc !== undefined ? inp.crossingsSrc : G.selfCrossings(S, T); } }
+    // a rigid piece: how far it is from a rigid move of itself as drawn, as a share of its size
+    { const m = bestRigid(S, P), Q = m.apply(S); let e = 0, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let i = 0; i < P.length; i += 3) { e += (P[i] - Q[i]) ** 2 + (P[i + 1] - Q[i + 1]) ** 2 + (P[i + 2] - Q[i + 2]) ** 2; for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], S[i + c]); hi[c] = Math.max(hi[c], S[i + c]); } }
+      out.rigidErr = BRK === "norigid" ? 0 : Math.sqrt(e / Math.max(1, P.length / 3)) / (Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1); }   // (break norigid)
+    // seated on what is under it (any shape, not only round the trunk): how high the piece's underside is above the body and
+    // the lower layers (per 1.5 cm neighbourhood, the lowest point), and how many points are below the top of what is under
+    // them (the cloth comes through the piece there)
+    if (inp.field && inp.layers) { const hf = heightField(inp.field, inp.layers, u), n = P.length / 3, st = Math.max(1, Math.floor(n / 6000)), ids = [], hv = [];
+      for (let i = 0; i < n; i += st) { ids.push(i); hv.push(hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])); }
+      let below = 0; for (const h of hv) if (h < -0.0005 * u) below++; out.below = Math.round(below * st);
+      const cs = 0.015 * u, g = new Map(); ids.forEach((i, j) => { const k = Math.floor(P[i * 3] / cs) + "," + Math.floor(P[i * 3 + 1] / cs) + "," + Math.floor(P[i * 3 + 2] / cs); g.set(k, Math.min(g.has(k) ? g.get(k) : Infinity, hv[j])); });
+      const seat = Array.from(g.values()).filter(isFinite).map(mm); out.seatP50 = quant(seat, 0.5); out.seatP90 = quant(seat, 0.9); out.seatP10 = quant(seat, 0.1); }
+    out.secs = (Date.now() - t0) / 1000;
+    return out;
+  }
+
+  // ---------- step 5: the smooth seat (B), shared by every soft piece ----------
+  // how high a point is above everything under it: the body (its distance field) and each lower layer (the nearest of its
+  // points, the height taken along the body's way out there, so an open garment needs no facing). Negative: under or inside
+  function heightField(field, layers, u) {
+    const cs = 0.02 * u, grids = layers.map(L => { const g = new Map(); for (let i = 0; i < L.length; i += 3) { const k = Math.floor(L[i] / cs) + "," + Math.floor(L[i + 1] / cs) + "," + Math.floor(L[i + 2] / cs); (g.get(k) || g.set(k, []).get(k)).push(i); } return g; });
+    const s = [0, 0, 0, 0];
+    return (x, y, z, out) => { field.sample(x, y, z, s); let h = s[0], nx = s[1], ny = s[2], nz = s[3]; if (!isFinite(h)) { h = 1e9; nx = 0; ny = 0; nz = 0; }
+      const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs);
+      layers.forEach((L, li) => { let bd = Infinity, bi = -1; const g = grids[li];
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (L[i] - x) ** 2 + (L[i + 1] - y) ** 2 + (L[i + 2] - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+        if (bi < 0) return; const hl = (x - L[bi]) * nx + (y - L[bi + 1]) * ny + (z - L[bi + 2]) * nz; if (hl < h) h = hl; });
+      if (out) { out[0] = nx; out[1] = ny; out[2] = nz; } return h; };
+  }
+  // seatSoft: a proximity wrap with a smoothed offset (Blender's Shrinkwrap + Surface Deform idea, Houdini point deform from a
+  // coarse capture). Up to 1,200 handles spread over the piece; each reads how far the piece's underside within its footprint
+  // is from what lies under it, and asks for the move that leaves it `clear` above; the asks are smoothed over the handles
+  // (never less than a handle's own push, never more than its own pull), and every point takes the blend of its nearest
+  // handles' moves. Both walls and every wrap move together, so a thick shell keeps its thickness (break seatpoint: each point
+  // by its own need, the crush of 30 Nov); it pulls a floating piece in as well as pushing a sunk one out (break nopullin).
+  // opts: { field, layers: [Float32Array], u, clear (mm, default 2), foot (footprint radius, fraction of height), smooth (the
+  // same), H (the body's height), rounds }
+  function seatSoft(P0, opts) {
+    const u = opts.u || 1, H = opts.H || 1.75 * u, clear = (opts.clear === undefined ? 2 : opts.clear) / 1000 * u, rf = (opts.foot || 0.015) * H, rs = (opts.smooth || 0.025) * H;
+    const hf = heightField(opts.field, opts.layers || [], u), n = P0.length / 3, P = new Float32Array(P0), nrm = [0, 0, 0];
+    if (BRK === "seatpoint") { for (let r = 0; r < (opts.rounds || 3); r++) for (let i = 0; i < n; i++) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm), m = clear - h; if (m <= 0) continue; P[i * 3] += m * nrm[0]; P[i * 3 + 1] += m * nrm[1]; P[i * 3 + 2] += m * nrm[2]; } return { P, handles: n }; }
+    // handles: one point per voxel, voxel sized for about 1,200
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], P[i * 3 + c]); hi[c] = Math.max(hi[c], P[i * 3 + c]); }
+    let vs = Math.max(0.004 * u, Math.cbrt(((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) || 1e-9) / 1200)), hs = [];
+    for (let tries = 0; tries < 8; tries++) { const seen = new Map(); hs = []; for (let i = 0; i < n; i++) { const k = Math.floor(P[i * 3] / vs) + "," + Math.floor(P[i * 3 + 1] / vs) + "," + Math.floor(P[i * 3 + 2] / vs); if (!seen.has(k)) { seen.set(k, 1); hs.push(i); } } if (hs.length <= 1500) break; vs *= 1.25; }
+    const nh = hs.length, grid = (cs, ids, X) => { const g = new Map(); ids.forEach((i, j) => { const k = Math.floor(X[i * 3] / cs) + "," + Math.floor(X[i * 3 + 1] / cs) + "," + Math.floor(X[i * 3 + 2] / cs); (g.get(k) || g.set(k, []).get(k)).push(j); }); return g; };
+    const near = (g, cs, X, ids, x, y, z, R) => { const out = [], r = Math.ceil(R / cs), gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs);
+      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (const j of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const i = ids[j], d = Math.hypot(X[i * 3] - x, X[i * 3 + 1] - y, X[i * 3 + 2] - z); if (d <= R) out.push([j, d]); }
+      return out; };
+    // the points each handle's footprint reads (a sample of the piece, up to 6,000)
+    const st = Math.max(1, Math.floor(n / 6000)), samp = []; for (let i = 0; i < n; i += st) samp.push(i);
+    const pairs = opts.T && opts.T.length && BRK !== "nopairs" ? (opts.pairs || wallPairs(P0, opts.T, u, true)) : null;
+    // copies of one point (a seam or picture edge split in the file) always take one move, so a seam never opens (break seamopen)
+    const wrep = opts.T && BRK !== "seamopen" ? pieceParts(P0, opts.T, 0.0001 * u).rep : null, same = mv => { if (wrep) for (let i = 0; i < n; i++) { const r = wrep[i]; if (r !== i) for (let c = 0; c < 3; c++) mv[i * 3 + c] = mv[r * 3 + c]; } };
+    for (let round = 0; round < (opts.rounds || 3); round++) {
+      const hsY = grid(rf, samp, P), hh = new Float64Array(samp.length), hn = new Float64Array(samp.length * 3);
+      samp.forEach((i, j) => { hh[j] = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); hn[j * 3] = nrm[0]; hn[j * 3 + 1] = nrm[1]; hn[j * 3 + 2] = nrm[2]; });
+      const need = new Float64Array(nh), dir = new Float64Array(nh * 3);
+      for (let k = 0; k < nh; k++) { const i = hs[k]; let mn = Infinity, bj = -1; for (const [j] of near(hsY, rf, P, samp, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], rf)) if (hh[j] < mn) { mn = hh[j]; bj = j; }
+        if (bj < 0) { need[k] = 0; continue; } need[k] = clear - mn; if (need[k] < 0 && BRK === "nopullin") need[k] = 0;
+        dir[k * 3] = hn[bj * 3]; dir[k * 3 + 1] = hn[bj * 3 + 1]; dir[k * 3 + 2] = hn[bj * 3 + 2]; }
+      // smoothed over the handles: a Gaussian mean, never less than a handle's own push nor more than its own pull
+      const gH = grid(rs, hs, P), sm = new Float64Array(nh), sd = new Float64Array(nh * 3);
+      for (let k = 0; k < nh; k++) { const i = hs[k]; let w = 0, a = 0, dx = 0, dy = 0, dz = 0;
+        for (const [j, d] of near(gH, rs, P, hs, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], rs)) { const wt = Math.exp(-(d * d) / (0.25 * rs * rs)); w += wt; a += wt * need[j]; dx += wt * dir[j * 3]; dy += wt * dir[j * 3 + 1]; dz += wt * dir[j * 3 + 2]; }
+        sm[k] = w ? Math.max(a / w, need[k] > 0 ? need[k] : need[k]) : need[k]; if (need[k] > 0) sm[k] = Math.max(sm[k], need[k]); else sm[k] = Math.max(sm[k], need[k]);
+        const l = Math.hypot(dx, dy, dz) || 1; sd[k * 3] = dx / l; sd[k * 3 + 1] = dy / l; sd[k * 3 + 2] = dz / l; }
+      // every point: a Gaussian blend of the handles' moves within two widths (the width at least 1% of the height and two
+      // handle spacings, so the two walls of a shell, a few mm apart, take the same move)
+      const sg = Math.max(2 * vs, 0.01 * H), gP = grid(sg, hs, P), mv = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { let cand = near(gP, sg, P, hs, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], 2 * sg); if (!cand.length) cand = near(gP, sg, P, hs, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], 5 * sg);
+        let w = 0; const m = [0, 0, 0];
+        for (const [j, d] of cand) { const wt = Math.exp(-(d * d) / (sg * sg)) + 1e-12; w += wt; for (let c = 0; c < 3; c++) m[c] += wt * sm[j] * sd[j * 3 + c]; }
+        if (w) for (let c = 0; c < 3; c++) mv[i * 3 + c] = m[c] / w; }
+      // a point and its partner across the wall (read once on the piece as drawn) take the same move: the wall keeps its thickness
+      if (pairs) for (let k = 0; k < pairs.length; k += 3) { const a = pairs[k] * 3, b = pairs[k + 1] * 3; for (let c = 0; c < 3; c++) { const m = 0.5 * (mv[a + c] + mv[b + c]); mv[a + c] = m; mv[b + c] = m; } }
+      same(mv); let moved = 0; for (let i = 0; i < n * 3; i++) { P[i] += mv[i]; moved = Math.max(moved, Math.abs(mv[i])); }
+      if (moved < 0.0002 * u) break;
+    }
+    // the last few points the smooth moves left under what they rest on (an edge curling round a shoulder's sharp turn) are
+    // lifted out on their own, their wall partner with them: at most a few, and only out (break seatout: left inside)
+    if (BRK !== "seatout") { const lift = new Float32Array(n * 3); let any = false;
+      for (let i = 0; i < n; i++) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); if (h < 0.5 * clear) { const m = clear - h; any = true; for (let c = 0; c < 3; c++) lift[i * 3 + c] = m * nrm[c]; } }
+      if (any && pairs) for (let k = 0; k < pairs.length; k += 3) { const a = pairs[k] * 3, b = pairs[k + 1] * 3; for (let c = 0; c < 3; c++) { const m = Math.abs(lift[a + c]) > Math.abs(lift[b + c]) ? lift[a + c] : lift[b + c]; lift[a + c] = lift[b + c] = m; } }
+      if (any) { same(lift); for (let i = 0; i < n * 3; i++) P[i] += lift[i]; } }
+    return { P, handles: nh };
+  }
+
+  // fitRing (fitting plan step 6): a belt drawn onto the garment's crests as a ring. The piece is welded and split into
+  // parts; a part seen from 27 of 36 directions round the waist is the ring, the rest (hangers, a buckle cut apart) ride it
+  // rigidly (break beltparts: every part wrapped as ring). Each ring point keeps its angle, its height above the ring's lower
+  // edge and its depth above the inner face; the ring moves to the band and its inner face goes onto the cloth's outermost
+  // reach (its fold crests) over the middle 60% of its width, interpolated round the ring, plus 1.5 mm; a fold that still
+  // rises through is lifted over. o: { clothX, clothT, band, field, u, clear (mm) }. Returns { P, ring, riders }
+  function fitRing(A, T, o) {
+    const u = o.u || 1, n = A.length / 3, G = GC(), clear = (o.clear === undefined ? 1.5 : o.clear) / 1000 * u, NA = 360, TAU = 2 * Math.PI;
+    if (BRK === "oldbelt") return { P: G.fitBelt(A, o.clothX, o.band, u, o.clothT, o.field), ring: n, riders: 0, old: true };
+    const pp = T && T.length ? pieceParts(A, T, 0.0005 * u) : { parts: [{ n, verts: Int32Array.from({ length: n }, (_, i) => i) }] };
+    // the middle round which it goes: the cloth's middle over the piece's height (a belt cut in halves, front and back, has
+    // its own middle off to one side); with no cloth there, the piece's own
+    let cx = 0, cz = 0, py0 = Infinity, py1 = -Infinity; for (let i = 0; i < n; i++) { cx += A[i * 3] / n; cz += A[i * 3 + 2] / n; py0 = Math.min(py0, A[i * 3 + 1]); py1 = Math.max(py1, A[i * 3 + 1]); }
+    { const C = o.clothX; let sx = 0, sz = 0, sn = 0; for (let i = 0; i < C.length; i += 3) if (C[i + 1] >= py0 && C[i + 1] <= py1) { sx += C[i]; sz += C[i + 2]; sn++; } if (sn >= 20) { cx = sx / sn; cz = sz / sn; } }
+    // the parts: one seen from 27 of 36 directions round that middle is a ring; failing that, the largest seen from 9 or more
+    // (a quarter round) is an arc of one (a half belt); the rest ride (break beltparts: every part wrapped)
+    const isRing = new Uint8Array(n), riders = [], cov = pp.parts.map(part => { const seen = new Uint8Array(36); for (const i of part.verts) seen[Math.min(35, Math.floor((Math.atan2(A[i * 3 + 2] - cz, A[i * 3] - cx) + Math.PI) / TAU * 36))] = 1; let k = 0; for (const v of seen) k += v; return k; });
+    let arc = false; const band = pp.parts.map((p2, k) => cov[k] >= 27 || BRK === "beltparts");
+    if (!band.some(Boolean)) { let best = -1; pp.parts.forEach((p2, k) => { if (cov[k] >= 9 && (best < 0 || p2.n > pp.parts[best].n)) best = k; }); if (best >= 0) { band[best] = true; arc = true; } }
+    pp.parts.forEach((part, k) => { if (band[k]) for (const i of part.verts) isRing[i] = 1; else riders.push(part.verts); });
+    let nr = 0; for (let i = 0; i < n; i++) nr += isRing[i];
+    // no part goes even a quarter round (a hanger or buckle cut as its own piece): not a ring, not wrapped
+    if (!nr) return { P: new Float32Array(A), ring: 0, riders: riders.length, noRing: true };
+    // (a whole ring goes round its own middle)
+    if (!arc) { cx = cz = 0; for (let i = 0; i < n; i++) if (isRing[i]) { cx += A[i * 3] / nr; cz += A[i * 3 + 2] / nr; } }
+    const binOf = a => (((a + Math.PI) / TAU * NA) % NA + NA) % NA, ang = new Float64Array(n), rad = new Float64Array(n);
+    let y0 = Infinity, y1 = -Infinity, ym = 0;
+    for (let i = 0; i < n; i++) { ang[i] = Math.atan2(A[i * 3 + 2] - cz, A[i * 3] - cx); rad[i] = Math.hypot(A[i * 3] - cx, A[i * 3 + 2] - cz); if (isRing[i]) { y0 = Math.min(y0, A[i * 3 + 1]); y1 = Math.max(y1, A[i * 3 + 1]); ym += A[i * 3 + 1] / nr; } }
+    // a per-bin curve round the ring: gaps filled from the neighbours, then read by linear interpolation between bin centres
+    const fill = (r, pick) => { for (let it = 0; it < NA; it++) { let left = 0; for (let b = 0; b < NA; b++) if (!isFinite(r[b])) { const l = r[(b + NA - 1) % NA], q = r[(b + 1) % NA]; if (isFinite(l) || isFinite(q)) r[b] = isFinite(l) && isFinite(q) ? pick(l, q) : isFinite(l) ? l : q; else left++; } if (!left) break; } return r; };
+    const at = (r, a) => { const f = binOf(a) - 0.5, b = Math.floor(f), t = f - b; return r[(b + NA) % NA] * (1 - t) + r[(b + 1 + NA) % NA] * t; };
+    const rin = new Float64Array(NA).fill(Infinity); for (let i = 0; i < n; i++) if (isRing[i]) { const b = Math.floor(binOf(ang[i])); rin[b] = Math.min(rin[b], rad[i]); }
+    { const got = []; for (let b = 0; b < NA; b++) if (isFinite(rin[b])) got.push(b);
+      for (let b = 0; b < NA; b++) if (!isFinite(rin[b])) { let l = got[got.length - 1] - NA, h = got[0] + NA; for (const g of got) { if (g < b) l = g; else { h = g; break; } } const t = (b - l) / (h - l); rin[b] = rin[(l + NA) % NA] * (1 - t) + rin[h % NA] * t; } }
+    // (opened: a bin that caught only the outer wall, its inner point in the next bin, would read as a bump in the inner face)
+    { const op = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -2; d <= 2; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; }; rin.set(op(op(rin, Math.min), Math.max)); }
+    // the band: the ring's middle onto the band's middle (no band: where it is)
+    const dy = o.band ? (o.band[0] + o.band[1]) / 2 - ym : 0, w = y1 - y0, lo = y0 + dy + (o.onBody ? -0.05 : 0.2) * w, hi = y0 + dy + (o.onBody ? 1.05 : 0.8) * w;   // (on bare skin, its whole width: the body is not gathered)
+    // the cloth's outermost reach per angle over the ring's middle, gaps filled between the angles read; then closed (the
+    // largest within a fold's width, then the least of those): the ring bridges a gather's valley and rests on its crests,
+    // but follows any wider shape (the small of the back); then eased round, never under that
+    const S = o.clothX, R = new Float64Array(NA).fill(-Infinity), H = o.H || 1.75 * u;
+    const take = (x, y, z) => { if (y < lo || y > hi) return; const b = Math.floor(binOf(Math.atan2(z - cz, x - cx))); R[b] = Math.max(R[b], Math.hypot(x - cx, z - cz)); };
+    for (let i = 0; i < S.length; i += 3) take(S[i], S[i + 1], S[i + 2]);
+    // (the cloth's faces read too, not only its points: a coarse cloth bulges between them)
+    if (o.clothT) { const CT = o.clothT, k = 6; for (let t = 0; t < CT.length; t += 3) { const a = CT[t] * 3, b = CT[t + 1] * 3, c = CT[t + 2] * 3;
+      if (Math.max(S[a + 1], S[b + 1], S[c + 1]) < lo || Math.min(S[a + 1], S[b + 1], S[c + 1]) > hi) continue;
+      for (let i = 0; i <= k; i++) for (let j = 0; i + j <= k; j++) { const wa = i / k, wb = j / k, wc = 1 - wa - wb; take(wa * S[a] + wb * S[b] + wc * S[c], wa * S[a + 1] + wb * S[b + 1] + wc * S[c + 1], wa * S[a + 2] + wb * S[b + 2] + wc * S[c + 2]); } } }
+    const got = []; for (let b = 0; b < NA; b++) if (R[b] > -Infinity) got.push(b);
+    if (!got.length) for (let b = 0; b < NA; b++) R[b] = rin[b] - clear;
+    else for (let b = 0; b < NA; b++) if (R[b] === -Infinity) { let l = got[got.length - 1] - NA, h = got[0] + NA; for (const g of got) { if (g < b) l = g; else { h = g; break; } } const t = (b - l) / (h - l); R[b] = R[(l + NA) % NA] * (1 - t) + R[h % NA] * t; }
+    let rm = 0; for (let b = 0; b < NA; b++) rm += R[b] / NA;
+    const hw = BRK === "belttight" ? 0 : Math.max(1, Math.round((0.02 * H / Math.max(rm, 1e-9)) / TAU * NA)), win = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -hw; d <= hw; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; };
+    const crest = win(win(R, Math.max), Math.min);
+    for (let it = 0; it < (o.ease !== undefined ? o.ease : Math.round(hw * hw)); it++) { const c2 = Float64Array.from(crest); for (let b = 0; b < NA; b++) crest[b] = Math.max(crest[b], (c2[(b + NA - 1) % NA] + c2[b] + c2[(b + 1) % NA]) / 3); }
+    // each point keeps its place along the band by length: a whole ring is let out or taken in evenly (its share of the way
+    // round kept), an arc keeps its own length, laid along the new line from its middle (break beltangle: each point keeps its
+    // angle instead, and the band stretches where the new line bends differently)
+    const tgt = Float64Array.from(crest, v => v + clear), wrap = a => ((a + 3 * Math.PI) % TAU) - Math.PI, newAng = new Float64Array(n);
+    let start = 0; if (arc) { const occ = new Uint8Array(NA); for (let i = 0; i < n; i++) if (isRing[i]) occ[Math.floor(binOf(ang[i]))] = 1; let run = 0, bestRun = -1, end = 0;
+      for (let b = 0; b < 2 * NA; b++) { if (!occ[b % NA]) { run++; if (run > bestRun) { bestRun = run; end = b % NA; } } else run = 0; } start = (end + 1) % NA; }
+    const cum = r => { const L = new Float64Array(NA + 1); for (let k = 0; k < NA; k++) { const b = (start + k) % NA, b1 = (b + 1) % NA, a0 = (b + 0.5) / NA * TAU, a1 = a0 + TAU / NA; L[k + 1] = L[k] + Math.hypot(r[b1] * Math.cos(a1) - r[b] * Math.cos(a0), r[b1] * Math.sin(a1) - r[b] * Math.sin(a0)); } return L; };
+    const Ld = cum(rin), Ln = cum(tgt), posOf = a => (binOf(a) - 0.5 - start + 2 * NA) % NA, lenAt = (L, f) => { const k = Math.min(NA - 1, Math.floor(f)), t = f - k; return L[k] + (L[k + 1] - L[k]) * t; };
+    const angAt = (L, len) => { len = Math.max(0, Math.min(L[NA] - 1e-12, len)); let lo2 = 0, hi2 = NA; while (hi2 - lo2 > 1) { const m = (lo2 + hi2) >> 1; if (L[m] <= len) lo2 = m; else hi2 = m; } const t = (len - L[lo2]) / ((L[lo2 + 1] - L[lo2]) || 1e-12); return wrap((start + lo2 + t + 0.5) / NA * TAU - Math.PI); };
+    if (BRK === "beltangle") newAng.set(ang);
+    else if (arc) { let f0 = Infinity, f1 = -Infinity; for (let i = 0; i < n; i++) if (isRing[i]) { const f = posOf(ang[i]); f0 = Math.min(f0, f); f1 = Math.max(f1, f); }
+      const fm = (f0 + f1) / 2, d0 = lenAt(Ld, fm), n0 = lenAt(Ln, fm); for (let i = 0; i < n; i++) newAng[i] = isRing[i] ? angAt(Ln, n0 + lenAt(Ld, posOf(ang[i])) - d0) : ang[i]; }
+    else { const k = Ln[NA] / Ld[NA], shareTo = (sh) => { sh = ((sh % 1) + 1) % 1; return angAt(Ln, sh * Ln[NA]); }; let best = 0, bestE = Infinity; void k;
+      for (let kk = -40; kk <= 40; kk++) { const c = kk / 800; let e = 0; for (let i = 0; i < n; i += 7) if (isRing[i]) e += Math.abs(wrap(shareTo(lenAt(Ld, posOf(ang[i])) / Ld[NA] + c) - ang[i])); if (e < bestE) { bestE = e; best = c; } }
+      for (let i = 0; i < n; i++) newAng[i] = isRing[i] ? shareTo(lenAt(Ld, posOf(ang[i])) / Ld[NA] + best) : ang[i]; }
+    const P = new Float32Array(A);
+    for (let i = 0; i < n; i++) { if (!isRing[i]) continue; const a2 = newAng[i], r = at(tgt, a2) + (rad[i] - at(rin, ang[i]));
+      P[i * 3] = cx + r * Math.cos(a2); P[i * 3 + 1] = A[i * 3 + 1] + dy; P[i * 3 + 2] = cz + r * Math.sin(a2); }
+    // each rider moved whole, as the ring points nearest it moved (best rigid fit of those)
+    for (const vs of riders) { let mx = 0, my = 0, mz = 0; for (const i of vs) { mx += A[i * 3] / vs.length; my += A[i * 3 + 1] / vs.length; mz += A[i * 3 + 2] / vs.length; }
+      const near = []; for (let i = 0; i < n; i++) if (isRing[i]) near.push([Math.hypot(A[i * 3] - mx, A[i * 3 + 1] - my, A[i * 3 + 2] - mz), i]);
+      near.sort((a, b) => a[0] - b[0]); const idx = near.slice(0, 40).map(x => x[1]), m = bestRigid(A, P, idx), Q = m.apply(A);
+      for (const i of vs) for (let c = 0; c < 3; c++) P[i * 3 + c] = Q[i * 3 + c];
+      // (clearing a rider off the cloth under it, by swinging it on where it hangs, is step 7's rider fit)
+ }
+    return { P, ring: nr, riders: riders.length, isRing, c: [cx, cz], arc };
+  }
+
+  // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
+  // step's old fits (fitBelt, fitBoot, gearOutside), so the numbers show today's state; the steps after this replace them
+  // kind by kind. inp: { kind, P, T, rigid, u, cloth: { x, T, belt }, body: { P, field }, side }. Returns { P, report, method }
+  // the rigid seat (the chain's second rung): the piece moved whole along the body's way out under it, so its lowest
+  // neighbourhood sits `clear` above what is under it
+  function rigidSeat(P0, opts) {
+    const u = opts.u || 1, clear = (opts.clear === undefined ? 2 : opts.clear) / 1000 * u, hf = heightField(opts.field, opts.layers || [], u), n = P0.length / 3, st = Math.max(1, Math.floor(n / 3000)), nr = [0, 0, 0], hs = [], d = [0, 0, 0];
+    for (let i = 0; i < n; i += st) { hs.push(hf(P0[i * 3], P0[i * 3 + 1], P0[i * 3 + 2], nr)); d[0] += nr[0]; d[1] += nr[1]; d[2] += nr[2]; }
+    const l = Math.hypot(d[0], d[1], d[2]) || 1, m = clear - quant(hs, 0.02), P = new Float32Array(P0);
+    for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) P[i + c] += m * d[c] / l;
+    return { P };
+  }
+  // what a fit must never do (the chain falls back when it does): more points inside the body or under the layers than as drawn,
+  // a face turned over, stretch past the cap (30% by default), more self-crossings (10 spare), a part split off
+  function worse(m, m0, cap, ring) {
+    const why = [];
+    if (m.inside > m0.inside) why.push(m.inside + " points inside the body (as drawn " + m0.inside + ")");
+    // (a ring is judged by what shows through it, not by points under the cloth: the skirt flaring out under a belt's lower
+    // edge reads as under the cloth there, as it does on a real belt)
+    // (the show-through count on a belt wanders by a fifth between fits that look the same (Tobb's front half: 54, 52, 53 of
+    // about 110 as drawn, ring fit and rigid seat, 1 Dec), so a ring is turned down only past that; ring === "rigid" is a belt
+    // moved whole, judged by the points under the cloth as well, as a rigid seat can leave a belt sunk in the gathers)
+    if (ring && m.show > m0.show + Math.max(5, 0.2 * m0.show)) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
+    if ((!ring || ring === "rigid") && m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
+    // (a ring of a few thousand faces laid round the gathers may turn one or two at a seam: up to 3 more than drawn are let by)
+    if (m.flipped > m0.flipped + (ring ? 3 : 0)) why.push(m.flipped + " faces turned over");
+    if (m.stretchP95 > cap) why.push("stretch " + (100 * m.stretchP95).toFixed(0) + "%");
+    // (a belt's two walls drawn close cross here and there wherever it is laid: a ring is allowed up to twice as many as drawn)
+    if (m.crossings !== undefined && m.crossings > (m0.crossings || 0) + (ring ? Math.max(10, m0.crossings || 0) : 10)) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
+    if (m.parts !== undefined && m.parts !== m0.parts) why.push(m.parts + " parts (as drawn " + m0.parts + ")");
+    return why;
+  }
+  // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. Soft pieces (strap, pelt, other
+  // soft) take the smooth seat, then the chain: kept only if it is not worse than the piece as drawn (break nokeep), else the
+  // rigid seat, else as drawn, with the reason. Belts, boots and rigid gear still take the finish step's old fits (fitBelt,
+  // fitBoot, gearOutside) until steps 6-8 replace them. A refit always starts from the piece as drawn (inp.P, kept with the
+  // piece as q.fit.src), never from where the last fit left it (break refitdrift: from inp.now). inp: { kind, P, T, rigid, u,
+  // cloth: { x, T, belt }, layers: [Float32Array] (lower layers besides the new garment), body: { P, field, H }, now, opts }
+  function fitWorn(inp) {
+    const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}, o = inp.opts || {}; let P, method, fellBack = null;
+    const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P, layers = (c.x ? [c.x] : []).concat(inp.layers || []);
+    let axisOut = null; const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
+    if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
+      const r = fitRing(from, inp.T, { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H }), so = { field: F, layers, u, H: inp.body.H, T: inp.T };
+      if (r.noRing) { P = rigidSeat(inp.P, so).P; method = "rigid seat"; fellBack = "not a ring (no part goes round the waist): moved whole"; }
+      else { P = r.P; method = r.old ? "old fitBelt" : "ring fit";
+        // a ring fit worse than as drawn is not kept (the same chain as a soft piece's)
+        // (judged on the ring alone: the riders are step 7's)
+        const sub = (() => { if (!r.isRing || !r.riders) return null; const map = new Int32Array(r.isRing.length).fill(-1); let k = 0; for (let i = 0; i < map.length; i++) if (r.isRing[i]) map[i] = k++;
+          const T2 = []; for (let t = 0; t < inp.T.length; t += 3) { const a2 = map[inp.T[t]], b2 = map[inp.T[t + 1]], c2 = map[inp.T[t + 2]]; if (a2 >= 0 && b2 >= 0 && c2 >= 0) T2.push(a2, b2, c2); }
+          const pick = Q => { const O = new Float32Array(k * 3); for (let i = 0; i < map.length; i++) if (map[i] >= 0) for (let c = 0; c < 3; c++) O[map[i] * 3 + c] = Q[i * 3 + c]; return O; }; return { T: new Uint32Array(T2), pick }; })();
+        const mr = Q => sub ? measureWorn({ P: sub.pick(Q), src: sub.pick(inp.P), T: sub.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c }) : measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: r.c, noCross: inp.T.length > 60000 });
+        axisOut = r.c;
+        if (!r.old && BRK !== "nokeep" && inp.T) { const m0 = mr(inp.P); let why = worse(mr(P), m0, o.stretchCap || 0.3, true);
+          if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, BRK === "rigidbelow" ? true : "rigid");
+            if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } } }
+    else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < from.length; i += 3) mx += from[i]; P = G.fitBoot(from, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
+    else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
+    else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
+    else {
+      const so = { field: F, layers, u, H: inp.body.H, T: inp.T, clear: o.clear, foot: o.foot || (inp.kind === "strap" ? 0.01 : 0.015), smooth: o.smooth || (inp.kind === "strap" ? 0.015 : 0.025), rounds: o.rounds || 5 };
+      const m0 = measure(inp.P), cap = o.stretchCap || 0.3;
+      P = seatSoft(from, so).P; method = "smooth seat";
+      if (BRK !== "nokeep") { let why = worse(measure(P), m0, cap);
+        if (why.length) { fellBack = "smooth seat: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(measure(P), m0, cap);
+          if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+    }
+    const report = inp.T && !inp.noMeasure ? measure(P) : null;
+    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; }
+    return { P, report, method, fellBack };
+  }
+
+  // rideRigid (fitting plan step 7, path C): a rigid piece (a knife, a hanger, a pouch) hosted by the piece it touched as
+  // drawn takes the best rigid move of the host's points it touched (before and after the host's fit), then swings on where
+  // it hangs (about the level line along the host at that point) until its back rests 1 to 4 mm off the cloth. Never bent.
+  // o: { field, cloth (points), u, clear, far }. Returns { P, host: true, swing (degrees) } or null when it touched nothing
+  // clothField: how far a point is above the cloth along the cloth's own way out (each cloth point's normal, from its faces, turned
+  // to agree with the body's way out there), or above the body, whichever is less. heightField's plane through the nearest cloth
+  // point with the body's normal misreads gear at the side of the body, where the two ways out part; a rigid piece pushed out by
+  // it ran on and on (87 mm on 1 Dec, before the push was capped at 4 mm). The checks read rigid gear with it, apart from the
+  // fit's own heightField, so the two disagreeing shows. Same call shape as heightField: (x, y, z, out) -> height, out = the way out there
+  function clothField(field, X, T, u) {
+    if (!X || !T) return heightField(field, X ? [X] : [], u);
+    const n = X.length / 3, N = new Float32Array(X.length), cs = 0.02 * u, g = new Map(), s = [0, 0, 0, 0];
+    for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [X[b] - X[a], X[b + 1] - X[a + 1], X[b + 2] - X[a + 2]], e2 = [X[c] - X[a], X[c + 1] - X[a + 1], X[c + 2] - X[a + 2]];
+      const cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; for (const v of [a, b, c]) for (let k = 0; k < 3; k++) N[v + k] += cr[k]; }
+    for (let i = 0; i < n; i++) { field.sample(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], s); let l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1;
+      if (isFinite(s[0]) && N[i * 3] * s[1] + N[i * 3 + 1] * s[2] + N[i * 3 + 2] * s[3] < 0) l = -l; for (let k = 0; k < 3; k++) N[i * 3 + k] /= l;
+      const key = Math.floor(X[i * 3] / cs) + "," + Math.floor(X[i * 3 + 1] / cs) + "," + Math.floor(X[i * 3 + 2] / cs); (g.get(key) || g.set(key, []).get(key)).push(i); }
+    return (x, y, z, out) => { field.sample(x, y, z, s); let h = s[0], nx = s[1], ny = s[2], nz = s[3]; if (!isFinite(h)) { h = 1e9; nx = 0; ny = 0; nz = 0; }
+      const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let bd = Infinity, bi = -1;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (X[i * 3] - x) ** 2 + (X[i * 3 + 1] - y) ** 2 + (X[i * 3 + 2] - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+      if (bi >= 0) { const hl = (x - X[bi * 3]) * N[bi * 3] + (y - X[bi * 3 + 1]) * N[bi * 3 + 1] + (z - X[bi * 3 + 2]) * N[bi * 3 + 2]; if (hl < h) { h = hl; nx = N[bi * 3]; ny = N[bi * 3 + 1]; nz = N[bi * 3 + 2]; } }
+      if (out) { out[0] = nx; out[1] = ny; out[2] = nz; } return h; };
+  }
+  function riderHeights(P, hf, st) { let mn = Infinity; const nrm = [0, 0, 0], at = [0, 0, 0], n = P.length / 3; let lowI = 0;
+    for (let i = 0; i < n; i += st) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); if (h < mn) { mn = h; lowI = i; at[0] = nrm[0]; at[1] = nrm[1]; at[2] = nrm[2]; } } return { min: mn, n: at, low: lowI }; }
+  function rideRigid(P0, hostSrc, hostNow, o) {
+    const u = o.u || 1, n = P0.length / 3, R = 0.015 * u, cs = R, g = new Map();
+    for (let i = 0; i < n; i++) { const k = Math.floor(P0[i * 3] / cs) + "," + Math.floor(P0[i * 3 + 1] / cs) + "," + Math.floor(P0[i * 3 + 2] / cs); if (!g.has(k)) g.set(k, []); g.get(k).push(i); }
+    const touch = [];
+    for (let j = 0; j < hostSrc.length / 3; j++) { const x = hostSrc[j * 3], y = hostSrc[j * 3 + 1], z = hostSrc[j * 3 + 2], gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let hit = false;
+      for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) for (let dz = -1; dz <= 1 && !hit; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) if (Math.hypot(P0[i * 3] - x, P0[i * 3 + 1] - y, P0[i * 3 + 2] - z) < R) { hit = true; break; }
+      if (hit) touch.push(j); }
+    // (counted from the rider's side too: a hanger drawn as a few corners touches a knife at only those corners, while many of
+    // the knife's points touch the hanger; a rider is hosted with 3 or more contacts either way)
+    let near = 0; { const hg = new Map(); for (let j = 0; j < hostSrc.length / 3; j++) { const k = Math.floor(hostSrc[j * 3] / cs) + "," + Math.floor(hostSrc[j * 3 + 1] / cs) + "," + Math.floor(hostSrc[j * 3 + 2] / cs); if (!hg.has(k)) hg.set(k, []); hg.get(k).push(j); }
+      for (let i = 0; i < n; i++) { const x = P0[i * 3], y = P0[i * 3 + 1], z = P0[i * 3 + 2], gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let hit = false;
+        for (let dx = -1; dx <= 1 && !hit; dx++) for (let dy = -1; dy <= 1 && !hit; dy++) for (let dz = -1; dz <= 1 && !hit; dz++) for (const j of hg.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) if (Math.hypot(hostSrc[j * 3] - x, hostSrc[j * 3 + 1] - y, hostSrc[j * 3 + 2] - z) < R) { hit = true; break; }
+        if (hit) near++; } }
+    const contacts = touch.length + near;
+    if (!touch.length || contacts < 3) return null;
+    // (the move is read from the host around the contact: its 40 nearest points as drawn, so a few corners still give a steady fit)
+    const cc = [0, 0, 0]; for (const j of touch) for (let c = 0; c < 3; c++) cc[c] += hostSrc[j * 3 + c] / touch.length;
+    let pool = touch; if (touch.length < 40) { const nh = hostSrc.length / 3, dd = new Float64Array(nh), id = []; for (let j = 0; j < nh; j++) { dd[j] = Math.hypot(hostSrc[j * 3] - cc[0], hostSrc[j * 3 + 1] - cc[1], hostSrc[j * 3 + 2] - cc[2]); id.push(j); }
+      id.sort((a, b) => dd[a] - dd[b]); pool = id.slice(0, Math.min(40, nh)); }
+    const m = bestRigid(hostSrc, hostNow, pool); let P = m.apply(P0);
+    // (a rider lying in or along its host, touching it over a third of its points or more (a knife in its sheath), is carried as
+    // its host moves and never swung or pushed on its own)
+    if (near >= n / 3 && o.field && BRK !== "rigidbend") return { P, host: true, swing: 0, slide: 0, touch: contacts, carried: true };
+    if (!o.field || BRK === "rigidbend") return { P: BRK === "rigidbend" && o.cloth ? GC().gearOutside(P, o.cloth, o.clothT, o.field, false, u) : P, host: true, swing: 0, touch: contacts };
+    // where it hangs: the middle of the host points it touched, now; the swing turns about the level line through it that runs
+    // along the host (across the body's way out there)
+    const pv = [0, 0, 0]; for (const j of touch) for (let c = 0; c < 3; c++) pv[c] += hostNow[j * 3 + c] / touch.length;
+    const hf = heightField(o.field, o.cloth ? [o.cloth] : [], u), nrm = [0, 0, 0]; hf(pv[0], pv[1], pv[2], nrm);
+    let ax = [nrm[2], 0, -nrm[0]]; const al = Math.hypot(ax[0], ax[2]) || 1; ax = [ax[0] / al, 0, ax[2] / al];
+    const turn = (Q, th) => { const c = Math.cos(th), s2 = Math.sin(th), O = new Float32Array(Q.length);
+      for (let i = 0; i < Q.length; i += 3) { const v = [Q[i] - pv[0], Q[i + 1] - pv[1], Q[i + 2] - pv[2]], d = ax[0] * v[0] + ax[1] * v[1] + ax[2] * v[2], cr = [ax[1] * v[2] - ax[2] * v[1], ax[2] * v[0] - ax[0] * v[2], ax[0] * v[1] - ax[1] * v[0]];
+        for (let k = 0; k < 3; k++) O[i + k] = pv[k] + v[k] * c + cr[k] * s2 + ax[k] * d * (1 - c); } return O; };
+    // how it rests: its back may press into the cloth up to 3 mm (cloth is soft and gives under a knife; a rigid piece swung until
+    // nothing of it touched the skirt stood out 42 degrees like a wing on Tobb, 1 Dec), swinging at most 15 degrees and pushed out at
+    // most 4 mm; what is still deeper after that is reported as pressing the cloth (break wideswing: up to 45 degrees, no press)
+    const wide = BRK === "wideswing", st = Math.max(1, Math.floor(n / 2000)), lo = wide ? 0.001 * u : -0.003 * u, hi = 0.004 * u, maxK = wide ? 90 : 30, maxSlide = wide ? Infinity : 0.004 * u, h0 = riderHeights(P, hf, st).min;
+    if (h0 >= lo && h0 <= hi) return { P, host: true, swing: 0, slide: 0, press: 0, touch: contacts };
+    // every swing within the limit, each with the slide out along the cloth's way out that its lowest point would still need:
+    // the least slide wins, then the least swing
+    let best = null;
+    for (let k = 0; k <= maxK; k++) for (const sg of (k ? [1, -1] : [1])) { const th = sg * k * 0.5 * Math.PI / 180, Q = th ? turn(P, th) : P, hh = riderHeights(Q, hf, st), slide = Math.max(0, lo - hh.min);
+      if (hh.min > hi) continue;
+      if (!best || slide < best.slide - 1e-6 * u) best = { Q, th, slide }; }
+    if (!best) return { P, host: true, swing: 0, slide: 0, press: 0, touch: contacts };
+    let Q = best.Q, slid = 0; if (best.slide > 0) { Q = new Float32Array(Q); let need = Math.min(best.slide, maxSlide); const nn = [nrm[0], nrm[1], nrm[2]];
+      // (along the cloth's way out where it hangs, one steady direction, in a few rounds until its lowest point is clear or the
+      // slide is spent: the way out at the lowest point swings about at the side of the body)
+      for (let it = 0; it < 6 && need > 1e-5 * u; it++) { for (let i = 0; i < Q.length; i += 3) for (let c = 0; c < 3; c++) Q[i + c] += need * nn[c]; slid += need; const hh = riderHeights(Q, hf, st); need = Math.min(Math.max(0, lo + 0.0002 * u - hh.min), maxSlide - slid); } }
+    const press = Math.max(0, -riderHeights(Q, hf, st).min);
+    return { P: Q, host: true, swing: best.th * 180 / Math.PI, slide: slid, press, touch: contacts };
+  }
+  // fitRigid: rigid gear hosted by nothing: moved whole just clear of what is under it when it is in it; a bag hanging beside
+  // the skirt (clear of it already) is left where it was drawn (break gearfar: laid on the cloth whatever)
+  function fitRigid(P0, o) {
+    const u = o.u || 1, hf = heightField(o.field, o.cloth ? [o.cloth] : [], u), st = Math.max(1, Math.floor(P0.length / 3 / 3000)), h = riderHeights(P0, hf, st), clear = 0.002 * u;
+    if (h.min >= clear && BRK !== "gearfar") return { P: new Float32Array(P0), moved: 0 };
+    const m = clear - h.min, P = new Float32Array(P0); for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) P[i + c] += m * h.n[c]; return { P, moved: m };
+  }
+  // fitBatch: every worn piece in the order they rest on each other (boots, belts, straps, pelts and soft pieces, then the
+  // rigid gear, each riding what it touched as drawn once that is fitted: a sheath, then the knife in it). items: [{ kind, P,
+  // T, rigid }]; ctx: { u, body: { P, T, field, H }, cloth: { x, T, belt } }. Returns { P: [], reports: [] } in items' order
+  function fitBatch(items, ctx, say) {
+    const u = ctx.u || 1, c = ctx.cloth || {}, out = { P: new Array(items.length), reports: new Array(items.length) }, rank = { footwear: 0, belt: 1, strap: 2, pelt: 3, soft: 3, none: 5, gear: 9 };
+    const order = items.map((q, k) => k).sort((a, b) => (rank[items[a].kind] || 4) - (rank[items[b].kind] || 4) || a - b), done = [];
+    const one = k => { const q = items[k], r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: c, body: ctx.body }); out.P[k] = r.P; out.reports[k] = r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }; done.push(k); };
+    // (a piece fitted before and not fitted now comes as { P: as drawn, fixed: where it is }: a host only)
+    for (const k of order) if (items[k].fixed) { out.P[k] = items[k].fixed; out.reports[k] = null; done.push(k); }
+    const todo = order.filter(k => !items[k].fixed);
+    let i = 0; for (; i < todo.length && items[todo[i]].kind !== "gear"; i++) { if (say) say(i, items.length); one(todo[i]); }
+    let pend = todo.slice(i);
+    while (pend.length) { let moved = false;
+      for (const k of pend.slice()) { const q = items[k]; let r = null;
+        // (the host: of the pieces already fitted, the one it touched most as drawn)
+        if (BRK !== "noride") for (const h of done) { if (items[h].kind === "none") continue; const t = rideRigid(q.P, items[h].P, out.P[h], { field: ctx.body.field, cloth: c.x || null, clothT: c.T, u }); if (t && (!r || t.touch > r.touch)) { r = t; r.hostIdx = h; } }
+        if (!r) continue;
+        out.P[k] = r.P; const m = q.T ? measureWorn({ P: r.P, src: q.P, T: q.T, u, field: ctx.body.field, under: [ctx.body.P].concat(c.x ? [c.x] : []), layers: c.x ? [c.x] : [], noCross: q.T.length > 60000 }) : { };
+        delete m.showCells; m.method = "rides " + (items[r.hostIdx].name || "piece " + (r.hostIdx + 1)) + (r.swing ? ", swung " + r.swing.toFixed(1) + "°" : "") + (r.slide > 0.0005 * u ? ", pushed out " + (1000 * r.slide / u).toFixed(1) + " mm (drawn deeper than it can hang)" : "") + (r.press > 0.0005 * u ? ", presses the cloth " + (1000 * r.press / u).toFixed(1) + " mm" : ""); m.kind = "gear"; m.host = r.hostIdx; out.reports[k] = m;
+        done.push(k); pend = pend.filter(x => x !== k); moved = true; }
+      if (!moved) { for (const k of pend) { const q = items[k], r = fitRigid(q.P, { field: ctx.body.field, cloth: c.x || null, clothT: c.T, u }); out.P[k] = r.P;
+          const m = q.T ? measureWorn({ P: r.P, src: q.P, T: q.T, u, field: ctx.body.field, under: [ctx.body.P].concat(c.x ? [c.x] : []), layers: c.x ? [c.x] : [], noCross: q.T.length > 60000 }) : {};
+          delete m.showCells; m.method = r.moved ? "moved whole, clear of the cloth" : "left where drawn (clear already)"; m.kind = "gear"; out.reports[k] = m; done.push(k); } pend = []; } }
+    return out;
+  }
+
+  // the page's Fit accessories run: every piece fitted from the place it was drawn in, in one go (the body's field built once).
+  // inp: { D (the drape core), u, body: { P, T }, cloth: { x, T, belt } or null, pieces: [{ kind, P, T, rigid }], onStep }
+  function fitPieces(inp) {
+    const u = inp.u || 1, say = inp.onStep || (() => {}), B = inp.body, F = new inp.D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
+    let lo = Infinity, hi = -Infinity; for (let i = 1; i < B.P.length; i += 3) { lo = Math.min(lo, B.P[i]); hi = Math.max(hi, B.P[i]); }
+    return fitBatch(inp.pieces, { u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, T: B.T, field: F, H: hi - lo } },
+      (k, n) => say("Fitting piece " + (k + 1) + " of " + n, (k + 0.5) / n));
+  }
+
+  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
+  api.source = "(" + fitCoreSource.toString() + ")(self);";
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
+})(typeof self !== "undefined" ? self : this);

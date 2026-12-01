@@ -1321,7 +1321,7 @@
     const el = $("pieces"); el.innerHTML = "";
     for (const p of S.pieces) {
       const row = document.createElement("div"); row.className = "pc" + (S.sel === p ? " current" : "");
-      const st = p === S.live ? "Moving" : p.role === "cloth" ? "Still" : p.role === "solid" ? "Never bends" : p.role === "body" ? "Everything rests on it" : "Not shown";
+      const st = p === S.live ? "Moving" : p.role === "cloth" ? "Still" : p.fit && p.role === "solid" ? "Fitted (" + (FitCore.KIND_TEXT[p.fit.kind] || p.fit.kind).toLowerCase() + ")" : p.role === "solid" ? "Never bends" : p.role === "body" ? "Everything rests on it" : "Not shown";
       row.innerHTML = '<span class="state' + (p === S.live ? " live" : "") + '"></span><span class="nm"><b></b><span></span></span>';
       row.querySelector("b").textContent = p.name; row.querySelector(".nm span").textContent = st;
       const sel = document.createElement("select"); sel.setAttribute("aria-label", "What " + p.name + " is");
@@ -1360,6 +1360,9 @@
     const solid = p && p.role === "solid";
     $("clothOpts").hidden = !!solid; $("solidOpts").hidden = !solid; $("clearPins").hidden = !!solid;
     if (!p) return;
+    { const show = p.role !== "body" && !p.garment, ks = $("fitKind"); $("kindRow").hidden = !show;
+      if (show) { ks.options[0].textContent = "Automatic: " + FitCore.KIND_TEXT[FitCore.kindByName(p.name) || pieceGuess(p).kind].toLowerCase(); ks.value = p.opts.kind || ""; $("kindHow").textContent = kindHow(p);
+        $("fitWorn").textContent = p.fit ? "Fit again (from as drawn)" : "Fit onto the body"; $("fitWorn").disabled = pieceKind(p) === "none"; $("fitNote").textContent = p.fit ? "Fitted: " + fitLine(p.fit.report) + "." : ""; } }
     const L = layered(), li = L.indexOf(p);
     $("layerNum").textContent = li >= 0 ? li + 1 : "–"; $("layerOf").textContent = L.length;
     $("layerIn").disabled = li <= 0; $("layerOut").disabled = li < 0 || li >= L.length - 1;
@@ -1528,7 +1531,26 @@
      sits. A new garment of two flat panels is cut to those numbers and this body, sewn at the shoulders and sides, hung with
      real cloth and its belt drawn in, and it takes the cut's place. The type (two shoulders or one) is set once and kept with
      the cut, so a two-strap dress never comes out as a one-shoulder toga; "Fitted" draws it toward the body. */
-  const GARMENT_BELTS = /belt|sash|girdle|cinch/i;
+  // what each accessory is (fitting plan step 3): the kind set in the piece card, else by its name, else guessed from its
+  // shape and where it sits on the body (shown, never silent); nothing on a figure depends on renaming its pieces
+  function bodyMarks() {
+    const body = S.pieces.find(q => q.role === "body"), F = bodyField(); if (!body || !F) return null;
+    if (S.marks && S.marksFor === body.id) return S.marks;
+    const sf = bodySurf(body); try { S.marks = { L: GarmentCore.bodyLandmarks(F, S.unit, sf.P), P: sf.P }; } catch (e) { S.marks = null; } S.marksFor = body.id; return S.marks;
+  }
+  function pieceGuess(q) {
+    const key = (S.marksFor || "") + ":" + (q.solidVersion || 0) + ":" + (q.aside ? 1 : 0);
+    if (q.kindGuess && q.kindGuessKey === key) return q.kindGuess;
+    const M = bodyMarks(); if (!M) return { kind: "soft", why: "no body" };
+    q.mesh.updateMatrixWorld(); const P = q.cloth && q.role === "cloth" ? new Float32Array(q.cloth.x) : worldPositions(q);
+    q.kindGuess = FitCore.guessKind(P, M.L, M.P, S.unit); q.kindGuessKey = key; return q.kindGuess;
+  }
+  function pieceKind(q) {
+    if (!q || q.role === "body") return null;
+    if (q.opts.kind && FitCore.KINDS.includes(q.opts.kind)) return q.opts.kind;
+    return FitCore.kindByName(q.name) || pieceGuess(q).kind;
+  }
+  function kindHow(q) { return q.opts.kind ? "set by you" : FitCore.kindByName(q.name) ? "by its name" : "guessed: " + pieceGuess(q).why; }
   function garmentInput(p) {
     const body = S.pieces.find(q => q.role === "body"); if (!body) return null;
     const toWorld = (A, m) => { const W = new Float32Array(A), v = new THREE.Vector3(); for (let i = 0; i < W.length; i += 3) { v.fromArray(W, i).applyMatrix4(m); v.toArray(W, i); } return W; };
@@ -1536,16 +1558,19 @@
       return toWorld(q.mesh.geometry.attributes.position.array, q.aside ? q.mesh.parent.matrixWorld : q.mesh.matrixWorld); };
     const sf = bodySurf(body), o = p.opts;
     return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: ptsOf(p),
-      extras: S.pieces.filter(q => q !== p && q.role !== "body" && GARMENT_BELTS.test(q.name)).map(ptsOf),
+      extras: S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && pieceKind(q) === "belt").map(ptsOf),
+      // every other worn piece (a pelt, a strap, a cape): a shoulder bare in the cut but under a wide one is read as covered, not sure
+      ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && q.name !== pn && pieceKind(q) !== "belt" && pieceKind(q) !== "none");
+        return { covers: cv.map(ptsOf), coverNames: cv.map(q => q.name) }; })(),
       shoulders: o.gType || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) };
   }
   // Stage 6, on by default: the paint carried from the painted garment kept with the cut (Paint from), the belts drawn tight
   // onto the new garment, the boots onto the legs and the rest of the gear kept outside it
-  const GARMENT_BOOTS = /boot|shoe|sandal/i;
   function finishParts(p) {
     const pn = garmentPaintName(p), others = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && q.name !== pn);
-    return { belts: others.filter(q => GARMENT_BELTS.test(q.name)), boots: others.filter(q => GARMENT_BOOTS.test(q.name) && !GARMENT_BELTS.test(q.name)),
-      gear: others.filter(q => !GARMENT_BELTS.test(q.name) && !GARMENT_BOOTS.test(q.name) && !q.garment) };
+    const k = q => pieceKind(q);
+    return { belts: others.filter(q => k(q) === "belt"), boots: others.filter(q => k(q) === "footwear"),
+      gear: others.filter(q => !["belt", "footwear", "none"].includes(k(q)) && !q.garment) };
   }
   function hasPicture(q) { return (Array.isArray(q.mesh.material) ? q.mesh.material : [q.mesh.material]).some(m => m && m.map && m.map.image); }
   // the piece whose paint the new garment wears: the one chosen in Paint from; left unset, the cut's own paint when it has one
@@ -1567,8 +1592,9 @@
       if (im && g.attributes.uv) { const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.drawImage(im, 0, 0);
         const d = cx.getImageData(0, 0, cv.width, cv.height); const flip = m.map.flipY, UV = new Float32Array(g.attributes.uv.array); if (flip) for (let i = 1; i < UV.length; i += 2) UV[i] = 1 - UV[i];
         paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } }; } }
-    const gearRigid = q => q.role === "solid" && /knife|bag|pouch|herb|buckle|bead|horn|cup|axe|tool/i.test(q.name);
-    return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(ptsOf), boots: fp.boots.map(ptsOf), gear: fp.gear.map(q => ({ P: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q) })) };
+    const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
+    return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
+      gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
   }
   // the garment is made on a core of its own (a worker started from the two cores' own text, so it also works when the tool
   // is opened from disk, the way MeshShears finds pieces): the page stays live, a bar shows the step and the time left, and
@@ -1577,25 +1603,27 @@
     self.onmessage = e => {
       let last = 0; const inp = Object.assign({ D: self.DrapeCore }, e.data);
       inp.onStep = (text, frac) => { const t = Date.now(); if (t - last > 250 || frac >= 0.88) { last = t; self.postMessage({ step: text, frac }); } };
-      try { const r = self.GarmentCore.makeAndFinish(inp), g = r.g, tr = [g.x.buffer, g.T.buffer, g.uv.buffer, g.side.buffer];
+      if (inp.fitOnly) { try { const f = self.FitCore.fitPieces(inp); self.postMessage({ done: f }, [...new Set(f.P.map(a => a.buffer))]); } catch (err) { self.postMessage({ error: String(err && err.message || err) }); } return; }
+      try { const r = self.GarmentCore.makeAndFinish(inp); if (r.read) { self.postMessage({ done: r }); return; } const g = r.g, tr = [g.x.buffer, g.T.buffer, g.uv.buffer, g.side.buffer];
         if (r.fin) { tr.push(r.fin.pack.P.buffer, r.fin.pack.T.buffer, r.fin.pack.U.buffer); if (r.fin.picture) tr.push(r.fin.picture.data.buffer); }
         self.postMessage({ done: r }, tr); }
       catch (err) { self.postMessage({ error: String(err && err.message || err) }); }
     };
   }
   function runGarment(inp, onStep) {
-    const viaWorker = !S.noGarmentWorker && typeof Worker !== "undefined" && DrapeCore.source && GarmentCore.source;
+    const viaWorker = !S.noGarmentWorker && typeof Worker !== "undefined" && DrapeCore.source && GarmentCore.source && FitCore.source;
     if (viaWorker) return new Promise((res, rej) => { let w;
-      try { const url = URL.createObjectURL(new Blob([DrapeCore.source + "\n" + GarmentCore.source + "\n(" + garmentWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); }
+      try { const url = URL.createObjectURL(new Blob([DrapeCore.source + "\n" + GarmentCore.source + "\n" + FitCore.source + "\n(" + garmentWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); }
       catch (e) { w = null; }
-      if (!w) { setTimeout(() => { try { res(GarmentCore.makeAndFinish(Object.assign({ D }, inp))); } catch (e) { rej(e); } }, 30); return; }
+      if (!w) { setTimeout(() => { try { res(coreRun(Object.assign({ D }, inp))); } catch (e) { rej(e); } }, 30); return; }
       S.garmentStop = () => { w.terminate(); S.garmentStop = null; rej(new Error("stopped")); };
       w.onmessage = e => { const d = e.data || {}; if (d.step !== undefined) { if (onStep) onStep(d.step, d.frac); return; }
         w.terminate(); S.garmentStop = null; if (d.error) rej(new Error(d.error)); else res(d.done); };
       w.onerror = e => { e.preventDefault && e.preventDefault(); w.terminate(); S.garmentStop = null; rej(new Error(e.message || "the garment maker stopped")); };
       w.postMessage(inp); });
-    return new Promise((res, rej) => setTimeout(() => { try { res(GarmentCore.makeAndFinish(Object.assign({ D, onStep }, inp))); } catch (e) { rej(e); } }, 30));
+    return new Promise((res, rej) => setTimeout(() => { try { res(coreRun(Object.assign({ D, onStep }, inp))); } catch (e) { rej(e); } }, 30));
   }
+  function coreRun(inp) { return inp.fitOnly ? FitCore.fitPieces(inp) : GarmentCore.makeAndFinish(inp); }
   function fmtLeft(ms) { const m = Math.round(ms / 60000); return m < 1 ? "under a minute left" : m === 1 ? "about a minute left" : "about " + m + " minutes left"; }
   function makingNote(text, frac) { $("makingText").textContent = text; $("makingBar").style.width = Math.round(100 * Math.max(0, Math.min(1, frac || 0))) + "%"; }
   // the cut's own overall colour (its picture averaged), for the new garment until its paint is carried (Stage 6)
@@ -1632,6 +1660,25 @@
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
     S.garmentBusy = true; $("making").hidden = false; $("newGarment").disabled = true; makingNote("Making a new " + p.name + ": starting…", 0);
     try {
+      // the type is confirmed once and kept with the cut: until it is, the cut is read on its own and the card asks before
+      // anything is hung (a shoulder under a pelt reads "not sure"; Tobb's tunic came out a toga). Flag S.noTypeCard skips it
+      // a labelled cut (its MeshShears label) picks its pattern with no card; a label with no pattern yet says so
+      const lab = p.opts.gTypeConfirmed ? null : FitCore.garmentByName(p.name);
+      if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses and togas), so nothing was made.", 4000); return null; }
+      if (lab) { p.opts.gType = lab.shoulders; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "label"; inp.shoulders = lab.shoulders; if (S.sel === p) $("gType").value = lab.shoulders; markDirty(); }
+      if (!p.opts.gTypeConfirmed && !S.noTypeCard) {
+        makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
+        const rd = (await runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; S.lastTypeRead = { secs: +((performance.now() - tr) / 1000).toFixed(1), type: rd.type, notes: rd.notes };
+        $("making").hidden = true;
+        const pick = await typeCard(p, rd); if (!pick) { toast("Nothing was made. The " + p.name + " is as it was.", 2500); return null; }
+        if (!S.pieces.includes(p)) return null;
+        p.opts.gType = pick; p.opts.gTypeConfirmed = true; inp.shoulders = pick; if (S.sel === p) $("gType").value = pick; markDirty();
+        $("making").hidden = false; makingNote("Making a new " + p.name + ": starting…", 0);
+      }
+      // unlabelled accessories are asked about once (their guess picked), labelled ones never (flag S.noKindCard skips it)
+      const unl = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment && !q.opts.kind && !FitCore.kindByName(q.name) && !FitCore.garmentByName(q.name) && q.name !== garmentPaintName(p));
+      if (unl.length && !S.noKindCard) { $("making").hidden = true; const ks = await kindCard(unl); if (!ks) { toast("Nothing was made. Pick what each piece is, or set it to Leave alone.", 3000); return null; }
+        pushUndo("Kinds of " + unl.length + " pieces"); unl.forEach((q, i) => { q.opts.kind = ks[i]; }); markDirty(); $("making").hidden = false; Object.assign(inp, garmentInput(p)); }
       const color = cutColour(p), t0 = performance.now(), name = p.name;
       const rr = await runGarment(inp, (text, frac) => { const el = performance.now() - t0; S.garmentStep = { text, frac };
         makingNote("New " + name + ": " + text + (frac > 0.04 ? ", " + fmtLeft(el * (1 - frac) / frac) : "") + ". You can keep working.", frac); });
@@ -1646,10 +1693,11 @@
       else setPieceGeometry(p, { P, UV: r.uv, T: r.T, groups: [[0, r.T.length, 0]] });
       // the type is kept with the cut from now on (read once if it was left to the cut)
       if (!p.opts.gType) p.opts.gType = r.type.shoulders;
-      p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
-        painted: !!(fin && fin.picture), paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
+      p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, sure: r.type.sure !== false, readNotes: (r.report && r.report.readNotes) || [], fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
+        fitReports: fin && fin.reports ? fin.reports : [], belt: r.belt || null, painted: !!(fin && fin.picture), paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
       garmentLook(p, fin && fin.picture);
-      if (fin) { const fp = finishParts(p); [[fp.belts, fin.belts], [fp.boots, fin.boots], [fp.gear, fin.gear]].forEach(([qs, Ws]) => qs.forEach((q, k) => { if (Ws[k]) { placeWorn(q, Ws[k]); p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
+      if (fin) { const fp = finishParts(p), fi = inp.finish; let ri = 0; [[fp.belts, fin.belts, fi.belts], [fp.boots, fin.boots, fi.boots], [fp.gear, fin.gear, fi.gear.map(x => x.P)]].forEach(([qs, Ws, Src]) => qs.forEach((q, k) => { const rep = Ws[k] ? p.garment.fitReports[ri] : null; if (rep) { rep.piece = q.name; ri++; }
+          if (Ws[k]) { const kind = pieceKind(q), rigid = Ws === fin.gear ? !!fi.gear[k].rigid : false; placeWorn(q, Ws[k]); q.fit = { kind, rigid, src: Src[k], method: rep ? rep.method : null, report: rep || null }; p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
         const pn = p.garment.paintFrom, src = pn && pn !== p.name ? S.pieces.find(q => q.name === pn) : null; if (src && !S.keepPaintSource) src.role = "hidden"; }
       if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p); writeMesh(p, true);
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty();
@@ -1660,8 +1708,81 @@
     finally { S.garmentBusy = false; S.garmentStop = null; $("making").hidden = true; $("newGarment").disabled = false; }
   }
   $("newGarment").addEventListener("click", () => newGarment(S.sel));
+  // Fit accessories (fitting plan step 5): the picked piece, or every worn accessory, fitted onto the body and the new garment
+  // on a core of its own, each from the place it was drawn in (a refit never drifts); one Ctrl+Z undoes the run. A soft piece
+  // (pelt, strap, other soft) gets the smooth seat, falling back to the rigid seat or to as drawn when the seat would be worse
+  const FIT_KINDS = ["belt", "footwear", "strap", "pelt", "gear", "soft"];
+  function fitTargets(p) {
+    const ok = q => q && q.role !== "body" && q.role !== "hidden" && !q.garment && FIT_KINDS.includes(pieceKind(q));
+    if (p) return ok(p) ? [p] : [];
+    return S.pieces.filter(q => ok(q) && !q.aside && (q.role === "solid" || q.fit));
+  }
+  async function fitAccessories(p) {
+    const body = S.pieces.find(q => q.role === "body"); if (!body) { toast("Fitting is onto a body: open the body too.", 3000); return null; }
+    if (S.garmentBusy) { toast("A garment or a fit is being made already.", 2000); return null; }
+    const list = fitTargets(p); if (!list.length) { toast(p ? p.name + " is not an accessory (set What it is first)." : "There is nothing worn to fit.", 3000); return null; }
+    const toWorld = (A, m) => { const W = new Float32Array(A), v = new THREE.Vector3(); for (let i = 0; i < W.length; i += 3) { v.fromArray(W, i).applyMatrix4(m); v.toArray(W, i); } return W; };
+    const ptsOf = q => { q.mesh.updateMatrixWorld(); if (q.cloth && q.role === "cloth") return new Float32Array(q.mesh.geometry.attributes.position.array); return toWorld(q.mesh.geometry.attributes.position.array, q.aside ? q.mesh.parent.matrixWorld : q.mesh.matrixWorld); };
+    const sf = bodySurf(body), gp = S.pieces.find(q => q.garment && q.role === "cloth");
+    const pieces = list.map(q => ({ name: q.name, kind: pieceKind(q), P: q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q), T: new Uint32Array(q.mesh.geometry.index ? q.mesh.geometry.index.array : []), rigid: q.fit ? q.fit.rigid : pieceKind(q) === "gear" }));
+    const src = pieces.map(x => new Float32Array(x.P));
+    // (pieces fitted before and not fitted now ride along as hosts only: a knife fitted alone still hangs from its fitted belt)
+    for (const q of S.pieces) if (q.fit && !list.includes(q) && q.role !== "hidden") pieces.push({ name: q.name, kind: q.fit.kind, P: new Float32Array(q.fit.src), fixed: ptsOf(q), T: new Uint32Array(0) });
+    const inp = { fitOnly: true, u: S.unit, body: { P: sf.P, T: sf.T }, cloth: gp ? { x: ptsOf(gp), T: new Uint32Array(gp.mesh.geometry.index.array), belt: gp.garment.belt || null } : null, pieces };
+    S.garmentBusy = true; $("making").hidden = false; makingNote("Fitting " + (list.length === 1 ? list[0].name : list.length + " pieces") + "…", 0); const t0 = performance.now();
+    try {
+      const r = await runGarment(inp, (text, frac) => makingNote(text + ". You can keep working.", frac));
+      const alive = list.filter(q => S.pieces.includes(q)); if (!alive.length) return null;
+      if (!S.noFitUndo) pushUndo("Fit " + (list.length === 1 ? list[0].name : list.length + " pieces"));
+      list.forEach((q, k) => { if (!S.pieces.includes(q)) return; const rep = r.reports[k] || {}; rep.piece = q.name;
+        placeWorn(q, r.P[k]); q.fit = { kind: pieces[k].kind, rigid: pieces[k].rigid, src: src[k], method: rep.method || null, report: rep }; });
+      S.lastFit = { secs: +((performance.now() - t0) / 1000).toFixed(1), reports: r.reports };
+      S.colDirty = true; afterPiecesChanged(false); refreshPieceCard(); markDirty();
+      const one = list.length === 1 ? r.reports[0] : null;
+      toast(one ? "Fitted " + list[0].name + ": " + fitLine(one) + ". Ctrl+Z undoes it." : "Fitted " + list.length + " pieces (" + list.map((q, k) => q.name + ": " + (r.reports[k] && r.reports[k].method || "?")).join(", ") + "). Ctrl+Z undoes them all.", 6000);
+      return r.reports;
+    } catch (e) { toast(e.message === "stopped" ? "Stopped. Nothing was moved." : "The fit could not be made: " + e.message, 5000); return null; }
+    finally { S.garmentBusy = false; S.garmentStop = null; $("making").hidden = true; }
+  }
+  // the numbers a fit is judged by, in words
+  function fitLine(m) {
+    if (!m || m.inside === undefined) return (m && m.method) || "fitted";
+    const mm = v => (+v).toFixed(1) + " mm", pc = v => (100 * v).toFixed(0) + "%";
+    return m.method + (m.fellBack ? " (" + m.fellBack + ")" : "") + ", " + m.inside + " points inside the body, " + m.show + " spots showing through" + (m.gapP50 !== undefined ? ", gap " + mm(m.gapP50) : "") + ", stretch " + pc(m.stretchP95) + (m.pairs ? ", walls changed " + pc(m.thickP95) : "") + (m.flipped ? ", " + m.flipped + " faces turned over" : "");
+  }
+  $("fitWorn").addEventListener("click", () => fitAccessories(S.sel));
+  $("fitAll").addEventListener("click", () => fitAccessories(null));
   $("makingStop").addEventListener("click", () => { if (S.garmentStop) { makingNote("Stopping…", 0); S.garmentStop(); } });
-  $("gType").addEventListener("change", () => { if (S.sel) { S.sel.opts.gType = $("gType").value || null; markDirty(); } });
+  $("fitKind").addEventListener("change", () => { const p = S.sel; if (!p) return; pushUndo("Kind of " + p.name); p.opts.kind = $("fitKind").value || null; refreshPieceCard(); markDirty(); });
+  $("gType").addEventListener("change", () => { if (S.sel) { S.sel.opts.gType = $("gType").value || null; S.sel.opts.gTypeConfirmed = !!S.sel.opts.gType; markDirty(); } });
+  // the kinds card: one row per unlabelled piece, its guess picked; resolves the kinds in order, or null on Cancel
+  function kindCard(list) {
+    return new Promise(res => {
+      const box = $("kindCard"), rows = $("kindCardRows"); rows.innerHTML = "";
+      const sels = list.map(q => { const r = document.createElement("div"); r.className = "row"; const l = document.createElement("span"); l.className = "grow"; l.textContent = q.name;
+        const sel = document.createElement("select"); sel.setAttribute("aria-label", "What " + q.name + " is"); for (const k of FitCore.KINDS) { const o = document.createElement("option"); o.value = k; o.textContent = FitCore.KIND_TEXT[k]; sel.appendChild(o); }
+        const g = pieceGuess(q); sel.value = g.kind; sel.title = "Guessed: " + g.why; r.append(l, sel); rows.appendChild(r); return sel; });
+      box.hidden = false; S.kindCardOpen = list.map((q, i) => ({ piece: q.name, guess: sels[i].value }));
+      const done = v => { box.hidden = true; S.kindCardOpen = null; $("kindOk").onclick = $("kindCancel").onclick = null; res(v); };
+      $("kindOk").onclick = () => done(sels.map(s => s.value)); $("kindCancel").onclick = () => done(null); $("kindOk").focus();
+    });
+  }
+  // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | null
+  function typeCard(p, rd) {
+    return new Promise(res => {
+      const box = $("typeCard"), t = rd.type, two = t.shoulders === "two";
+      $("typeCardTitle").textContent = "New " + p.name + ": " + (two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
+      const why = (rd.notes || []).filter(n => /under another piece/.test(n));
+      $("typeCardWhy").textContent = (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
+      const ks = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment).map(q => q.name + ": " + FitCore.KIND_TEXT[pieceKind(q)].toLowerCase() + (q.opts.kind || FitCore.kindByName(q.name) ? "" : " (guessed)"));
+      $("typeCardKinds").textContent = ks.length ? "The other pieces will be fitted as: " + ks.join("; ") + ". Change any in its piece card." : "";
+      $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two);
+      box.hidden = false; S.typeCardOpen = { piece: p.name, read: t.shoulders, sure: t.sure !== false };
+      const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeCancel").onclick = null; res(v); };
+      $("typeTwo").onclick = () => done("two"); $("typeOne").onclick = () => done("one"); $("typeCancel").onclick = () => done(null);
+      (two ? $("typeTwo") : $("typeOne")).focus();
+    });
+  }
   $("gFit").addEventListener("input", e => { if (S.sel) { S.sel.opts.gFit = +e.target.value; $("gFitVal").textContent = S.sel.opts.gFit + "%"; markDirty(); } });
   $("gPaint").addEventListener("change", () => { if (S.sel) { S.sel.opts.gPaint = $("gPaint").value; markDirty(); } });
   $("gWearer").addEventListener("change", () => { const b = S.pieces.find(q => q.role === "body"); if (b) { b.opts.wearer = $("gWearer").value; markDirty(); } });
@@ -1678,7 +1799,10 @@
     markDirty();
   });
   $("popOut").addEventListener("click", () => {
-    const p = S.sel; if (!p) return; pushUndo("Out of the body: " + p.name);
+    const p = S.sel; if (!p) return;
+    { const named = p.opts.kind || FitCore.kindByName(p.name); if (!S.noFitGuard && p.role === "cloth" && !p.garment && named && named !== "none" && !FitCore.garmentByName(p.name)) {
+      S.lastGuard = p.name; toast(p.name + " is set to fit as " + FitCore.KIND_TEXT[named].toLowerCase() + ": Out of the body would push each point on its own and can crush it. Use Fit onto the body in its card instead (it keeps the piece's shape). Nothing was moved.", 6000); return; } }
+    pushUndo("Out of the body: " + p.name);
     if (p.role === "solid") {
       const prevLive = S.live; S.colDirty = true;
       const save = p.role; p.role = "hidden"; const col = collider(); p.role = save; S.colDirty = true;
@@ -3008,7 +3132,7 @@
       cloth: p.cloth ? p.cloth.snapshot() : null, pos: p.mesh.position.clone(), quat: p.mesh.quaternion.clone(), scale: p.mesh.scale.clone(),
       stitch: p.stitch ? p.stitch.map(s => ({ i: s.i, to: s.to, l: s.l.slice() })) : null,
       attach: p.attach ? p.attach.map(a => ({ to: a.to, rel: a.rel.slice() })) : null,
-      topo: { geo: p.mesh.geometry, base: p.base, cloth: p.cloth, proxy: p.proxy, bind: p.bind, heals: p.heals, tris: p.tris, origBase: p.origBase, origTris: p.origTris, oneLayer: p.oneLayer, mat: p.mesh.material, garment: p.garment } })) };
+      topo: { geo: p.mesh.geometry, base: p.base, cloth: p.cloth, proxy: p.proxy, bind: p.bind, heals: p.heals, tris: p.tris, origBase: p.origBase, origTris: p.origTris, oneLayer: p.oneLayer, mat: p.mesh.material, garment: p.garment, fit: p.fit } })) };
   }
   function restoreSnap(s) {
     if (S.hold) { S.hold = null; showHolding(); }
@@ -3019,7 +3143,7 @@
       p.attach = q.attach ? q.attach.map(a => ({ to: a.to, rel: a.rel.slice() })) : null;
       p.mesh.position.copy(q.pos); p.mesh.quaternion.copy(q.quat); p.mesh.scale.copy(q.scale); p.solidVersion = (p.solidVersion || 0) + 1;
       // a heal changes the piece's faces: undoing it puts the whole piece (faces, net, drape) back as it was
-      if (q.topo && q.topo.geo !== p.mesh.geometry) { const o = q.topo; p.mesh.geometry = o.geo; p.base = o.base; p.cloth = o.cloth; p.proxy = o.proxy; p.bind = o.bind; p.heals = o.heals; p.tris = o.tris; if (o.origBase) { p.origBase = o.origBase; p.origTris = o.origTris; p.oneLayer = o.oneLayer; p.finder = null; p.coverCache = null; } if (o.mat) p.mesh.material = o.mat; p.garment = o.garment; }
+      if (q.topo && q.topo.geo !== p.mesh.geometry) { const o = q.topo; p.mesh.geometry = o.geo; p.base = o.base; p.cloth = o.cloth; p.proxy = o.proxy; p.bind = o.bind; p.heals = o.heals; p.tris = o.tris; if (o.origBase) { p.origBase = o.origBase; p.origTris = o.origTris; p.oneLayer = o.oneLayer; p.finder = null; p.coverCache = null; } if (o.mat) p.mesh.material = o.mat; p.garment = o.garment; p.fit = o.fit; }
       if (q.cloth && p.cloth) { p.cloth.restore(q.cloth); applyPieceOpts(p); writeMesh(p); }
       else if (!q.cloth && p.cloth) { p.cloth = null; p.proxy = null; p.bind = null; p.mesh.geometry.attributes.position.array.set(p.base); p.mesh.geometry.attributes.position.needsUpdate = true; p.mesh.geometry.computeVertexNormals(); }
     }
@@ -3216,6 +3340,23 @@
   $("nbRandom").addEventListener("click", () => { const kind = $("nbKind").value, v = BodyCore.randomValues(kind, (Date.now() ^ (Math.random() * 4294967296)) >>> 0); nbShow(v); newBody(v, kind); });
   $("nbMake").addEventListener("click", () => newBody(nbValues(), "set"));
   $("emptyBody").addEventListener("click", () => $("nbRandom").click());
+  // the test model: Tobb, a Meshy model from our game, cut in MeshShears into tunic, pelt, strap, belt, knife, boots and
+  // underwear (the same paint as MeshShears' test model), on his MakeHuman body; the files are script files beside the
+  // page (test_model/), read when asked for, so it works opened from disk too. It replaces what is open.
+  const TEST_FILES = [["test_model/tobb_body.js", "Tobb_body.glb"], ["test_model/tobb_pieces.js", "Tobb_hunter_test_model_all_pieces.glb"]];
+  function testScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not read " + src)); document.head.appendChild(s); }); }
+  async function loadTestModel() {
+    showLoading("Loading the test model (Tobb, about 17 MB)…");
+    try {
+      const M = window.MeshTailorTestModel || {};
+      for (const [src, name] of TEST_FILES) if (!M[name]) await testScript(src);
+      const files = TEST_FILES.map(([, name]) => { const b = atob(window.MeshTailorTestModel[name]), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); return new File([u8], name); });
+      clearScene(); $("empty").hidden = true;
+      await openFiles([files[0]], { quiet: true }); await openFiles([files[1]]);
+    } catch (e) { hideLoading(); toast((e && e.message) || "The test model could not be loaded.", 6000); }
+  }
+  $("emptyTest").addEventListener("click", () => loadTestModel().then(firstGuide));
+  $("loadTestModel").addEventListener("click", () => { closeMenu(); loadTestModel(); });
   $("nbAge").addEventListener("input", nbAgeLabel); nbAgeLabel();
   function glbOf(obj) { return new Promise((res, rej) => new THREE.GLTFExporter().parse(obj, r => res(new Uint8Array(r)), { binary: true, onlyVisible: false })); }
   function download(bytes, name, type) {
@@ -3281,6 +3422,8 @@
         heals: p.heals ? p.heals.map(h => once(h, () => ({ P: b64(new Uint8Array(h.P.buffer.slice(0))), UV: h.UV ? b64(new Uint8Array(h.UV.buffer.slice(0))) : null, T: b64(new Uint8Array(h.T.buffer.slice(0))), parts: h.parts }))) : null,
         oneLayer: p.oneLayer && !S.noOneLayerSave ? once(p.oneLayer, () => ({ P: b64(new Uint8Array(p.oneLayer.P.buffer.slice(0))), UV: p.oneLayer.UV ? b64(new Uint8Array(p.oneLayer.UV.buffer.slice(0))) : null, T: b64(new Uint8Array(p.oneLayer.T.buffer.slice(0))), groups: p.oneLayer.groups, own: p.oneLayer.own || null })) : null,
         paintImg: paintedOf(p), smooth: smoothEditsOf(p), trim: trimmedOf(p), garment: p.garment && !S.noGarmentSave ? p.garment : null,
+        // a fitted piece keeps its fitted place and the place it was drawn in (a refit starts from that)
+        fit: p.fit && !S.noFitSave ? once(p.fit, () => ({ kind: p.fit.kind, rigid: p.fit.rigid, method: p.fit.method, report: p.fit.report, src: b64(new Uint8Array(new Float32Array(p.fit.src).buffer)), P: b64(new Uint8Array(new Float32Array(p.mesh.geometry.attributes.position.array).buffer)) })) : null,
         patchPNG: p.patchCanvas && !S.noPatchSave ? picOnce(p.patchCanvas, (Array.isArray(p.mesh.material) ? p.mesh.material : [p.mesh.material])[p.patchMat], () => p.patchCanvas.toDataURL("image/png")) : null, patchShelf: p.patchShelf || null,
         cloth: p.cloth ? { x: b64(new Uint8Array(p.cloth.x.buffer.slice(0))), pin: b64(p.cloth.pin), size: b64(new Uint8Array(p.cloth.size.buffer.slice(0))), bendSize: b64(new Uint8Array(p.cloth.bendSize.buffer.slice(0))), memX: p.cloth.memX ? b64(new Uint8Array(p.cloth.memX.buffer.slice(0))) : null } : null })) };
   }
@@ -3298,6 +3441,9 @@
       p.mesh.position.fromArray(q.pos); p.mesh.quaternion.fromArray(q.quat); p.mesh.scale.fromArray(q.scale);
       if (q.oneLayer) setPieceGeometry(p, { P: new Float32Array(unb64(q.oneLayer.P).buffer), UV: q.oneLayer.UV ? new Float32Array(unb64(q.oneLayer.UV).buffer) : null, T: new Uint32Array(unb64(q.oneLayer.T).buffer), groups: q.oneLayer.groups, own: q.oneLayer.own || null });
       if (q.garment && !S.noGarmentSave) { p.garment = q.garment; garmentLook(p); }
+      if (q.fit && !S.noFitSave) { const X = new Float32Array(unb64(q.fit.P).buffer), g = p.mesh.geometry;
+        if (X.length === g.attributes.position.array.length) { p.mesh.geometry = g.clone(); p.mesh.geometry.attributes.position.array.set(X); p.base = new Float32Array(X); p.mesh.geometry.attributes.position.needsUpdate = true; p.mesh.geometry.computeVertexNormals(); p.mesh.geometry.computeBoundingSphere(); p.solidVersion = (p.solidVersion || 0) + 1; p.solid = null;
+          p.fit = { kind: q.fit.kind, rigid: !!q.fit.rigid, method: q.fit.method, report: q.fit.report, src: new Float32Array(unb64(q.fit.src).buffer) }; } }
       if (q.heals && !p.heals) for (const h of q.heals) applyHeal(p, { P: new Float32Array(unb64(h.P).buffer), UV: h.UV ? new Float32Array(unb64(h.UV).buffer) : null, T: new Uint32Array(unb64(h.T).buffer), parts: h.parts }, false);
       if (q.smooth && q.smooth.idx) { const pos = new Float32Array(unb64(q.smooth.pos).buffer), X = p.mesh.geometry.attributes.position.array; p.base = new Float32Array(p.base);
         q.smooth.idx.forEach((i, k) => { if (i * 3 + 2 < p.base.length) for (let c = 0; c < 3; c++) { p.base[i * 3 + c] = pos[k * 3 + c]; if (!p.cloth) X[i * 3 + c] = pos[k * 3 + c]; } });
@@ -3442,6 +3588,6 @@
   requestAnimationFrame(frame);
 
   // hooks for the checks
-  window.__clothpinApi = { pinNotes: () => pinNotes, newBody, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();
