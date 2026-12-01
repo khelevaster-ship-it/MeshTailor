@@ -1568,7 +1568,7 @@
       // every other worn piece (a pelt, a strap, a cape): a shoulder bare in the cut but under a wide one is read as covered, not sure
       ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && (!q.aside || !S.noAsDrawn) && q.name !== pn && pieceKind(q) !== "belt" && pieceKind(q) !== "none");
         return { covers: cv.map(ptsOf), coverNames: cv.map(q => q.name) }; })(),
-      shoulders: o.gType || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) };
+      shoulders: o.gType || null, pattern: p.builtinPattern || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) };
   }
   // Stage 6, on by default: the paint carried from the painted garment kept with the cut (Paint from), the belts drawn tight
   // onto the new garment, the boots onto the legs and the rest of the gear kept outside it
@@ -1737,7 +1737,7 @@
     const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: kind === "toga" ? 0xd8cfb8 : 0x9a5b3c, roughness: 0.9, side: THREE.DoubleSide })); m.name = name;
     const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], name + ".glb")], { inPlace: true, quiet: true }); hideLoading();
     const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) { toast("The " + name.toLowerCase() + " could not be added.", 4000); return null; }
-    p.role = "solid"; p.aside = false; select(p);
+    p.role = "solid"; p.aside = false; p.builtinPattern = cut.m; select(p);   // (sewn as drawn: its cap sleeves kept)
     const r = await newGarment(p);
     if (!r && S.pieces.includes(p) && !p.garment) { root.remove(p.mesh); S.pieces = S.pieces.filter(q => q !== p); afterPiecesChanged(false); }
     return r;

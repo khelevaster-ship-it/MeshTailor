@@ -294,8 +294,9 @@
       if (t > 1 || t < 0) { const end = t > 1 ? arc[arc.length - 1] : arc[0]; p = [end[0] + (t > 1 ? 1 : -1) * Math.abs(t > 1 ? t - 1 : t) * 2 * w, end[1]]; }
       let X = p[0], Z = p[1], Y = y;
       if (y > yRef) {
-        const ty = topY(x), f = Math.max(0, Math.min(1, (ty - y) / Math.max(1e-6, ty - yRef))), s = f * f * (3 - 2 * f);
-        // at the seam line: the flat x, on the ridge; at yRef: the arc
+        const ty = topY(opts.mirrorTop && BRK !== "captop" ? Math.abs(x) : x), f = Math.max(0, Math.min(1, (ty - y) / Math.max(1e-6, ty - yRef))), s = f * f * (3 - 2 * f);
+        // at the seam line: the flat x, on the ridge; at yRef: the arc (two shoulders: the other side's seam is the mirror of
+        // this one; it was taken as the neck's height there, and that side's sleeve came out shorter; break captop)
         X = x + (X - x) * s; Z = ridgeZ + (Z - ridgeZ) * s; Y = y + (opts.lift || 0) * (1 - s);   // lifted a little: it drops onto the shoulders
       }
       // out of the body the panel's own way: the front forward, the back backward, a seam point upward (never sideways
@@ -779,7 +780,7 @@
   function dress(field, u, m, opts) {
     const D = opts.D, o = tunicOutline(m), mesh = tunicMesh(o, (opts.h || 0.015) * u);
     const tab = sectionTable(field, m.hemY - 0.05 * u, opts.yRef + 0.02 * u, 0.0075 * u, o.W, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
-    const P0 = place(mesh, o, tab, { top: m.top, yRef: opts.yRef, lift: 0.03 * u, u, field, clear: 0.01 * u, ridgeZ: tab.rows[tab.rows.length - 1].cz });
+    const P0 = place(mesh, o, tab, { top: m.top, mirrorTop: !m.oneShoulder, yRef: opts.yRef, lift: 0.03 * u, u, field, clear: 0.01 * u, ridgeZ: tab.rows[tab.rows.length - 1].cz });
     // self-collision skips only the cloth one mesh step away (two steps let a tight crease, as under a belt, fold through the
     // cloth right beside it: every fold-through left was within two steps along the mesh; break ring2)
     const make = (P, msh) => { const c = new D.Cloth({ P, tris: msh.T }, { bend: opts.bend === undefined ? 0.55 : opts.bend, gap: 0.004 * u, friction: opts.friction !== undefined ? opts.friction : BRK === "grip" ? 0.6 : 0.4, damping: 0.02, iters: opts.iters || SOLVER.iters, selfRing: opts.selfRing !== undefined ? opts.selfRing : BRK === "ring2" ? 2 : 1, selfTri: opts.selfTri !== false, selfThick: opts.selfThick });
@@ -836,17 +837,26 @@
   // you to generate a toga or tunic until we have more patterns")
   function builtinPattern(field, u, bodyP, kind) {
     const L = bodyLandmarks(field, u, bodyP), H = L.H, mA = L.mid(L.armpit), toga = kind === "toga";
+    // a tunic's shoulder seam runs out over the shoulder and down onto the upper arm as a short cap sleeve (Joel 1 Dec: "Why did
+    // the clothe tunic not have any sleeve area going over the shoulder?"); the toga's one shoulder stops at the shoulder
+    // (break clothecap: the tunic's seam stops short of the shoulder, a vest)
+    const wA = L.half(L.armpit + 0.01 * H), cap = !toga && BRK !== "clothecap";
     const top = [], x0 = L.neckHalf + 0.025 * H, x1 = Math.max(x0 + 0.06 * H, 0.17 * H), bt = new Map(), b = x => Math.round((x - mA[0]) / (0.01 * u));
-    for (let i = 0; i < bodyP.length; i += 3) if (bodyP[i + 1] < L.neck && bodyP[i + 1] > L.armpit - 0.1 * H && bodyP[i] > mA[0]) { const k = b(bodyP[i]); bt.set(k, Math.max(bt.get(k) === undefined ? -Infinity : bt.get(k), bodyP[i + 1])); }
+    for (let i = 0; i < bodyP.length; i += 3) if (bodyP[i + 1] < L.neck && bodyP[i + 1] > L.armpit - (cap ? 0.2 : 0.1) * H && bodyP[i] > mA[0]) { const k = b(bodyP[i]); bt.set(k, Math.max(bt.get(k) === undefined ? -Infinity : bt.get(k), bodyP[i + 1])); }
     const topAt = x => { const k = Math.round(x / (0.01 * u)); for (let d = 0; d < 4; d++) for (const kk of [k - d, k + d]) if (bt.has(kk)) return bt.get(kk); return L.shoulder; };
-    for (let k = 0; k < 6; k++) { const x = x0 + (x1 - x0) * k / 5; top.push([x, topAt(x) + 0.015 * u]); }
-    // (the line never rises outward: a shoulder runs down to the arm)
-    for (let k = 1; k < top.length; k++) top[k][1] = Math.min(top[k][1], top[k - 1][1]);
+    // the body's top line from the neck outward, 1 cm a step (never rising outward: a shoulder runs down to the arm); a cap
+    // runs on past the shoulder's edge for 5% of the height measured along the arm, however steeply the arm hangs
+    const line = []; for (let x = x0; x <= (cap ? wA + 0.2 * H : x1) + 1e-9; x += 0.01 * u) { const prev = line.length ? line[line.length - 1] : null; let y = Math.min(topAt(x) + 0.035 * u, prev ? prev[1] : Infinity);
+      // past the shoulder's edge the cap falls at most 35 degrees, as a sleeve is cut, however steeply the arm hangs (a cap cut
+      // down a hanging arm stretched the cloth over the chest)
+      if (cap && prev && x > wA && BRK !== "capslope") y = Math.max(y, prev[1] - 0.7 * (x - prev[0])); line.push([x, y]); }
+    let end = line.length - 1; if (cap) { let run = 0; for (let k = 1; k < line.length; k++) { if (line[k][0] > wA) run += Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]); if (run >= 0.05 * H) { end = k; break; } } }
+    for (let k = 0; k < 6; k++) top.push(line[Math.round(k * end / 5)].slice());
     const g = y => { const v = trunkGirth(L, y); return v ? v / 4 : L.half(y) * 1.2; }, ease = 0.03 * H;
     const yC = L.armpit - 0.05 * H, yW = L.crotch + 0.6 * (L.armpit - L.crotch), yH = L.crotch + 0.12 * (L.armpit - L.crotch), hemY = L.ly + (toga && BRK !== "clothehem" ? 0.2 : 0.3) * H;   // (break clothehem: a toga as short as a tunic)
-    const wC = g(yC) + ease, wW = Math.max(g(yW) + ease, 0.9 * wC), wH = Math.max(g(yH) + ease, wW), wHem = Math.max(wH * 1.08, wH + 0.02 * H);
+    const wC = g(yC) + ease, wW = Math.max(g(yW) + ease, wC), wH = Math.max(g(yH) + ease, wW), wHem = Math.max(wH * 1.08, wH + 0.02 * H);
     const sides = [[yC, wC], [yW, wW], [yH, wH], [hemY + 0.001 * u, wHem]];
-    const m = { top, sides, hemY, armholeY: L.armpit - 0.08 * H, neckDepth: 0.05 * H };
+    const m = { top, sides, hemY, armholeY: Math.min(L.armpit - 0.08 * H, top[5][1] - 0.11 * H), neckDepth: 0.07 * H };   // (a loose tunic falls straight from the chest: no waist taken in, which stretched the chest)   // (a cap's armhole opens 11% of the height below its end: room for the arm)
     if (toga && BRK !== "clothetype") { const y = L.armpit - 0.02 * H, W = wC, A = top[0], start = [-W, y], M = [0, (A[1] + y) / 2 + 0.02 * H];
       m.oneShoulder = { y, neckCtl: [(4 * M[0] - A[0] - start[0]) / 2, (4 * M[1] - A[1] - start[1]) / 2] }; delete m.neckDepth; }
     return { m, yRef: L.armpit - 0.08 * H, L, shoulders: toga && BRK !== "clothetype" ? "one" : "two" };
@@ -869,6 +879,9 @@
     if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers };
     const girths = rd.m.sides.map(q => [q[0], q[1] * 4]);
     let m = rd.m; if (own) m = BRK === "gradeside" ? gradeSides(rdRef, rd) : gradePattern(rdRef, rd);
+    // a built-in pattern (Clothe) is sewn as drawn: reading it back off the body would lose a cap sleeve running steeply down a
+    // hanging arm (break clothepattern: the pattern read back, the tunic's caps cut off at the shoulder)
+    if (inp.pattern && BRK !== "clothepattern") m = JSON.parse(JSON.stringify(inp.pattern));
     if (inp.fit) m = fitPattern(m, rd.readings, +inp.fit, { belted: !!rd.belt });
     const fine = inp.fine === undefined ? 1 : inp.fine;
     // progress for the page's bar (inp.onStep(text, share done)): each hanging frame weighed by its cost (a trial
