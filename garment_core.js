@@ -993,6 +993,16 @@
     const keep = outerLayer(src, field, u), sT = [];
     for (let t = 0; t < keep.length; t++) if (keep[t]) sT.push(src.T[t * 3], src.T[t * 3 + 1], src.T[t * 3 + 2]);
     const tmap = []; for (let t = 0; t < keep.length; t++) if (keep[t]) tmap.push(t);
+    // (carried by place: the old cloth that lay under the old garment's other pieces, within 1.5 cm of them, is left out and
+    // filled from the clean cloth beside it: Tobb's belt and strap had left dark lines on his tunic's picture; break paintover)
+    let nearV = null; const via = { under: 0, band: 0, n: 0 };
+    if (pk.placed && src.ref && (src.ref.over || []).length) { const cs = 0.015 * u, G = new Set(), key = (i, j, k) => i + "," + j + "," + k;
+      for (const O of src.ref.over) for (let i = 0; i < O.length; i += 3) G.add(key(Math.floor(O[i] / cs), Math.floor(O[i + 1] / cs), Math.floor(O[i + 2] / cs)));
+      const near = v => { const x = src.P[v * 3], y = src.P[v * 3 + 1], z = src.P[v * 3 + 2], ci = Math.floor(x / cs), cj = Math.floor(y / cs), ck = Math.floor(z / cs);
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) if (G.has(key(ci + a, cj + b, ck + c))) return true; return false; };
+      nearV = new Uint8Array(src.P.length / 3); for (let v = 0; v < nearV.length; v++) nearV[v] = near(v) ? 1 : 0;
+      if (BRK !== "paintover") { let w = 0; for (let k = 0; k < tmap.length; k++) { const t = tmap[k]; if (nearV[src.T[t * 3]] || nearV[src.T[t * 3 + 1]] || nearV[src.T[t * 3 + 2]]) continue; tmap[w] = t; sT[w * 3] = src.T[t * 3]; sT[w * 3 + 1] = src.T[t * 3 + 1]; sT[w * 3 + 2] = src.T[t * 3 + 2]; w++; }
+      tmap.length = w; sT.length = w * 3; } }
     const grid0 = triGrid(src.P, new Uint32Array(sT), 0.03 * u), grid = { nearest: (x, y, z, r) => { const h = grid0.nearest(x, y, z, r); if (h) h[0] = tmap[h[0]]; return h; } }, im = src.img, dists = [];
     // (the old garment's edges are those of its outer layer: a cut Meshy shell is closed at its hem and armholes, two walls
     // joined round the rim, so its own open edges are only where it was cut; the outer layer stops at the rims)
@@ -1050,13 +1060,21 @@
         for (const v of l) { if (test && !test(v)) continue; let d = Math.sqrt((src.P[v * 3] - x) ** 2 + (src.P[v * 3 + 1] - y) ** 2 + (src.P[v * 3 + 2] - z) ** 2); if (extra) d += extra(v); if (d < bd) { bd = d; best = v; } } } return best < 0 ? null : [best, bd]; };
     // lookup: a point of the new garment, its distance to its edge (dn) and the edge point it measured from (b) -> [u, v, gap]
     // (the old edge point opposite a new one is looked for once per 4 mm of the new edge)
-    const eMemo = new Map();
+    const eMemo = new Map(); let lastT = -1, lastBand = false;
     const lookup = (x, y, z, dn, bx, by, bz, lid) => {
+      // a garment carried by place (Clothe) is already at its place on the old one: the paint there, a point in a hole of the
+      // old cloth taking the cloth mirrored across the hole's edge. (Through the edge bands, the reference's neck, joined to
+      // the holes its pelt left, read as one edge and smeared the handprint below it; break placeband)
+      if (pk.placed && BRK !== "placeband") { let h = grid0.nearest(x, y, z, 4); if (!h) return null;
+        if (h[3] > 0.003 * u && BRK !== "paintmirror") { const t = h[0], a = sT[t * 3] * 3, b = sT[t * 3 + 1] * 3, c = sT[t * 3 + 2] * 3, w0 = 1 - h[1] - h[2];
+          const qx = w0 * src.P[a] + h[1] * src.P[b] + h[2] * src.P[c], qy = w0 * src.P[a + 1] + h[1] * src.P[b + 1] + h[2] * src.P[c + 1], qz = w0 * src.P[a + 2] + h[1] * src.P[b + 2] + h[2] * src.P[c + 2];
+          const h2 = grid0.nearest(2 * qx - x, 2 * qy - y, 2 * qz - z, 4); if (h2 && h2[3] < 0.5 * h[3]) h = h2; }
+        h[0] = tmap[h[0]]; lastT = h[0]; return uvOf(h); }
       if (!eS) { const h = grid.nearest(x, y, z, 4); return h ? uvOf(h) : null; }
       if (dn < B && lid >= 0) { const mx = bx + off[lid][0], my = by + off[lid][1], mz = bz + off[lid][2], ek = lid + "," + Math.round(mx / (0.004 * u)) + "," + Math.round(my / (0.004 * u)) + "," + Math.round(mz / (0.004 * u));
         let e = eMemo.get(ek); if (e === undefined) { e = nearIn(edgeG, mx, my, mz, 6, v => eS.loop[v] === lid); eMemo.set(ek, e); }
         if (e) { const v0 = e[0], qx = src.P[v0 * 3] + x - bx, qy = src.P[v0 * 3 + 1] + y - by, qz = src.P[v0 * 3 + 2] + z - bz;
-          const m = nearIn(bandG, qx, qy, qz, 3, v => Math.abs(eS.d[v] - dn) < 0.006 * u, v => 4 * Math.abs(eS.d[v] - dn)); if (m) return [src.UV[m[0] * 2], src.UV[m[0] * 2 + 1], m[1]]; } }
+          const m = nearIn(bandG, qx, qy, qz, 3, v => Math.abs(eS.d[v] - dn) < 0.006 * u, v => 4 * Math.abs(eS.d[v] - dn)); if (m) { lastBand = true; return [src.UV[m[0] * 2], src.UV[m[0] * 2 + 1], m[1]]; } } }
       let h = gridIn0.nearest(x, y, z, 4); if (!h) return null;
       // a point off the paintable cloth (in a hole's rim, a strap's slot) takes the cloth mirrored across where it leaves it, so
       // the fill carries the cloth's own grain and shading; the nearest paintable point alone gave every such point the same
@@ -1072,7 +1090,9 @@
     // triangle whose three corners land close together in that picture is filled by sliding between them, and only a
     // triangle across a seam of the painted picture looks up every pixel (break paintslow: every pixel looks up; 30 s -> ~2 s)
     const nV = P.length / 3, sUV = new Float32Array(nV * 2), sD = new Float32Array(nV), sOK = new Uint8Array(nV);
-    if (BRK !== "nopaint" && BRK !== "paintslow") { for (let i = 0; i < nV; i++) { const b = eN.from[i] * 3, h = lookup(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], eN.d[i], P[b], P[b + 1], P[b + 2], eN.loop[i]); if (!h) continue;
+    if (BRK !== "nopaint" && BRK !== "paintslow") { for (let i = 0; i < nV; i++) { const b = eN.from[i] * 3; lastT = -1; lastBand = false; const h = lookup(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], eN.d[i], P[b], P[b + 1], P[b + 2], eN.loop[i]); if (!h) continue;
+      // (where each point's paint came from, for the report: cloth that lay under the old garment's other pieces, or an edge band)
+      if (pk.placed) { via.n++; if (lastBand) via.band++; if (nearV && lastT >= 0 && (nearV[src.T[lastT * 3]] || nearV[src.T[lastT * 3 + 1]] || nearV[src.T[lastT * 3 + 2]])) via.under++; }
       sUV[i * 2] = h[0]; sUV[i * 2 + 1] = h[1]; sD[i] = h[2]; sOK[i] = 1; } }
     // how far apart two neighbours usually are in the painted picture, per metre of cloth (a triangle 3x past that is across a seam)
     const ratios = []; for (let f = 0; f < nT; f += 3) { const a = T[f * 3], b = T[f * 3 + 1]; if (!sOK[a] || !sOK[b]) continue; const d3 = Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
@@ -1121,7 +1141,8 @@
       ring = add; }
     { let r = 0, g2 = 0, b = 0, k = 0; for (let o = 0; o < W * W; o += 7) if (mask[o] === 1) { r += data[o * 4]; g2 += data[o * 4 + 1]; b += data[o * 4 + 2]; k++; } k = k || 1;
       for (let o = 0; o < W * W; o++) if (!mask[o]) { data[o * 4] = r / k; data[o * 4 + 1] = g2 / k; data[o * 4 + 2] = b / k; data[o * 4 + 3] = 255; } }
-    dists.sort((a, b) => a - b); return { w: W, h: W, data, d95: dists.length ? dists[Math.floor(0.95 * (dists.length - 1))] : Infinity };
+    dists.sort((a, b) => a - b); return { w: W, h: W, data, d95: dists.length ? dists[Math.floor(0.95 * (dists.length - 1))] : Infinity,
+      placed: pk.placed ? { under: via.n ? via.under / via.n : 0, band: via.n ? via.band / via.n : 0 } : null };
   }
   // a ring drawn onto what is under it, slice by slice round a centre: each height's outline is moved to the under-surface's
   // outline plus `clear` (smoothed round the ring). A: points (moved), S: the surface under it; wy(y): 0..1 how much at each height
@@ -1253,7 +1274,7 @@
     // a reference's paint (Clothe): carried by place, on the reference's own body
     if (inp.paint && inp.paint.ref && BRK !== "paintplace") { const R = inp.paint.ref, RF = new inp.D.BodyField(R.body.P, R.body.T, 0.01 * u, 0.15 * u);
       const pl = placeOnRef(pack.P, pack.T, bodyLandmarks(F, u, inp.body.P), { P: inp.paint.P, T: inp.paint.T }, bodyLandmarks(RF, u, R.body.P));
-      pk = Object.assign({}, pack, { P: pl.P }); pF = RF; }   // (the garment itself stays where it hangs)
+      pk = Object.assign({}, pack, { P: pl.P, placed: true }); pF = RF; }   // (the garment itself stays where it hangs)
     const pic = inp.paint ? carryPaint(pk, inp.paint, inp.sz || 2048, u, pF) : null;
     if ((inp.belts || []).length) say("Drawing the belt tight", 0.95);
     // every accessory goes through the fit core's one entry when it is loaded (it measures each fit: inside the body, showing
