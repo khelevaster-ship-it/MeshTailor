@@ -3340,6 +3340,23 @@
   $("nbRandom").addEventListener("click", () => { const kind = $("nbKind").value, v = BodyCore.randomValues(kind, (Date.now() ^ (Math.random() * 4294967296)) >>> 0); nbShow(v); newBody(v, kind); });
   $("nbMake").addEventListener("click", () => newBody(nbValues(), "set"));
   $("emptyBody").addEventListener("click", () => $("nbRandom").click());
+  // the test model: Tobb, a Meshy model from our game, cut in MeshShears into tunic, pelt, strap, belt, knife, boots and
+  // underwear (the same paint as MeshShears' test model), on his MakeHuman body; the files are script files beside the
+  // page (test_model/), read when asked for, so it works opened from disk too. It replaces what is open.
+  const TEST_FILES = [["test_model/tobb_body.js", "Tobb_body.glb"], ["test_model/tobb_pieces.js", "Tobb_hunter_test_model_all_pieces.glb"]];
+  function testScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not read " + src)); document.head.appendChild(s); }); }
+  async function loadTestModel() {
+    showLoading("Loading the test model (Tobb, about 17 MB)…");
+    try {
+      const M = window.MeshTailorTestModel || {};
+      for (const [src, name] of TEST_FILES) if (!M[name]) await testScript(src);
+      const files = TEST_FILES.map(([, name]) => { const b = atob(window.MeshTailorTestModel[name]), u8 = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i); return new File([u8], name); });
+      clearScene(); $("empty").hidden = true;
+      await openFiles([files[0]], { quiet: true }); await openFiles([files[1]]);
+    } catch (e) { hideLoading(); toast((e && e.message) || "The test model could not be loaded.", 6000); }
+  }
+  $("emptyTest").addEventListener("click", () => loadTestModel().then(firstGuide));
+  $("loadTestModel").addEventListener("click", () => { closeMenu(); loadTestModel(); });
   $("nbAge").addEventListener("input", nbAgeLabel); nbAgeLabel();
   function glbOf(obj) { return new Promise((res, rej) => new THREE.GLTFExporter().parse(obj, r => res(new Uint8Array(r)), { binary: true, onlyVisible: false })); }
   function download(bytes, name, type) {
@@ -3571,6 +3588,6 @@
   requestAnimationFrame(frame);
 
   // hooks for the checks
-  window.__clothpinApi = { pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();

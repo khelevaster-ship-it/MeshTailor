@@ -28,7 +28,7 @@ Or grab a copy (the green **Code** button, then **Download ZIP**), unzip it and 
 offline, and your model never gets uploaded anywhere.
 
 Open a body and the pieces (`.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, or a `.zip` of them, such as a MeshShears
-export). The pieces wait an arm's length beside the body. Press H on one to put it on where it was drawn to be worn,
+export), or press **Load the test model** to try it on Tobb, a character from our game, already cut into his pieces. The pieces wait an arm's length beside the body. Press H on one to put it on where it was drawn to be worn,
 or carry it over yourself.
 
 ## What it does
@@ -111,6 +111,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | A soft piece seated smoothly (pelt, strap: walls kept, floating pulled in, sunk pushed out, refit agrees, a worse fit falls back) | `node test/fit_seat_checks.js` | 6 pass; 5 breaks each fail |
 | A belt drawn onto the garment as a ring (on the gathers' crests, let out evenly, hangers riding it unbent, a belt cut in halves read and fitted as one, a turned-down ring fit falling back only to a seat no deeper than drawn; man and child) | `node test/fit_belt_checks.js` | 10 pass; 7 breaks each fail |
 | The paint carried onto a new garment (only the outer cloth: no lining, no loose scraps, nothing of a strap's colour from round a hole; the hem band carried to the new hem however much longer; no colour made up) | `node test/paint_carry_checks.js` | 4 pass; 6 breaks each fail |
+| The test model (opened from disk: Load the test model opens Tobb's body and all his pieces; Get dressed puts each on him where it was drawn) | `node test/test_model_checks.js` | 3 pass; 2 breaks each fail |
 | Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 7 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
@@ -147,6 +148,7 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
   `game_skeleton.js` (the skeleton and its weights) are its data, built by `tools/make_body_data.py`.
 - `skeleton_rules.json` and `tools/skeleton_rules.py` are the skeleton's twist and helper rules (see SKELETON.md).
 - `pin_notes.js` is the pin notes (the same file as in MeshShears).
+- `test_model/` is the test model (Load the test model): Tobb's pieces as cut in MeshShears and his body, as script files so it opens from disk too.
 - `vendor/` holds three.js and its loaders.
 - `test/` holds the checks (see Proof).
 
@@ -166,4 +168,5 @@ MeshTailor is AI-made (built by the developer with AI help).
 
 MIT. Free to use, change and share. See [LICENSE](LICENSE). It's built on three.js (MIT), with Google's Draco decoder
 (Apache 2.0), fflate (MIT) and coi-serviceworker (MIT). The body in the README picture and the New body shapes come from MakeHuman (MPFB), whose base mesh and targets are CC0. Full details are in [THIRD_PARTY.md](THIRD_PARTY.md). The cloth
-engine takes ideas from published work on position-based cloth (Müller and others) and copies no code.
+engine takes ideas from published work on position-based cloth (Müller and others) and copies no code. The test model in
+`test_model/` is Tobb, a character from our game: his clothes generated with Meshy (meshy.ai) by the developer and cut into pieces by hand in MeshShears, his body made with MakeHuman (CC0).

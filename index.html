@@ -50,6 +50,8 @@
       <div class="menuwrap">
         <button id="fileMenuBtn" class="ghost" aria-haspopup="true" aria-expanded="false">File<svg viewBox="0 0 24 24" aria-hidden="true" class="caret"><path d="M6 9l6 6 6-6"/></svg></button>
         <div id="fileMenu" class="menu" role="menu" hidden>
+          <button id="loadTestModel" role="menuitem" title="Tobb, a Meshy model from our game, cut into his pieces in MeshShears, with his body">Load the test model</button>
+          <hr>
           <button id="exportDressed" role="menuitem">Export the dressed model (.glb)…</button>
           <button id="exportEach" role="menuitem">Export each piece (.zip of .glb)…</button>
           <hr>
@@ -88,6 +90,7 @@
         <p>One file with everything, or several: a body plus garments and props. .glb, .gltf, .obj, .fbx, .stl, .ply, or a <a href="https://github.com/khelevaster-ship-it/Meshshears" target="_blank" rel="noopener">MeshShears</a> .zip.</p>
         <button id="emptyOpen" class="primary">Choose files</button>
         <button id="emptyBody" title="A new MakeHuman body with the game skeleton in it">Or start from a new body</button>
+        <button id="emptyTest" title="Tobb, a Meshy model from our game, cut into his pieces in MeshShears, with his body">Load the test model</button>
         <button id="resume" hidden>Continue where you left off</button>
         <p class="sub">Your models stay on your computer. Nothing is uploaded.</p>
       </div>
