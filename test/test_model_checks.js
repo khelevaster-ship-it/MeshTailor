@@ -10,6 +10,9 @@ const BREAKS = {
   testbutton: ["app.js", '$("emptyTest").addEventListener("click", () => loadTestModel().then(firstGuide));', ""],
   // the body is left out: the pieces come with nothing to wear them
   testbody: ["app.js", 'const TEST_FILES = [["test_model/tobb_body.js", "Tobb_body.glb"], ', "const TEST_FILES = ["],
+  // a cut tapped where it waits beside the body (no longer laid aside) is read there, not where it was drawn (Joel 1 Dec:
+  // "the garment does not go round the trunk" ... "nothing needs to be on the body to work")
+  asdrawn: ["app.js", "if (q.cloth && q.role === \"cloth\") {", "if (!q.aside && q.mesh.position.x !== 0) return toWorld(q.mesh.geometry.attributes.position.array, q.mesh.matrixWorld); if (q.cloth && q.role === \"cloth\") {"],
 };
 // the pieces painted on the Paint to Cut page, as MeshShears names them (Boots and Strap come in two parts each)
 const PIECES = ["Tunic", "Shoulder pelt", "Strap", "Belt", "Knife", "Boots", "underwear"];
@@ -40,6 +43,18 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("dressed: Get dressed puts every piece on him where it was drawn (the tunic from his knees to his shoulders, the boots at his feet, nothing off to one side)",
     !!tun && tun[1].y0 > 0.25 && tun[1].y0 < 0.42 && tun[1].y1 > 0.78 && tun[1].y1 < 0.92 && boots.length >= 1 && boots.every(([, f]) => f.y0 < 0.03 && f.y1 < 0.3) && near.length === 0,
     fit ? Object.entries(fit).map(([n, f]) => n + " " + f.y0.toFixed(2) + "-" + f.y1.toFixed(2) + " x" + f.cx.toFixed(2) + " z" + f.cz.toFixed(2)).join(", ") : "not dressed");
+  // 3. straight after loading (nothing put on), the tunic tapped where it waits beside the body (as on a phone, which picks it
+  // up and puts it down there): a new garment is still read from where it was drawn, and comes out on him
+  let auto = null;
+  if (opened && body.length) {
+    await pg.evaluate(() => window.__clothpinApi.loadTestModel()); await pg.waitForFunction(() => window.__clothpin.pieces.length >= 9 && document.getElementById("loading").hidden, null, { timeout: 120000 });
+    auto = await pg.evaluate(async () => { const S = window.__clothpin, t = S.pieces.find(q => /^Tunic/.test(q.name)); t.aside = false; window.__clothpinApi.select(t);
+      S.noKindCard = true; let read = null; const real = window.__clothpinApi.runGarment;
+      // only the reading (the type card's step) is run: it is what said "does not go round the trunk"
+      const inp = window.__clothpinApi.garmentInput(t); try { read = (await window.__clothpinApi.runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; } catch (e) { return { error: e.message }; }
+      return { type: read.type.shoulders, sure: read.type.sure !== false }; });
+  }
+  check("asdrawn: the tunic tapped where it waits beside the body is still read where it was drawn (nothing has to be on him) (break asdrawn)", !!auto && !auto.error && auto.type === "two", JSON.stringify(auto));
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   await browser.close(); console.log(fails ? fails + " test model check(s) FAILED" + (B ? " (BREAK=" + B + ")" : "") : "all test model checks pass" + (B ? " (BREAK=" + B + ")" : "")); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });
