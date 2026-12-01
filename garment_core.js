@@ -581,6 +581,9 @@
     let scale = null;
     if (opts && opts.source && BRK !== "scalesensor") { const sL = bodyLandmarks(opts.source.field, u, opts.source.P), w = warpToBody(sL, L, [G].concat(extras || []));
       G = w.pts[0]; extras = w.pts.slice(1); scale = { widthRatio: w.ratio, heights: w.heights }; }
+    // the other worn pieces (a pelt, a strap, a cape: everything but the belts), warped the same way when the cut is from another figure
+    let covers = (opts && opts.covers) || [];
+    if (covers.length && opts.source && BRK !== "scalesensor") covers = warpToBody(bodyLandmarks(opts.source.field, u, opts.source.P), L, covers).pts;
     const n = G.length / 3;
     const arm = new Uint8Array(n); for (let i = 0; i < n; i++) arm[i] = onArm(L, G[i * 3], G[i * 3 + 1], G[i * 3 + 2]) ? 1 : 0;
     const rd = { notes: [] };
@@ -610,7 +613,20 @@
     const hid = [0, 0]; if (BRK !== "hiddenshoulder") for (const E of extras || []) for (const sd of [1, -1]) { const xs = mA[0] + sd * 0.6 * wA; let topY = -Infinity; for (let i = 0; i < bodyP.length; i += 3) if (Math.abs(bodyP[i] - xs) < 0.01 * u && bodyP[i + 1] < L.neck) topY = Math.max(topY, bodyP[i + 1]);
       for (let i = 0; i < E.length; i += 3) if (Math.abs(E[i] - xs) < 0.015 * u && E[i + 1] > topY - 0.01 * u && E[i + 1] < topY + 0.08 * u) hid[sd > 0 ? 0 : 1]++; }
     rd.hidden = hid;
-    const covered = [cover[0] > 10 || hid[0] > 10, cover[1] > 10 || hid[1] > 10];
+    // the other worn pieces (opts.covers), read at three stations across each shoulder (0.35, 0.6 and 0.85 of the way out):
+    // a piece over all three (a pelt, a cape) means the tunic most likely went on under it, so that shoulder counts as covered
+    // but the read is "not sure" (the card asks); a narrow one (a strap, a baldric) decides nothing: a strap is worn over a
+    // bare shoulder as often as over a sleeve (break coverbelts: the covers are not looked at, the old belts-only rule;
+    // break strapcovers: a piece over any one station counts)
+    const wide = [0, 0], coverNames = [[], []];
+    if (BRK !== "coverbelts") covers.forEach((E, ci) => { for (const sd of [1, -1]) { let st = 0;
+      for (const f of [0.35, 0.6, 0.85]) { const xs = mA[0] + sd * f * wA; let topY = -Infinity; for (let i = 0; i < bodyP.length; i += 3) if (Math.abs(bodyP[i] - xs) < 0.01 * u && bodyP[i + 1] < L.neck) topY = Math.max(topY, bodyP[i + 1]);
+        let c = 0; for (let i = 0; i < E.length; i += 3) if (Math.abs(E[i] - xs) < 0.015 * u && E[i + 1] > topY - 0.01 * u && E[i + 1] < topY + 0.08 * u) c++; if (c > 5) st++; }
+      if (st === 3 || (BRK === "strapcovers" && st > 0)) { wide[sd > 0 ? 0 : 1]++; coverNames[sd > 0 ? 0 : 1].push(ci); } } });
+    rd.covers = wide;
+    const own = [cover[0] > 10 || hid[0] > 10, cover[1] > 10 || hid[1] > 10], covered = [own[0] || wide[0] > 0, own[1] || wide[1] > 0];
+    let sure = true;
+    for (const k of [0, 1]) if (!own[k] && wide[k]) { sure = false; rd.notes.push("the " + (k ? "left" : "right") + " shoulder is bare in the cut but under another piece (" + coverNames[k].map(i => (opts.coverNames && opts.coverNames[i]) || "piece " + (i + 1)).join(", ") + "): read as covered, not sure"); }
     // a two-strap dress asked for (27 Nov: "the dresses aren't togas"): both shoulders covered, the cut's covered side read for both (break toga)
     // the garment's type is set once and saved with the cut (opts.shoulders "two" | "one"; left out: read from the cut).
     // Read alone, a two-strap dress whose second strap is thin passes for one shoulder (break toga)
@@ -626,9 +642,15 @@
     for (let i = 0; i < n; i++) if (G[i * 3 + 1] > L.armpit - 0.1 * H) { const k = b(G[i * 3]); gTop.set(k, Math.max(gTop.get(k) || -Infinity, G[i * 3 + 1])); }
     // from the neck out: it starts where the garment's top first comes within 1 cm of its highest (the neck point) and runs
     // on while there is garment (gaps of 2 cm at most) to the cap's end
-    let gmax = -Infinity; for (const [k, v] of gTop) if (k >= 0 && k < 80) gmax = Math.max(gmax, v);
     // (never nearer the middle than the neck's half-width x 1.1: the opening must pass the head)
     const kMin = Math.ceil(1.1 * L.neckHalf / (0.01 * u));
+    // a standing collar (the cut's top higher than the body's shoulder there by more than 2.5% of the height) is not the
+    // shoulder line: clamped to the shoulder top + 2.5%, and the highest point is looked for only from the neck opening out
+    // (it was taken over the collar too, nothing came within 1 cm of it and the read crashed; break collarmax)
+    let clamped = 0;
+    if (BRK !== "collarmax") for (const [k, v] of gTop) { const bt = bodyTop.get(k); if (bt !== undefined && v > bt + 0.025 * H) { gTop.set(k, bt + 0.025 * H); if (k >= kMin) clamped++; } }
+    if (clamped) rd.notes.push("a standing collar or a high shoulder rose above the body's shoulder at " + clamped + " cm: the shoulder line is kept 2.5% of the height above the body there (a real high shoulder pad would be lost)");
+    let gmax = -Infinity; for (const [k, v] of gTop) if (k >= (BRK === "collarmax" ? 0 : kMin) && k < 80) gmax = Math.max(gmax, v);
     const run = []; let k0 = -1;
     for (let k = kMin; k < 80; k++) { const gt = gTop.get(k); if (gt !== undefined && gt >= gmax - 0.01 * u) { k0 = k; break; } }
     if (k0 >= 0) for (let k = k0, miss = 0; k < 80 && miss <= 2; k++) { const gt = gTop.get(k); if (gt === undefined || gt < L.armpit - 0.1 * H) { miss++; continue; }
@@ -638,6 +660,9 @@
     // (a cut that hugs the neck, hung, pulls tight round it; the new garment has no fastening)
     { const nx = L.neckHalf + 0.025 * H; if (BRK !== "neckease" && run.length > 1 && run[0][0] < nx) { let k = 0; while (k + 1 < run.length && run[k + 1][0] <= nx) k++;
         const a = run[k], b = run[Math.min(k + 1, run.length - 1)], t = b[0] > a[0] ? (nx - a[0]) / (b[0] - a[0]) : 0; run.splice(0, k + 1, [nx, a[1] + Math.max(0, Math.min(1, t)) * (b[1] - a[1])]); } }
+    // a line too short to read (fewer than 2 points): the body's own shoulder from the neck opening out to the arm, 1.5 cm above it
+    if (run.length < 2 && BRK !== "collarmax") { run.length = 0; for (let k = kMin; k < kMin + 30; k++) { const bt = bodyTop.get(k); if (bt !== undefined) run.push([k * 0.01 * u, bt + 0.015 * u]); }
+      rd.notes.push("the cut's shoulder line could not be read: the body's own shoulder was used"); if (run.length < 2) throw new Error("the body's shoulder could not be found"); }
     const top = []; const want = 6; for (let k = 0; k < want; k++) { const p = run[Math.round(k * (run.length - 1) / (want - 1))]; top.push([p[0], p[1] - 0.004 * u]); }
     // (a short run picks the same point twice: a zero-length outline edge, which made the cloth blow up on a small body)
     for (let k = top.length - 1; k > 0; k--) if (BRK !== "topdup" && Math.hypot(top[k][0] - top[k - 1][0], top[k][1] - top[k - 1][1]) < 1e-6 * u) top.splice(k, 1);
@@ -674,7 +699,7 @@
     // left the hip short of cloth); the waist's tape stays in the readings for the fit control
     if (belt && BRK !== "beltwaist") { const k = m.sides.findIndex(q => rd.tapes.some(t => t[3] === "waist" && Math.abs(t[0] - q[0]) < 1e-6)); if (k >= 0) m.sides = m.sides.filter((q, i) => i !== k); }
     // what kind of garment: the tunic family only for now
-    const type = { family: "tunic", guessed, shoulders: covered[0] && covered[1] ? "two" : "one", openSide: armholeY < L.armpit - 0.08 * H, belt: !!belt };
+    const type = { family: "tunic", guessed, sure: wantType ? true : sure, shoulders: covered[0] && covered[1] ? "two" : "one", openSide: armholeY < L.armpit - 0.08 * H, belt: !!belt };
     rd.scale = scale;
     return { m, yRef, belt, type, L, readings: rd };
   }
@@ -803,7 +828,7 @@
   function makeGarment(inp) {
     if (inp.onStep) inp.onStep("Measuring the cut on the body", 0);
     const D = inp.D, u = inp.u, B = { P: inp.body.P, T: inp.body.T }; B.F = new D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
-    const ex = inp.extras || [], ro = { shoulders: inp.shoulders || null };
+    const ex = inp.extras || [], ro = { shoulders: inp.shoulders || null, covers: inp.covers || [], coverNames: inp.coverNames || [] };
     let own = null, rdRef = null; if (inp.from) { own = { P: inp.from.P, T: inp.from.T }; own.F = new D.BodyField(own.P, own.T, 0.01 * u, 0.15 * u); }
     // the type is the cut's, read on the body it was cut on and kept for every other body (read again on a new body, a
     // stooped elder's second shoulder can pass for bare: the man's tunic came out one-shoulder on a generated elder; break typecarry)
@@ -824,7 +849,7 @@
     const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
     return { x: new Float32Array(x), T: new Uint32Array(M.T), uv: new Float32Array(M.uv), side: new Int8Array(M.side), kind: M.kind, inBand: r.band ? new Uint8Array(r.band.inBand) : null,
       pattern: r.pattern, belt: rd.belt, type: rd.type,
-      report: { fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, crumple: r.crumple } };
+      report: { fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
   }
 
   // ---------- Stage 6: picture, paint, belt, boots, gear ----------

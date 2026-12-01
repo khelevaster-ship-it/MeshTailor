@@ -1537,6 +1537,9 @@
     const sf = bodySurf(body), o = p.opts;
     return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: ptsOf(p),
       extras: S.pieces.filter(q => q !== p && q.role !== "body" && GARMENT_BELTS.test(q.name)).map(ptsOf),
+      // every other worn piece (a pelt, a strap, a cape): a shoulder bare in the cut but under a wide one is read as covered, not sure
+      ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && q.name !== pn && !GARMENT_BELTS.test(q.name));
+        return { covers: cv.map(ptsOf), coverNames: cv.map(q => q.name) }; })(),
       shoulders: o.gType || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) };
   }
   // Stage 6, on by default: the paint carried from the painted garment kept with the cut (Paint from), the belts drawn tight
@@ -1646,7 +1649,7 @@
       else setPieceGeometry(p, { P, UV: r.uv, T: r.T, groups: [[0, r.T.length, 0]] });
       // the type is kept with the cut from now on (read once if it was left to the cut)
       if (!p.opts.gType) p.opts.gType = r.type.shoulders;
-      p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
+      p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, sure: r.type.sure !== false, readNotes: (r.report && r.report.readNotes) || [], fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
         painted: !!(fin && fin.picture), paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
       garmentLook(p, fin && fin.picture);
       if (fin) { const fp = finishParts(p); [[fp.belts, fin.belts], [fp.boots, fin.boots], [fp.gear, fin.gear]].forEach(([qs, Ws]) => qs.forEach((q, k) => { if (Ws[k]) { placeWorn(q, Ws[k]); p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
