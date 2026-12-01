@@ -906,9 +906,155 @@
   // paint, hand print and bands, not one flat colour): each picture pixel's point on the new cloth takes the colour of the
   // nearest point of the painted garment. src: { P, T, UV, img: { w, h, ch, data } } (v = 0 at the top row); sz: picture size.
   // Returns { w, h, data (RGBA), d95 (how far the two garments are apart at the 95th percentile) } (break nopaint: one colour)
-  function carryPaint(pk, src, sz, u) {
-    sz = sz || 2048; u = u || 1; const W = sz, data = new Uint8ClampedArray(W * W * 4), mask = new Uint8Array(W * W), P = pk.P, T = pk.T, U = pk.U, nT = T.length / 3;
-    const grid = triGrid(src.P, src.T, 0.03 * u), im = src.img, dists = [];
+  // field (the body's, optional): with it, only the painted garment's OUTER layer gives paint. A cut Meshy garment carries
+  // linings and inner faces painted pale (skin-like) and holes where a strap, belt or pelt lay; the nearest point of a new
+  // garment sitting 2-4 cm off the old one often fell on a lining and wore a colour the outside never shows (Joel, 1 Dec: "the
+  // garment that gets painted needs to not invent colors for spots that get added"). Each painted triangle is binned at the
+  // body point under it; a triangle more than 4 mm under the outermost one there is a lining (break paintlining: all used).
+  // The new garment's heights are read against the old one's from the hem up and the neck down, so a hem band keeps its
+  // size and place on a longer or shorter garment (Joel: "if we are going to bake patterns the pattern needs to come across";
+  // break painthem: the point's own height)
+  // edgeDist: a mesh's open edges (points welded within 0.5 mm, so sewn seams and picture seams are not edges) and, for every
+  // point, how far it is from the nearest edge along the mesh (Dijkstra over its edges) and which edge point that is
+  function edgeDist(P, T, u, pick) {
+    const n = P.length / 3, q = 0.0005 * (u || 1), id = new Int32Array(n), map = new Map(); let m = 0;
+    for (let i = 0; i < n; i++) { const k = Math.round(P[i * 3] / q) + "," + Math.round(P[i * 3 + 1] / q) + "," + Math.round(P[i * 3 + 2] / q); let w = map.get(k); if (w === undefined) { w = m++; map.set(k, w); } id[i] = w; }
+    const rep = new Int32Array(m).fill(-1); for (let i = 0; i < n; i++) if (rep[id[i]] < 0) rep[id[i]] = i;
+    const ec = new Map(), adj = Array.from({ length: m }, () => []);
+    for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { let a = id[T[t + k]], b = id[T[t + (k + 1) % 3]]; if (a === b) continue; if (a > b) { const x = a; a = b; b = x; }
+      const key = a * m + b; const c = ec.get(key); if (c === undefined) { ec.set(key, 1); adj[a].push(b); adj[b].push(a); } else ec.set(key, c + 1); }
+    const len = (a, b) => Math.hypot(P[rep[a] * 3] - P[rep[b] * 3], P[rep[a] * 3 + 1] - P[rep[b] * 3 + 1], P[rep[a] * 3 + 2] - P[rep[b] * 3 + 2]);
+    // the edges' loops (a hem, a neck, an armhole, a hole): boundary points joined by boundary edges, each with its middle and length
+    const lp = new Int32Array(m).fill(-1), loops = [], badj = new Map(); for (const [key, c] of ec) if (c === 1) { const a = Math.floor(key / m), b = key % m; (badj.get(a) || badj.set(a, []).get(a)).push(b); (badj.get(b) || badj.set(b, []).get(b)).push(a); }
+    for (const [v0] of badj) { if (lp[v0] >= 0) continue; const L = { c: [0, 0, 0], n: 0, len: 0, id: loops.length }, st = [v0]; lp[v0] = L.id;
+      while (st.length) { const v = st.pop(), pv = rep[v] * 3; L.c[0] += P[pv]; L.c[1] += P[pv + 1]; L.c[2] += P[pv + 2]; L.n++; for (const w of badj.get(v) || []) { if (v < w) L.len += len(v, w); if (lp[w] < 0) { lp[w] = L.id; st.push(w); } } }
+      L.c = L.c.map(x => x / L.n); loops.push(L); }
+    // distance along the mesh from the edge points picked (all of them unless pick says which), and which edge point it is;
+    // pick is given the edge points ([point, x, y, z]) and returns a Map point -> label (else each point's label is its loop)
+    const lab = pick ? pick([...badj.keys()].map(v => [v, P[rep[v] * 3], P[rep[v] * 3 + 1], P[rep[v] * 3 + 2]])) : null;
+    const dw = new Float64Array(m).fill(Infinity), from = new Int32Array(m).fill(-1), heap = [];
+    const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let s = i; if (l < heap.length && heap[l][0] < heap[s][0]) s = l; if (r < heap.length && heap[r][0] < heap[s][0]) s = r; if (s === i) break; [heap[s], heap[i]] = [heap[i], heap[s]]; i = s; } } return top; };
+    for (const [v] of badj) if (!lab || lab.has(v)) { dw[v] = 0; from[v] = v; push(0, v); }
+    while (heap.length) { const [d, v] = pop(); if (d > dw[v]) continue;
+      for (const w of adj[v]) { const nd = d + len(v, w); if (nd < dw[w]) { dw[w] = nd; from[w] = from[v]; push(nd, w); } } }
+    const d = new Float32Array(n), fr = new Int32Array(n), loop = new Int32Array(n).fill(-1), onEdge = new Uint8Array(n);
+    for (let i = 0; i < n; i++) { d[i] = dw[id[i]]; fr[i] = from[id[i]] >= 0 ? rep[from[id[i]]] : i; if (from[id[i]] >= 0) loop[i] = lab ? lab.get(from[id[i]]) : lp[from[id[i]]]; if (dw[id[i]] === 0) onEdge[i] = 1; }
+    return { d, from: fr, loop, loops, onEdge };
+  }
+  function outerLayer(src, field, u) {
+    const nT = src.T.length / 3, keep = new Uint8Array(nT).fill(1); if (!field || BRK === "paintlining") return keep;
+    // a face with more cloth just outside it (along its normal turned away from the body, within 2 cm) is under another layer:
+    // a lining, or the inner wall of a two-wall shell (before: the outermost face in each 1.2 cm patch of the body kept, which on
+    // a skirt hanging 5-7 cm out, where far-apart cloth reads as over the same patch of body, dropped a third of the outer cloth
+    // and shredded its edges)
+    const s = [0, 0, 0, 0], cs = 0.01 * u, reach = 0.02 * u, g = new Map(), gk = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791);
+    for (let t = 0; t < nT; t++) { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < 3; k++) for (let c = 0; c < 3; c++) { const v = src.P[src.T[t * 3 + k] * 3 + c]; lo[c] = Math.min(lo[c], v); hi[c] = Math.max(hi[c], v); }
+      for (let i = Math.floor(lo[0] / cs); i <= Math.floor(hi[0] / cs); i++) for (let j = Math.floor(lo[1] / cs); j <= Math.floor(hi[1] / cs); j++) for (let k = Math.floor(lo[2] / cs); k <= Math.floor(hi[2] / cs); k++) { const kk = gk(i, j, k); let l = g.get(kk); if (!l) g.set(kk, l = []); l.push(t); } }
+    const seen = new Int32Array(nT).fill(-1);
+    for (let t = 0; t < nT; t++) { const a = src.T[t * 3] * 3, b = src.T[t * 3 + 1] * 3, c = src.T[t * 3 + 2] * 3, ox = (src.P[a] + src.P[b] + src.P[c]) / 3, oy = (src.P[a + 1] + src.P[b + 1] + src.P[c + 1]) / 3, oz = (src.P[a + 2] + src.P[b + 2] + src.P[c + 2]) / 3;
+      if (!field.sample(ox, oy, oz, s) || !isFinite(s[0])) continue;
+      const e1x = src.P[b] - src.P[a], e1y = src.P[b + 1] - src.P[a + 1], e1z = src.P[b + 2] - src.P[a + 2], e2x = src.P[c] - src.P[a], e2y = src.P[c + 1] - src.P[a + 1], e2z = src.P[c + 2] - src.P[a + 2];
+      let nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x; const l = Math.hypot(nx, ny, nz); if (!l) continue; nx /= l; ny /= l; nz /= l;
+      if (nx * s[1] + ny * s[2] + nz * s[3] < 0) { nx = -nx; ny = -ny; nz = -nz; }
+      let hit = false; for (let st = 0; st <= reach + 1e-9 && !hit; st += cs * 0.5) { const l2 = g.get(gk(Math.floor((ox + nx * st) / cs), Math.floor((oy + ny * st) / cs), Math.floor((oz + nz * st) / cs))); if (!l2) continue;
+        for (const q of l2) { if (q === t || seen[q] === t) continue; seen[q] = t; const A = src.T[q * 3] * 3, Bq = src.T[q * 3 + 1] * 3, C = src.T[q * 3 + 2] * 3;
+          const f1x = src.P[Bq] - src.P[A], f1y = src.P[Bq + 1] - src.P[A + 1], f1z = src.P[Bq + 2] - src.P[A + 2], f2x = src.P[C] - src.P[A], f2y = src.P[C + 1] - src.P[A + 1], f2z = src.P[C + 2] - src.P[A + 2];
+          const px = ny * f2z - nz * f2y, py = nz * f2x - nx * f2z, pz = nx * f2y - ny * f2x, det = f1x * px + f1y * py + f1z * pz; if (Math.abs(det) < 1e-14) continue;
+          const tx = ox - src.P[A], ty = oy - src.P[A + 1], tz = oz - src.P[A + 2], uu = (tx * px + ty * py + tz * pz) / det; if (uu < 0 || uu > 1) continue;
+          const qx = ty * f1z - tz * f1y, qy = tz * f1x - tx * f1z, qz = tx * f1y - ty * f1x, vv = (nx * qx + ny * qy + nz * qz) / det; if (vv < 0 || uu + vv > 1) continue;
+          const d = (f2x * qx + f2y * qy + f2z * qz) / det; if (d > 0.0005 * u && d < reach) { hit = true; break; } } }
+      if (hit) keep[t] = 0; }
+    // and a face turned toward the body (a lining seen through a hole or an armhole is the outermost layer there): the faces'
+    // way round is read from the majority of the outer layer's faces (a lining shows only where the outer cloth is missing), as a
+    // cut piece's winding is its own
+    if (BRK !== "paintfacing") { const f = new Int8Array(nT); let out = 0, inn = 0;
+      for (let t = 0; t < nT; t++) { if (!keep[t]) continue; const a = src.T[t * 3] * 3, b = src.T[t * 3 + 1] * 3, c = src.T[t * 3 + 2] * 3, e1 = [src.P[b] - src.P[a], src.P[b + 1] - src.P[a + 1], src.P[b + 2] - src.P[a + 2]], e2 = [src.P[c] - src.P[a], src.P[c + 1] - src.P[a + 1], src.P[c + 2] - src.P[a + 2]];
+        const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0], l = Math.hypot(nx, ny, nz) || 1;
+        if (!field.sample((src.P[a] + src.P[b] + src.P[c]) / 3, (src.P[a + 1] + src.P[b + 1] + src.P[c + 1]) / 3, (src.P[a + 2] + src.P[b + 2] + src.P[c + 2]) / 3, s)) continue;
+        const d = (nx * s[1] + ny * s[2] + nz * s[3]) / l; if (d > 0.1) { f[t] = 1; out++; } else if (d < -0.1) { f[t] = -1; inn++; } }
+      // (only faces clearly turned out are kept: a rim joining two walls, side-on, is neither cloth nor lining)
+      const good = out >= inn ? 1 : -1; for (let t = 0; t < nT; t++) if (keep[t] && f[t] !== good) keep[t] = 0; }
+    // and what is left of a lining comes in scraps: kept faces joined into pieces (points welded within 0.5 mm), and a piece of
+    // under 2% of the kept faces dropped (the outer cloth is one piece, or a few large ones)
+    { const q = 0.0005 * u, idm = new Map(), par = []; const vid = v => { const k = Math.round(src.P[v * 3] / q) + "," + Math.round(src.P[v * 3 + 1] / q) + "," + Math.round(src.P[v * 3 + 2] / q); let w = idm.get(k); if (w === undefined) { w = par.length; par.push(w); idm.set(k, w); } return w; };
+      const root = x => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }, tv = new Int32Array(nT).fill(-1); let total = 0;
+      for (let t = 0; t < nT; t++) if (keep[t]) { const a = vid(src.T[t * 3]), b = vid(src.T[t * 3 + 1]), c = vid(src.T[t * 3 + 2]); par[root(b)] = root(a); par[root(c)] = root(a); tv[t] = a; total++; }
+      const cnt = new Map(); for (let t = 0; t < nT; t++) if (tv[t] >= 0) { const r = root(tv[t]); cnt.set(r, (cnt.get(r) || 0) + 1); }
+      if (BRK !== "paintscraps") for (let t = 0; t < nT; t++) if (tv[t] >= 0 && cnt.get(root(tv[t])) < 0.02 * total) keep[t] = 0; }
+    return keep;
+  }
+  function carryPaint(pk, src, sz, u, field) {
+    sz = sz || 2048; u = u || 1; const W = sz, data = new Uint8ClampedArray(W * W * 4), mask = new Uint8Array(W * W), P0 = pk.P, T = pk.T, U = pk.U, nT = T.length / 3;
+    const keep = outerLayer(src, field, u), sT = [];
+    for (let t = 0; t < keep.length; t++) if (keep[t]) sT.push(src.T[t * 3], src.T[t * 3 + 1], src.T[t * 3 + 2]);
+    const tmap = []; for (let t = 0; t < keep.length; t++) if (keep[t]) tmap.push(t);
+    const grid0 = triGrid(src.P, new Uint32Array(sT), 0.03 * u), grid = { nearest: (x, y, z, r) => { const h = grid0.nearest(x, y, z, r); if (h) h[0] = tmap[h[0]]; return h; } }, im = src.img, dists = [];
+    // (the old garment's edges are those of its outer layer: a cut Meshy shell is closed at its hem and armholes, two walls
+    // joined round the rim, so its own open edges are only where it was cut; the outer layer stops at the rims)
+    // each garment's edges (hem, neck, armholes) and how far every point is from the nearest one along the cloth: a point
+    // within a band of an edge takes its paint from the old garment at the same distance from the matching old edge, so a hem
+    // band, a neck band or an armhole trim keeps its width and its place on a garment longer, wider or cut differently (before:
+    // the nearest point, which smeared an armhole trim over the new shoulders and broke the hem triangles; Joel 1 Dec "if we are
+    // going to bake patterns the pattern needs to come across"). A point past the band takes paint only from the old garment's
+    // own inner cloth, 6.5 cm or more from its edges (never a trim stretched inward), and a point with neither within reach is filled from its painted
+    // neighbours (break paintedge: the nearest point everywhere)
+    const P = P0, B = 0.05 * u, eN = edgeDist(P, T, u);
+    // each edge point of the old outer layer is given to the new garment's edge it is nearest (its hem to the new hem however
+    // much longer the new garment is), and only when it is about as far from that edge as the old edge as a whole is (the
+    // outer layer's small holes, a strap's slot or a belt's gap, matched by no new edge, give no band); distances on the old
+    // garment are measured from those points only. (Before: whole loops matched by their middles; the outer layer of a cut
+    // Meshy shell has its neck, an armhole and the strap's slot joined at pinch points into one loop, whose middle matched
+    // nothing, and the neck took the armhole's trim)
+    const nE = []; for (let i = 0; i < P.length / 3; i++) if (eN.onEdge[i] && eN.loop[i] >= 0) nE.push(i);
+    const off = eN.loops.map(() => [0, 0, 0]);
+    const eS = BRK === "paintedge" ? null : edgeDist(src.P, new Uint32Array(sT), u, sv => {
+      const near = sv.map(([, x, y, z]) => { let bi = -1, bd = Infinity; for (const i of nE) { const d = (P[i * 3] - x) ** 2 + (P[i * 3 + 1] - y) ** 2 + (P[i * 3 + 2] - z) ** 2; if (d < bd) { bd = d; bi = i; } } return [bi, Math.sqrt(bd)]; });
+      // how far each new edge is from the old edges: the median of its points' distances to the nearest old edge point
+      const gap = eN.loops.map(() => []);
+      for (const i of nE) { let bd = Infinity; for (let j = 0; j < sv.length; j++) bd = Math.min(bd, (P[i * 3] - sv[j][1]) ** 2 + (P[i * 3 + 1] - sv[j][2]) ** 2 + (P[i * 3 + 2] - sv[j][3]) ** 2); gap[eN.loop[i]].push(Math.sqrt(bd)); }
+      const med = gap.map(g => { if (!g.length) return Infinity; g.sort((a, b) => a - b); return g[g.length >> 1]; }), m = new Map();
+      sv.forEach(([v], j) => { const [i, d] = near[j]; if (i < 0) return; const l = eN.loop[i]; if (d <= Math.min(0.35 * u, 1.5 * med[l] + 0.03 * u)) m.set(v, l); });
+      // and each new edge's shift to its old points (middle to middle), so a band's point is looked for at the old edge point
+      // opposite the new one
+      const c = eN.loops.map(() => [0, 0, 0, 0]); sv.forEach(([v, x, y, z]) => { const l = m.get(v); if (l === undefined) return; c[l][0] += x; c[l][1] += y; c[l][2] += z; c[l][3]++; });
+      c.forEach((q, l) => { if (q[3]) for (let k = 0; k < 3; k++) off[l][k] = q[k] / q[3] - eN.loops[l].c[k]; });
+      return m; });
+    // (and none from the rim of a hole in the old cloth, 2 cm round it: a strap's slot or a cut-away pelt leaves the strap's own
+    // colour on the cloth round the cut, which spread over the new garment where the strap had been; break painthole)
+    const eA = eS && BRK !== "painthole" ? edgeDist(src.P, new Uint32Array(sT), u) : null, rim = v => eA && eA.d[v] < 0.02 * u;
+    const inT = [], inMap = []; for (let t = 0; t < keep.length; t++) if (keep[t] && (!eS || Math.min(eS.d[src.T[t * 3]], eS.d[src.T[t * 3 + 1]], eS.d[src.T[t * 3 + 2]]) >= 1.3 * B) && !(rim(src.T[t * 3]) || rim(src.T[t * 3 + 1]) || rim(src.T[t * 3 + 2]))) { inT.push(src.T[t * 3], src.T[t * 3 + 1], src.T[t * 3 + 2]); inMap.push(t); }
+    const gridIn0 = eS ? triGrid(src.P, new Uint32Array(inT), 0.03 * u) : null;
+    // (the rim's place in the old picture, so a triangle painted by sliding between its corners never slides across it: two
+    // corners either side of a hole's corner would; such a pixel looks itself up)
+    const rimPic = eA ? new Uint8Array(src.img.w * src.img.h) : null;
+    if (rimPic) { const iw = src.img.w, ih = src.img.h; for (let t = 0; t < keep.length; t++) { if (!keep[t]) continue; const A = src.T[t * 3], Bv = src.T[t * 3 + 1], C = src.T[t * 3 + 2]; if (!(rim(A) || rim(Bv) || rim(C))) continue;
+      const ax = src.UV[A * 2] * iw, ay = src.UV[A * 2 + 1] * ih, bx = src.UV[Bv * 2] * iw, by = src.UV[Bv * 2 + 1] * ih, cx = src.UV[C * 2] * iw, cy = src.UV[C * 2 + 1] * ih, den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
+      for (let y = Math.max(0, Math.floor(Math.min(ay, by, cy)) - 1); y <= Math.min(ih - 1, Math.ceil(Math.max(ay, by, cy)) + 1); y++) for (let x = Math.max(0, Math.floor(Math.min(ax, bx, cx)) - 1); x <= Math.min(iw - 1, Math.ceil(Math.max(ax, bx, cx)) + 1); x++) {
+        if (Math.abs(den) > 1e-12) { const qx = x + 0.5, qy = y + 0.5, l0 = ((by - cy) * (qx - cx) + (cx - bx) * (qy - cy)) / den, l1 = ((cy - ay) * (qx - cx) + (ax - cx) * (qy - cy)) / den; if (l0 < -0.5 || l1 < -0.5 || l0 + l1 > 1.5) continue; }
+        rimPic[y * iw + x] = 1; } } }
+    const onRim = (uu, vv) => rimPic && rimPic[Math.max(0, Math.min(src.img.h - 1, Math.floor(vv * src.img.h))) * src.img.w + Math.max(0, Math.min(src.img.w - 1, Math.floor(uu * src.img.w)))];
+    const uvOf = h => { const t = h[0], a = src.T[t * 3], b = src.T[t * 3 + 1], c = src.T[t * 3 + 2], w0 = 1 - h[1] - h[2]; return [w0 * src.UV[a * 2] + h[1] * src.UV[b * 2] + h[2] * src.UV[c * 2], w0 * src.UV[a * 2 + 1] + h[1] * src.UV[b * 2 + 1] + h[2] * src.UV[c * 2 + 1], h[3]]; };
+    // the old garment's band points (outer layer, within the band + 1 cm of an edge) and its edge points, in cells
+    const cell = 0.01 * u, ck = (x, y, z) => ((Math.floor(x / cell) * 73856093) ^ (Math.floor(y / cell) * 19349663) ^ (Math.floor(z / cell) * 83492791)) | 0;
+    const bandG = new Map(), edgeG = new Map(); if (eS) { const ok = new Uint8Array(src.P.length / 3); for (let t = 0; t < keep.length; t++) if (keep[t]) for (let k = 0; k < 3; k++) ok[src.T[t * 3 + k]] = 1;
+      for (let v = 0; v < ok.length; v++) { if (!ok[v]) continue; const x = src.P[v * 3], y = src.P[v * 3 + 1], z = src.P[v * 3 + 2], k = ck(x, y, z);
+        if (eS.d[v] < B + 0.01 * u) (bandG.get(k) || bandG.set(k, []).get(k)).push(v); if (eS.onEdge[v]) (edgeG.get(k) || edgeG.set(k, []).get(k)).push(v); } }
+
+    const nearIn = (G, x, y, z, r, test, extra) => { let best = -1, bd = Infinity; const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
+      for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) for (let k = -r; k <= r; k++) { const l = G.get(((cx + i) * 73856093 ^ (cy + j) * 19349663 ^ (cz + k) * 83492791) | 0); if (!l) continue;
+        for (const v of l) { if (test && !test(v)) continue; let d = Math.sqrt((src.P[v * 3] - x) ** 2 + (src.P[v * 3 + 1] - y) ** 2 + (src.P[v * 3 + 2] - z) ** 2); if (extra) d += extra(v); if (d < bd) { bd = d; best = v; } } } return best < 0 ? null : [best, bd]; };
+    // lookup: a point of the new garment, its distance to its edge (dn) and the edge point it measured from (b) -> [u, v, gap]
+    // (the old edge point opposite a new one is looked for once per 4 mm of the new edge)
+    const eMemo = new Map();
+    const lookup = (x, y, z, dn, bx, by, bz, lid) => {
+      if (!eS) { const h = grid.nearest(x, y, z, 4); return h ? uvOf(h) : null; }
+      if (dn < B && lid >= 0) { const mx = bx + off[lid][0], my = by + off[lid][1], mz = bz + off[lid][2], ek = lid + "," + Math.round(mx / (0.004 * u)) + "," + Math.round(my / (0.004 * u)) + "," + Math.round(mz / (0.004 * u));
+        let e = eMemo.get(ek); if (e === undefined) { e = nearIn(edgeG, mx, my, mz, 6, v => eS.loop[v] === lid); eMemo.set(ek, e); }
+        if (e) { const v0 = e[0], qx = src.P[v0 * 3] + x - bx, qy = src.P[v0 * 3 + 1] + y - by, qz = src.P[v0 * 3 + 2] + z - bz;
+          const m = nearIn(bandG, qx, qy, qz, 3, v => Math.abs(eS.d[v] - dn) < 0.006 * u, v => 4 * Math.abs(eS.d[v] - dn)); if (m) return [src.UV[m[0] * 2], src.UV[m[0] * 2 + 1], m[1]]; } }
+      const h = gridIn0.nearest(x, y, z, 4); if (!h) return null; h[0] = inMap[h[0]]; return uvOf(h); };
     const colourAt = (t, s1, t1) => { const a = src.T[t * 3], b = src.T[t * 3 + 1], c = src.T[t * 3 + 2], w0 = 1 - s1 - t1;
       const uu = w0 * src.UV[a * 2] + s1 * src.UV[b * 2] + t1 * src.UV[c * 2], vv = w0 * src.UV[a * 2 + 1] + s1 * src.UV[b * 2 + 1] + t1 * src.UV[c * 2 + 1];
       const px = Math.max(0, Math.min(im.w - 1, Math.floor(uu * im.w))), py = Math.max(0, Math.min(im.h - 1, Math.floor(vv * im.h))), o = (py * im.w + px) * im.ch; return [im.data[o], im.data[o + 1], im.data[o + 2]]; };
@@ -916,9 +1062,8 @@
     // triangle whose three corners land close together in that picture is filled by sliding between them, and only a
     // triangle across a seam of the painted picture looks up every pixel (break paintslow: every pixel looks up; 30 s -> ~2 s)
     const nV = P.length / 3, sUV = new Float32Array(nV * 2), sD = new Float32Array(nV), sOK = new Uint8Array(nV);
-    if (BRK !== "nopaint" && BRK !== "paintslow") { for (let i = 0; i < nV; i++) { const h = grid.nearest(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], 4); if (!h) continue;
-      const t = h[0], a = src.T[t * 3], b = src.T[t * 3 + 1], c = src.T[t * 3 + 2], w0 = 1 - h[1] - h[2];
-      sUV[i * 2] = w0 * src.UV[a * 2] + h[1] * src.UV[b * 2] + h[2] * src.UV[c * 2]; sUV[i * 2 + 1] = w0 * src.UV[a * 2 + 1] + h[1] * src.UV[b * 2 + 1] + h[2] * src.UV[c * 2 + 1]; sD[i] = h[3]; sOK[i] = 1; } }
+    if (BRK !== "nopaint" && BRK !== "paintslow") { for (let i = 0; i < nV; i++) { const b = eN.from[i] * 3, h = lookup(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], eN.d[i], P[b], P[b + 1], P[b + 2], eN.loop[i]); if (!h) continue;
+      sUV[i * 2] = h[0]; sUV[i * 2 + 1] = h[1]; sD[i] = h[2]; sOK[i] = 1; } }
     // how far apart two neighbours usually are in the painted picture, per metre of cloth (a triangle 3x past that is across a seam)
     const ratios = []; for (let f = 0; f < nT; f += 3) { const a = T[f * 3], b = T[f * 3 + 1]; if (!sOK[a] || !sOK[b]) continue; const d3 = Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
       if (d3 > 1e-6) ratios.push(Math.hypot(sUV[a * 2] - sUV[b * 2], sUV[a * 2 + 1] - sUV[b * 2 + 1]) / d3); }
@@ -928,27 +1073,44 @@
         if (du > rMax * Math.max(d3, 1e-6) + 2 / im.w) return false; } return true; };
     const texel = (uu, vv) => { const px = Math.max(0, Math.min(im.w - 1, Math.floor(uu * im.w))), py = Math.max(0, Math.min(im.h - 1, Math.floor(vv * im.h))), o = (py * im.w + px) * im.ch; return [im.data[o], im.data[o + 1], im.data[o + 2]]; };
     for (let i = 0; i < nV; i += 4) if (sOK[i]) dists.push(sD[i]);
+    const blk = BRK === "paintslow" ? 0 : Math.max(0, Math.round(Math.log2(W / 1024)));
     for (let f = 0; f < nT; f++) {
       const a = T[f * 3], b = T[f * 3 + 1], c = T[f * 3 + 2], ax = U[a * 2] * W, ay = U[a * 2 + 1] * W, bx = U[b * 2] * W, by = U[b * 2 + 1] * W, cx = U[c * 2] * W, cy = U[c * 2 + 1] * W;
       const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx))), x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx))), y0 = Math.max(0, Math.floor(Math.min(ay, by, cy))), y1 = Math.min(W - 1, Math.ceil(Math.max(ay, by, cy)));
       const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(den) < 1e-12) continue;
-      const slide = BRK !== "nopaint" && coherent(a, b, c);
+      const slide = BRK !== "nopaint" && coherent(a, b, c), memo = new Map();
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const qx = x + 0.5, qy = y + 0.5;
         const l0 = ((by - cy) * (qx - cx) + (cx - bx) * (qy - cy)) / den, l1 = ((cy - ay) * (qx - cx) + (ax - cx) * (qy - cy)) / den, l2 = 1 - l0 - l1;
         if (l0 < -1e-4 || l1 < -1e-4 || l2 < -1e-4) continue; const o = y * W + x; if (mask[o]) continue;
         const px = l0 * P[a * 3] + l1 * P[b * 3] + l2 * P[c * 3], py = l0 * P[a * 3 + 1] + l1 * P[b * 3 + 1] + l2 * P[c * 3 + 1], pz = l0 * P[a * 3 + 2] + l1 * P[b * 3 + 2] + l2 * P[c * 3 + 2];
-        let col = [150, 110, 70];
-        if (slide) col = texel(l0 * sUV[a * 2] + l1 * sUV[b * 2] + l2 * sUV[c * 2], l0 * sUV[a * 2 + 1] + l1 * sUV[b * 2 + 1] + l2 * sUV[c * 2 + 1]);
-        else if (BRK !== "nopaint") { const h = grid.nearest(px, py, pz, 4); if (h) { col = colourAt(h[0], h[1], h[2]); if ((o & 15) === 0) dists.push(h[3]); } }
+        // (a pixel with no paint within reach is left for the fill from its painted neighbours: never a made-up colour; break
+        // paintinvent: the old fixed brown)
+        let col = BRK === "nopaint" || BRK === "paintinvent" ? [150, 110, 70] : null;
+        if (slide) { const su = l0 * sUV[a * 2] + l1 * sUV[b * 2] + l2 * sUV[c * 2], sv2 = l0 * sUV[a * 2 + 1] + l1 * sUV[b * 2 + 1] + l2 * sUV[c * 2 + 1]; if (!onRim(su, sv2)) col = texel(su, sv2); }
+        // (a pixel that looks itself up shares the look-up of its block, 2 x 2 pixels on a 2048 picture: the old picture's
+        // detail is no finer, and a full-size picture took a minute)
+        const mk = (y >> blk) * 65536 + (x >> blk), mm = !col && blk ? memo.get(mk) : undefined; if (mm) col = mm;
+        if (!col && BRK !== "nopaint") { const ba = eN.from[a] * 3, bb = eN.from[b] * 3, bc = eN.from[c] * 3, dn = l0 * eN.d[a] + l1 * eN.d[b] + l2 * eN.d[c];
+          // (the edge point for a pixel: the pixel less its corners' blended offsets from their own edge points)
+          const ox = l0 * (P[a * 3] - P[ba]) + l1 * (P[b * 3] - P[bb]) + l2 * (P[c * 3] - P[bc]), oy = l0 * (P[a * 3 + 1] - P[ba + 1]) + l1 * (P[b * 3 + 1] - P[bb + 1]) + l2 * (P[c * 3 + 1] - P[bc + 1]), oz = l0 * (P[a * 3 + 2] - P[ba + 2]) + l1 * (P[b * 3 + 2] - P[bb + 2]) + l2 * (P[c * 3 + 2] - P[bc + 2]);
+          const lid = l0 >= l1 && l0 >= l2 ? eN.loop[a] : l1 >= l2 ? eN.loop[b] : eN.loop[c], h = lookup(px, py, pz, dn, px - ox, py - oy, pz - oz, lid); if (h) { col = texel(h[0], h[1]); if (blk) memo.set(mk, col); if ((o & 15) === 0) dists.push(h[2]); } }
+        if (!col) continue;
         data[o * 4] = col[0]; data[o * 4 + 1] = col[1]; data[o * 4 + 2] = col[2]; data[o * 4 + 3] = 255; mask[o] = 1; } }
     // the islands' edges padded outward (no dark seams once the picture is made smaller), the rest one middle colour
     // (ring by ring from the painted edge: only the pixels next to it are looked at, not the whole picture each time)
     let ring = []; for (let o = 0; o < W * W; o++) if (mask[o]) { const x = o % W; if ((x > 0 && !mask[o - 1]) || (x < W - 1 && !mask[o + 1]) || (o >= W && !mask[o - W]) || (o < W * W - W && !mask[o + W])) ring.push(o); }
-    for (let it = 0; it < 12 && ring.length; it++) { const add = [];
+    // (inside an island every unpainted pixel is filled ring by ring from its painted neighbours, however far; outside the
+    // islands 12 rings of padding)
+    const inIsl = new Uint8Array(W * W); for (let f = 0; f < nT; f++) { const a = T[f * 3], b = T[f * 3 + 1], c = T[f * 3 + 2], ax = U[a * 2] * W, ay = U[a * 2 + 1] * W, bx = U[b * 2] * W, by = U[b * 2 + 1] * W, cx = U[c * 2] * W, cy = U[c * 2 + 1] * W;
+      const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy); if (Math.abs(den) < 1e-12) continue;
+      for (let y = Math.max(0, Math.floor(Math.min(ay, by, cy))); y <= Math.min(W - 1, Math.ceil(Math.max(ay, by, cy))); y++) for (let x = Math.max(0, Math.floor(Math.min(ax, bx, cx))); x <= Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx))); x++) {
+        const l0 = ((by - cy) * (x + 0.5 - cx) + (cx - bx) * (y + 0.5 - cy)) / den, l1 = ((cy - ay) * (x + 0.5 - cx) + (ax - cx) * (y + 0.5 - cy)) / den; if (l0 >= -1e-4 && l1 >= -1e-4 && 1 - l0 - l1 >= -1e-4) inIsl[y * W + x] = 1; } }
+    for (let it = 0; ring.length && (it < 12 || ring.some(o => inIsl[o])); it++) { const add = [];
       for (const q of ring) { const x = q % W; for (const o of [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q - W, q + W]) { if (o < 0 || o >= W * W || mask[o]) continue;
         mask[o] = 2; data[o * 4] = data[q * 4]; data[o * 4 + 1] = data[q * 4 + 1]; data[o * 4 + 2] = data[q * 4 + 2]; data[o * 4 + 3] = 255; add.push(o); } }
       ring = add; }
-    for (let o = 0; o < W * W; o++) if (!mask[o]) { data[o * 4] = 120; data[o * 4 + 1] = 100; data[o * 4 + 2] = 80; data[o * 4 + 3] = 255; }
+    { let r = 0, g2 = 0, b = 0, k = 0; for (let o = 0; o < W * W; o += 7) if (mask[o] === 1) { r += data[o * 4]; g2 += data[o * 4 + 1]; b += data[o * 4 + 2]; k++; } k = k || 1;
+      for (let o = 0; o < W * W; o++) if (!mask[o]) { data[o * 4] = r / k; data[o * 4 + 1] = g2 / k; data[o * 4 + 2] = b / k; data[o * 4 + 3] = 255; } }
     dists.sort((a, b) => a - b); return { w: W, h: W, data, d95: dists.length ? dists[Math.floor(0.95 * (dists.length - 1))] : Infinity };
   }
   // a ring drawn onto what is under it, slice by slice round a centre: each height's outline is moved to the under-surface's
@@ -1037,7 +1199,7 @@
   function finishGarment(inp) {
     const u = inp.u || 1, g = inp.g, F = new inp.D.BodyField(inp.body.P, inp.body.T, 0.01 * u, 0.15 * u), say = inp.onStep || (() => {});
     say(inp.paint ? "Carrying your paint onto the new garment" : "Laying out the garment's picture", 0.9);
-    const pack = packPanels(g.x, g.T, g.uv, g.side), pic = inp.paint ? carryPaint(pack, inp.paint, inp.sz || 2048, u) : null;
+    const pack = packPanels(g.x, g.T, g.uv, g.side), pic = inp.paint ? carryPaint(pack, inp.paint, inp.sz || 2048, u, F) : null;
     if ((inp.belts || []).length) say("Drawing the belt tight", 0.95);
     // every accessory goes through the fit core's one entry when it is loaded (it measures each fit: inside the body, showing
     // through, gap, stretch, wall thickness, rigid error; fitting plan step 4), else the fits below directly
@@ -1094,7 +1256,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
+  const api = { GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);
