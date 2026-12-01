@@ -105,7 +105,8 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: pattern and cloth | `node test/garment_checks.js`, `cloth_quality_checks.js` | 13 and 6 pass |
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Reading a cut under a pelt, a strap or with a standing collar | `node test/read_cover_checks.js` | 4 pass; 3 breaks each fail |
-| The garment type card | `node test/type_card_checks.js` | 4 pass; 2 breaks each fail |
+| Labels, the type and kinds cards | `node test/type_card_checks.js` | 8 pass; 4 breaks each fail |
+| What each accessory is (kinds) | `node test/fit_kind_checks.js` | 6 pass; 4 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 34 pass; 18 breaks each fail |
 | New body and the game skeleton | `node test/body_checks.js` | 15 pass; 7 breaks each fail |
@@ -133,6 +134,7 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
 - `index.html` and `app.js` are the page.
 - `drape_core.js` is the cloth (position-based cloth on a light net; the full mesh rides on it).
 - `garment_core.js` makes a brand-new garment from a cut (measured, cut from flat panels, hung); the page runs it on a core of its own, with a progress bar and Stop.
+- `fit_core.js` is the accessory fitting stage (being built): what each piece is (by its label, or guessed and asked), and its parts.
 - `heal_core.js` and `cover_core.js` find holes and close them.
 - `rig_core.js` is the bones: which bone is which, the weights for every piece, and the poses.
 - `body_core.js` makes New bodies and fits the game skeleton; `body_shapes.js` (MakeHuman's shapes) and

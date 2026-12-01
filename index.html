@@ -75,8 +75,11 @@
     <div id="gravArrow" title="Which way gravity pulls"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" stroke-opacity=".25"/><path id="gravPath" d="M32 14v34M22 38l10 10 10-10"/></svg></div>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <div id="loading" hidden>Loading…</div>
-    <div id="typeCard" role="dialog" aria-labelledby="typeCardTitle" hidden><div class="typecard"><div id="typeCardTitle"></div><div id="typeCardWhy"></div>
+    <div id="typeCard" role="dialog" aria-labelledby="typeCardTitle" hidden><div class="typecard"><div id="typeCardTitle"></div><div id="typeCardWhy"></div><div id="typeCardKinds" class="sub"></div>
       <div class="typebtns"><button id="typeTwo">Two shoulders</button><button id="typeOne">One shoulder</button><button id="typeCancel" class="ghost">Cancel</button></div></div></div>
+    <div id="kindCard" role="dialog" aria-labelledby="kindCardTitle" hidden><div class="typecard"><div id="kindCardTitle">What are these pieces?</div>
+      <div class="sub">They have no label from the cut, so here is a guess for each. Your answer is kept with the piece.</div><div id="kindCardRows"></div>
+      <div class="typebtns"><button id="kindOk" class="primary">Fit them like this</button><button id="kindCancel" class="ghost">Cancel</button></div></div></div>
     <div id="making" hidden><div class="makingcard"><div id="makingText">Making a new garment…</div><div class="makingtrack"><div id="makingBar"></div></div><button id="makingStop" class="ghost">Stop</button></div></div>
     <div id="empty">
       <div class="emptycard">
@@ -154,6 +157,11 @@
         <button id="layerIn" title="Layer under">Closer to the body</button>
         <button id="layerOut" title="Layer over">Farther out</button>
         <span></span>
+      </div>
+      <div id="kindRow" hidden>
+        <div class="row"><label for="fitKind" class="grow">What it is</label>
+          <select id="fitKind" aria-label="What this piece is, for fitting it"><option value="">Automatic</option><option value="belt">Belt, sash</option><option value="footwear">Boots, shoes, wraps</option><option value="strap">Strap, baldric</option><option value="pelt">Pelt, cape</option><option value="gear">Rigid gear (knife, pouch, bag)</option><option value="soft">Other soft piece</option><option value="none">Leave alone</option></select></div>
+        <div class="row"><span id="kindHow" class="sub grow"></span></div>
       </div>
       <div id="clothOpts">
         <div class="row"><label for="fabric" class="grow">Fabric</label>
@@ -264,6 +272,7 @@
 <script src="vendor/DRACOLoader.js"></script>
 <script src="drape_core.js"></script>
 <script src="garment_core.js"></script>
+<script src="fit_core.js"></script>
 <script src="heal_core.js"></script>
 <script src="rig_core.js"></script>
 <script src="body_core.js"></script>

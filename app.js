@@ -1360,6 +1360,8 @@
     const solid = p && p.role === "solid";
     $("clothOpts").hidden = !!solid; $("solidOpts").hidden = !solid; $("clearPins").hidden = !!solid;
     if (!p) return;
+    { const show = p.role !== "body" && !p.garment, ks = $("fitKind"); $("kindRow").hidden = !show;
+      if (show) { ks.options[0].textContent = "Automatic: " + FitCore.KIND_TEXT[FitCore.kindByName(p.name) || pieceGuess(p).kind].toLowerCase(); ks.value = p.opts.kind || ""; $("kindHow").textContent = kindHow(p); } }
     const L = layered(), li = L.indexOf(p);
     $("layerNum").textContent = li >= 0 ? li + 1 : "–"; $("layerOf").textContent = L.length;
     $("layerIn").disabled = li <= 0; $("layerOut").disabled = li < 0 || li >= L.length - 1;
@@ -1528,7 +1530,26 @@
      sits. A new garment of two flat panels is cut to those numbers and this body, sewn at the shoulders and sides, hung with
      real cloth and its belt drawn in, and it takes the cut's place. The type (two shoulders or one) is set once and kept with
      the cut, so a two-strap dress never comes out as a one-shoulder toga; "Fitted" draws it toward the body. */
-  const GARMENT_BELTS = /belt|sash|girdle|cinch/i;
+  // what each accessory is (fitting plan step 3): the kind set in the piece card, else by its name, else guessed from its
+  // shape and where it sits on the body (shown, never silent); nothing on a figure depends on renaming its pieces
+  function bodyMarks() {
+    const body = S.pieces.find(q => q.role === "body"), F = bodyField(); if (!body || !F) return null;
+    if (S.marks && S.marksFor === body.id) return S.marks;
+    const sf = bodySurf(body); try { S.marks = { L: GarmentCore.bodyLandmarks(F, S.unit, sf.P), P: sf.P }; } catch (e) { S.marks = null; } S.marksFor = body.id; return S.marks;
+  }
+  function pieceGuess(q) {
+    const key = (S.marksFor || "") + ":" + (q.solidVersion || 0) + ":" + (q.aside ? 1 : 0);
+    if (q.kindGuess && q.kindGuessKey === key) return q.kindGuess;
+    const M = bodyMarks(); if (!M) return { kind: "soft", why: "no body" };
+    q.mesh.updateMatrixWorld(); const P = q.cloth && q.role === "cloth" ? new Float32Array(q.cloth.x) : worldPositions(q);
+    q.kindGuess = FitCore.guessKind(P, M.L, M.P, S.unit); q.kindGuessKey = key; return q.kindGuess;
+  }
+  function pieceKind(q) {
+    if (!q || q.role === "body") return null;
+    if (q.opts.kind && FitCore.KINDS.includes(q.opts.kind)) return q.opts.kind;
+    return FitCore.kindByName(q.name) || pieceGuess(q).kind;
+  }
+  function kindHow(q) { return q.opts.kind ? "set by you" : FitCore.kindByName(q.name) ? "by its name" : "guessed: " + pieceGuess(q).why; }
   function garmentInput(p) {
     const body = S.pieces.find(q => q.role === "body"); if (!body) return null;
     const toWorld = (A, m) => { const W = new Float32Array(A), v = new THREE.Vector3(); for (let i = 0; i < W.length; i += 3) { v.fromArray(W, i).applyMatrix4(m); v.toArray(W, i); } return W; };
@@ -1536,19 +1557,19 @@
       return toWorld(q.mesh.geometry.attributes.position.array, q.aside ? q.mesh.parent.matrixWorld : q.mesh.matrixWorld); };
     const sf = bodySurf(body), o = p.opts;
     return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: ptsOf(p),
-      extras: S.pieces.filter(q => q !== p && q.role !== "body" && GARMENT_BELTS.test(q.name)).map(ptsOf),
+      extras: S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && pieceKind(q) === "belt").map(ptsOf),
       // every other worn piece (a pelt, a strap, a cape): a shoulder bare in the cut but under a wide one is read as covered, not sure
-      ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && q.name !== pn && !GARMENT_BELTS.test(q.name));
+      ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && q.name !== pn && pieceKind(q) !== "belt" && pieceKind(q) !== "none");
         return { covers: cv.map(ptsOf), coverNames: cv.map(q => q.name) }; })(),
       shoulders: o.gType || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) };
   }
   // Stage 6, on by default: the paint carried from the painted garment kept with the cut (Paint from), the belts drawn tight
   // onto the new garment, the boots onto the legs and the rest of the gear kept outside it
-  const GARMENT_BOOTS = /boot|shoe|sandal/i;
   function finishParts(p) {
     const pn = garmentPaintName(p), others = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && q.name !== pn);
-    return { belts: others.filter(q => GARMENT_BELTS.test(q.name)), boots: others.filter(q => GARMENT_BOOTS.test(q.name) && !GARMENT_BELTS.test(q.name)),
-      gear: others.filter(q => !GARMENT_BELTS.test(q.name) && !GARMENT_BOOTS.test(q.name) && !q.garment) };
+    const k = q => pieceKind(q);
+    return { belts: others.filter(q => k(q) === "belt"), boots: others.filter(q => k(q) === "footwear"),
+      gear: others.filter(q => !["belt", "footwear", "none"].includes(k(q)) && !q.garment) };
   }
   function hasPicture(q) { return (Array.isArray(q.mesh.material) ? q.mesh.material : [q.mesh.material]).some(m => m && m.map && m.map.image); }
   // the piece whose paint the new garment wears: the one chosen in Paint from; left unset, the cut's own paint when it has one
@@ -1570,7 +1591,7 @@
       if (im && g.attributes.uv) { const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.drawImage(im, 0, 0);
         const d = cx.getImageData(0, 0, cv.width, cv.height); const flip = m.map.flipY, UV = new Float32Array(g.attributes.uv.array); if (flip) for (let i = 1; i < UV.length; i += 2) UV[i] = 1 - UV[i];
         paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } }; } }
-    const gearRigid = q => q.role === "solid" && /knife|bag|pouch|herb|buckle|bead|horn|cup|axe|tool/i.test(q.name);
+    const gearRigid = q => q.role === "solid" && pieceKind(q) === "gear";
     return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(ptsOf), boots: fp.boots.map(ptsOf), gear: fp.gear.map(q => ({ P: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q) })) };
   }
   // the garment is made on a core of its own (a worker started from the two cores' own text, so it also works when the tool
@@ -1587,9 +1608,9 @@
     };
   }
   function runGarment(inp, onStep) {
-    const viaWorker = !S.noGarmentWorker && typeof Worker !== "undefined" && DrapeCore.source && GarmentCore.source;
+    const viaWorker = !S.noGarmentWorker && typeof Worker !== "undefined" && DrapeCore.source && GarmentCore.source && FitCore.source;
     if (viaWorker) return new Promise((res, rej) => { let w;
-      try { const url = URL.createObjectURL(new Blob([DrapeCore.source + "\n" + GarmentCore.source + "\n(" + garmentWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); }
+      try { const url = URL.createObjectURL(new Blob([DrapeCore.source + "\n" + GarmentCore.source + "\n" + FitCore.source + "\n(" + garmentWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); }
       catch (e) { w = null; }
       if (!w) { setTimeout(() => { try { res(GarmentCore.makeAndFinish(Object.assign({ D }, inp))); } catch (e) { rej(e); } }, 30); return; }
       S.garmentStop = () => { w.terminate(); S.garmentStop = null; rej(new Error("stopped")); };
@@ -1637,6 +1658,10 @@
     try {
       // the type is confirmed once and kept with the cut: until it is, the cut is read on its own and the card asks before
       // anything is hung (a shoulder under a pelt reads "not sure"; Tobb's tunic came out a toga). Flag S.noTypeCard skips it
+      // a labelled cut (its MeshShears label) picks its pattern with no card; a label with no pattern yet says so
+      const lab = p.opts.gTypeConfirmed ? null : FitCore.garmentByName(p.name);
+      if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses and togas), so nothing was made.", 4000); return null; }
+      if (lab) { p.opts.gType = lab.shoulders; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "label"; inp.shoulders = lab.shoulders; if (S.sel === p) $("gType").value = lab.shoulders; markDirty(); }
       if (!p.opts.gTypeConfirmed && !S.noTypeCard) {
         makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
         const rd = (await runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; S.lastTypeRead = { secs: +((performance.now() - tr) / 1000).toFixed(1), type: rd.type, notes: rd.notes };
@@ -1646,6 +1671,10 @@
         p.opts.gType = pick; p.opts.gTypeConfirmed = true; inp.shoulders = pick; if (S.sel === p) $("gType").value = pick; markDirty();
         $("making").hidden = false; makingNote("Making a new " + p.name + ": starting…", 0);
       }
+      // unlabelled accessories are asked about once (their guess picked), labelled ones never (flag S.noKindCard skips it)
+      const unl = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment && !q.opts.kind && !FitCore.kindByName(q.name) && !FitCore.garmentByName(q.name) && q.name !== garmentPaintName(p));
+      if (unl.length && !S.noKindCard) { $("making").hidden = true; const ks = await kindCard(unl); if (!ks) { toast("Nothing was made. Pick what each piece is, or set it to Leave alone.", 3000); return null; }
+        pushUndo("Kinds of " + unl.length + " pieces"); unl.forEach((q, i) => { q.opts.kind = ks[i]; }); markDirty(); $("making").hidden = false; Object.assign(inp, garmentInput(p)); }
       const color = cutColour(p), t0 = performance.now(), name = p.name;
       const rr = await runGarment(inp, (text, frac) => { const el = performance.now() - t0; S.garmentStep = { text, frac };
         makingNote("New " + name + ": " + text + (frac > 0.04 ? ", " + fmtLeft(el * (1 - frac) / frac) : "") + ". You can keep working.", frac); });
@@ -1675,7 +1704,20 @@
   }
   $("newGarment").addEventListener("click", () => newGarment(S.sel));
   $("makingStop").addEventListener("click", () => { if (S.garmentStop) { makingNote("Stopping…", 0); S.garmentStop(); } });
+  $("fitKind").addEventListener("change", () => { const p = S.sel; if (!p) return; pushUndo("Kind of " + p.name); p.opts.kind = $("fitKind").value || null; refreshPieceCard(); markDirty(); });
   $("gType").addEventListener("change", () => { if (S.sel) { S.sel.opts.gType = $("gType").value || null; S.sel.opts.gTypeConfirmed = !!S.sel.opts.gType; markDirty(); } });
+  // the kinds card: one row per unlabelled piece, its guess picked; resolves the kinds in order, or null on Cancel
+  function kindCard(list) {
+    return new Promise(res => {
+      const box = $("kindCard"), rows = $("kindCardRows"); rows.innerHTML = "";
+      const sels = list.map(q => { const r = document.createElement("div"); r.className = "row"; const l = document.createElement("span"); l.className = "grow"; l.textContent = q.name;
+        const sel = document.createElement("select"); sel.setAttribute("aria-label", "What " + q.name + " is"); for (const k of FitCore.KINDS) { const o = document.createElement("option"); o.value = k; o.textContent = FitCore.KIND_TEXT[k]; sel.appendChild(o); }
+        const g = pieceGuess(q); sel.value = g.kind; sel.title = "Guessed: " + g.why; r.append(l, sel); rows.appendChild(r); return sel; });
+      box.hidden = false; S.kindCardOpen = list.map((q, i) => ({ piece: q.name, guess: sels[i].value }));
+      const done = v => { box.hidden = true; S.kindCardOpen = null; $("kindOk").onclick = $("kindCancel").onclick = null; res(v); };
+      $("kindOk").onclick = () => done(sels.map(s => s.value)); $("kindCancel").onclick = () => done(null); $("kindOk").focus();
+    });
+  }
   // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | null
   function typeCard(p, rd) {
     return new Promise(res => {
@@ -1683,6 +1725,8 @@
       $("typeCardTitle").textContent = "New " + p.name + ": " + (two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
       const why = (rd.notes || []).filter(n => /under another piece/.test(n));
       $("typeCardWhy").textContent = (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
+      const ks = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment).map(q => q.name + ": " + FitCore.KIND_TEXT[pieceKind(q)].toLowerCase() + (q.opts.kind || FitCore.kindByName(q.name) ? "" : " (guessed)"));
+      $("typeCardKinds").textContent = ks.length ? "The other pieces will be fitted as: " + ks.join("; ") + ". Change any in its piece card." : "";
       $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two);
       box.hidden = false; S.typeCardOpen = { piece: p.name, read: t.shoulders, sure: t.sure !== false };
       const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeCancel").onclick = null; res(v); };

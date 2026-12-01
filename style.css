@@ -182,8 +182,9 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #makingStop { grid-row: 1 / span 2; grid-column: 2; }
 
 /* the garment type card: asked once before a new garment is hung, kept with the cut */
-#typeCard { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; width: min(480px, calc(100% - 32px)); }
+#typeCard, #kindCard { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 6; width: min(480px, calc(100% - 32px)); }
 .typecard { background: var(--card, #1f2430); border: 1px solid var(--accent, #7aa2e8); border-radius: 12px; padding: 14px; box-shadow: 0 6px 24px rgba(0,0,0,.25); display: grid; gap: 8px; font-size: 13px; }
 #typeCardTitle { font-weight: 600; font-size: 14px; }
 #typeCardWhy { color: var(--muted); }
 .typebtns { display: flex; gap: 8px; flex-wrap: wrap; }
+#kindCardRows .row { gap: 8px; }
