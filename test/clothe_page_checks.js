@@ -5,6 +5,7 @@
 //   clothebutton: the button does nothing   clothecard: the card's choice is ignored (no garment is made)
 //   clotheref: the reference cut is read as it lies on this body (not read on its own body and graded)
 //   clothepaint: the reference's paint is dropped
+//   paintover: paint taken from under Tobb's other pieces   placeband: paint through the edge bands
 //   paintplace: the paint carried by nearest point, not by place   paintmirror: holes filled with the nearest spot's colour (flat)
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
@@ -17,6 +18,8 @@ const BREAKS = {
   clotheref: ["app.js", "if (!S.noClotheRef) p.refCut =", "if (false) p.refCut ="],
   clothepaint: ["app.js", "const m = ref.cutMesh;", "const m = ref.cutMesh; m.material = new THREE.MeshStandardMaterial();"],
   paintplace: ["garment_core.js", 'inp.paint.ref && BRK !== "paintplace"', "inp.paint.ref && false"],
+  paintover: ["garment_core.js", 'if (BRK !== "paintover") { let w = 0;', "if (false) { let w = 0;"],
+  placeband: ["garment_core.js", 'if (pk.placed && BRK !== "placeband")', "if (false)"],
   paintmirror: ["garment_core.js", 'h[3] > 0.003 * u && BRK !== "paintmirror"', "false"],
 };
 // each reference's hem: its lowest point over its body's floor, as a share of the body's height
@@ -46,7 +49,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         const lum = (x, y) => { x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(W - 1, y | 0)); const o = (y * W + x) * 4; return 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; };
         for (let t = 0; t < I.length; t += 21) { const uu = (UV[I[t] * 2] + UV[I[t + 1] * 2] + UV[I[t + 2] * 2]) / 3 * W, vv = (UV[I[t] * 2 + 1] + UV[I[t + 1] * 2 + 1] + UV[I[t + 2] * 2 + 1]) / 3 * W; let a1 = 0, a2 = 0;
           for (let a = -2; a <= 2; a++) for (let b2 = -2; b2 <= 2; b2++) { const l = lum(uu + a, vv + b2); a1 += l; a2 += l * l; } nf++; if (Math.sqrt(Math.max(0, a2 / 25 - (a1 / 25) ** 2)) < 1) flat++; } }
-      return { flat: nf ? +(flat / nf).toFixed(3) : 1, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
+      return { flat: nf ? +(flat / nf).toFixed(3) : 1, placed: g.garment.paintPlaced, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
         painted: !!g.garment.painted, spread: +(k ? Math.sqrt(s2 / k - (s1 / k) * (s1 / k)) : 0).toFixed(1), inside: g.garment.report.inside, cross: g.garment.report.cross, strain95: +(100 * g.garment.report.strain95).toFixed(1) }; }, name); };
   const good = (r, name, sh) => !!r && r.shoulders === sh && Math.abs(r.hem - HEM[name]) < 0.05 && r.y1 > 0.75 && Math.abs(r.cx) < 0.1 && r.inside === 0 && r.cross === 0 && r.strain95 < (name === "Tunic" ? 3 : 5);
   // 2. a toga: one shoulder, its hem where the boy's toga hangs, on the body, the reference's paint
@@ -60,6 +63,11 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   // the tunic's paint carried by its place on Tobb's tunic, holes filled with the cloth's own grain: no flat blocks (measured 1 Dec:
   // 2.6% with both, 16% without the mirrored fill, 58% carried by nearest point; Joel: "a little less obvious than this")
   check("paintblocks: the tunic's paint has no flat blocks (under 8% of its triangles one flat colour; breaks paintplace, paintmirror)", !!tun && tun.flat < 0.08, tun ? "flat " + (100 * tun.flat).toFixed(1) + "%" : "");
+  // where the tunic's paint came from: none from Tobb's tunic where his belt, strap or pelt lay over it (they left dark belt and
+  // strap lines on its picture), none through the edge bands (his neck opening, joined to the pelt's gaps, read as one edge and
+  // smeared the handprint; Joel 1 Dec "the hand is not whole", "a bunch of black or brown belt and strap lines")
+  check("paintsource: the tunic's paint comes from its own place on Tobb's tunic, none from under his belt, strap or pelt or through an edge band (under 0.5% each; breaks paintover, placeband)",
+    !!tun && !!tun.placed && tun.placed.under < 0.005 && tun.placed.band < 0.005, tun && tun.placed ? "under " + (100 * tun.placed.under).toFixed(1) + "%, band " + (100 * tun.placed.band).toFixed(1) + "%" : "no report");
   await pg.screenshot({ path: path.join(tmp, "clothe.png") }); if (process.env.SHOT) fs.copyFileSync(path.join(tmp, "clothe.png"), process.env.SHOT);
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   await browser.close(); console.log(fails ? fails + " clothe page check(s) FAILED" + (B ? " (BREAK=" + B + ")" : "") : "all clothe page checks pass" + (B ? " (BREAK=" + B + ")" : "")); process.exit(fails ? 1 : 0);

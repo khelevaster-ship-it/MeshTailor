@@ -1604,7 +1604,7 @@
         const d = cx.getImageData(0, 0, cv.width, cv.height); const flip = m.map.flipY, UV = new Float32Array(g.attributes.uv.array); if (flip) for (let i = 1; i < UV.length; i += 2) UV[i] = 1 - UV[i];
         paint = { P: ptsOf(src), T: new Uint32Array(g.index.array), UV, img: { w: cv.width, h: cv.height, ch: 4, data: d.data } };
         // Clothe's reference paint: carried by place on the reference, on its own body (garment_core placeOnRef)
-        if (src === p && p.refCut && p.refCut.cut.length === paint.P.length) { paint.P = new Float32Array(p.refCut.cut); paint.ref = { body: { P: new Float32Array(p.refCut.from.P), T: new Uint32Array(p.refCut.from.T) } }; } } }
+        if (src === p && p.refCut && p.refCut.cut.length === paint.P.length) { paint.P = new Float32Array(p.refCut.cut); paint.ref = { body: { P: new Float32Array(p.refCut.from.P), T: new Uint32Array(p.refCut.from.T) }, over: (p.refCut.over || []).map(q => new Float32Array(q)) }; } } }
     const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
     return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
       gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
@@ -1708,7 +1708,7 @@
       // the type is kept with the cut from now on (read once if it was left to the cut)
       if (!p.opts.gType) p.opts.gType = r.type.shoulders;
       p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, sure: r.type.sure !== false, readNotes: (r.report && r.report.readNotes) || [], fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
-        fitReports: fin && fin.reports ? fin.reports : [], belt: r.belt || null, painted: !!(fin && fin.picture), paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
+        fitReports: fin && fin.reports ? fin.reports : [], belt: r.belt || null, painted: !!(fin && fin.picture), paintPlaced: fin && fin.picture ? fin.picture.placed || null : null, paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
       garmentLook(p, fin && fin.picture);
       if (fin) { const fp = finishParts(p), fi = inp.finish; let ri = 0; [[fp.belts, fin.belts, fi.belts], [fp.boots, fin.boots, fi.boots], [fp.gear, fin.gear, fi.gear.map(x => x.P)]].forEach(([qs, Ws, Src]) => qs.forEach((q, k) => { const rep = Ws[k] ? p.garment.fitReports[ri] : null; if (rep) { rep.piece = q.name; ri++; }
           if (Ws[k]) { const kind = pieceKind(q), rigid = Ws === fin.gear ? !!fi.gear[k].rigid : false; placeWorn(q, Ws[k]); q.fit = { kind, rigid, src: Src[k], method: rep ? rep.method : null, report: rep || null }; p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
@@ -1734,8 +1734,10 @@
       $("clotheTunic").onclick = () => done("tunic"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null); $("clotheTunic").focus(); });
   }
   const CLOTHE_REFS = {
-    tunic: { files: [["test_model/tobb_body.js", "Tobb_body.glb"], ["test_model/tobb_pieces.js", "Tobb_hunter_test_model_all_pieces.glb"]], body: m => m.f === 0, cut: m => m.f === 1 && m.mesh.name === "Tunic", extras: m => m.f === 1 && m.mesh.name === "Belt" },
-    toga: { files: [["test_model/boy_toga.js", "Boy_toga_reference.glb"]], body: m => m.k === 0, cut: m => m.k === 1, extras: () => false, pushOut: 0.004 } };
+    tunic: { files: [["test_model/tobb_body.js", "Tobb_body.glb"], ["test_model/tobb_pieces.js", "Tobb_hunter_test_model_all_pieces.glb"]], body: m => m.f === 0, cut: m => m.f === 1 && m.mesh.name === "Tunic", extras: m => m.f === 1 && m.mesh.name === "Belt",
+      // (his other pieces lay over the tunic and left their colour on its picture: belt and strap lines, the pelt's shadow)
+      over: m => m.f === 1 && !/^(Tunic|underwear|Boots)/.test(m.mesh.name) },
+    toga: { files: [["test_model/boy_toga.js", "Boy_toga_reference.glb"]], body: m => m.k === 0, cut: m => m.k === 1, extras: () => false, over: () => false, pushOut: 0.004 } };
   async function clotheRef(kind) {
     const R = CLOTHE_REFS[kind], M = window.MeshTailorTestModel || {}, all = [];
     for (const [src, key] of R.files) if (!(window.MeshTailorTestModel || {})[key]) await testScript(src);
@@ -1743,7 +1745,7 @@
       const sc = await parseFile(new File([u8], key), []); sc.updateMatrixWorld(true); let k = 0; sc.traverse(o => { if (o.isMesh) all.push({ f, k: k++, mesh: bakeMesh(o) }); }); }
     const one = t => { const m = all.find(t); if (!m) throw new Error("the reference is missing a part"); return m.mesh; }, pos = m => new Float32Array(m.geometry.attributes.position.array);
     const body = one(R.body), cut = one(R.cut), extras = all.filter(R.extras).map(m => pos(m.mesh));
-    return { body: { P: pos(body), T: new Uint32Array(body.geometry.index.array) }, cutMesh: cut, cut: pos(cut), extras, pushOut: R.pushOut || 0 };
+    return { body: { P: pos(body), T: new Uint32Array(body.geometry.index.array) }, cutMesh: cut, cut: pos(cut), extras, over: all.filter(R.over).map(m => pos(m.mesh)), pushOut: R.pushOut || 0 };
   }
   async function clothe(kind) {
     const body = S.pieces.find(q => q.role === "body"); if (!body) { toast("Open a body first, or start from a new body.", 3000); return null; }
@@ -1756,7 +1758,7 @@
       // the reference is brought to this body's height (the file's own units do not matter), then put on it by its marks
       const sf = bodySurf(body), hOf = P => { let lo = 1e9, hi = -1e9; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return hi - lo; };
       const s = hOf(sf.P) / hOf(ref.body.P), sc = P => { for (let i = 0; i < P.length; i++) P[i] *= s; return P; };
-      sc(ref.body.P); sc(ref.cut); ref.extras.forEach(sc);
+      sc(ref.body.P); sc(ref.cut); ref.extras.forEach(sc); ref.over.forEach(sc);
       const u = S.unit, RF = new D.BodyField(ref.body.P, ref.body.T, 0.01 * u, 0.15 * u);
       if (ref.pushOut) RF.pushOut(ref.cut, ref.pushOut * u);   // (the MD toga dips up to 1 cm into the boy at the shoulder)
       const BF = new D.BodyField(sf.P, sf.T, 0.01 * u, 0.15 * u);
@@ -1766,7 +1768,7 @@
     const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], name + ".glb")], { inPlace: true, quiet: true }); hideLoading();
     const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) { toast("The " + name.toLowerCase() + " could not be added.", 4000); return null; }
     p.role = "solid"; p.aside = false; p.opts.gType = kind === "toga" ? "one" : "two";
-    if (!S.noClotheRef) p.refCut = { cut: ref.cut, from: ref.body, extras: ref.extras };   // (flag noClotheRef: the cut read as it lies on this body)
+    if (!S.noClotheRef) p.refCut = { cut: ref.cut, from: ref.body, extras: ref.extras, over: ref.over };   // (flag noClotheRef: the cut read as it lies on this body)
     select(p);
     const r = await newGarment(p);
     if (!r && S.pieces.includes(p) && !p.garment) { root.remove(p.mesh); S.pieces = S.pieces.filter(q => q !== p); afterPiecesChanged(false); }
