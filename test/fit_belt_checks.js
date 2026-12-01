@@ -1,5 +1,5 @@
 // The belt drawn onto the garment as a ring (fitting plan step 6): node test/fit_belt_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: oldbelt belttight beltparts beltangle)
+//   (BREAK=<name> makes one feature wrong on purpose: oldbelt belttight beltparts beltangle beltjoin)
 // Synthetic only (test/fit_fixtures.js): a known tunic gathered at the waist (16 folds, valleys 12 mm), on the man and the
 // child; a two-wall belt drawn on the ungathered cut (so it cuts through the gathers), raised 10 mm, with two hanger blocks
 // under it; and the same belt floating 12 mm out. The ring must sit on the fold crests, keep its shape round, and the
@@ -14,8 +14,9 @@ const t0 = Date.now(), f = v => (+v).toFixed(1);
 // the gap from the ring's inner face to the cloth's crests under it (mm), per 5-degree bin round the ring that is a crest
 // (its cloth the farthest out within 10 degrees): in each, the cloth point that comes closest to the ring (the ring's inner face read at that point's own angle); p50, p90, the least,
 // and the valley depth (how far the deepest cloth in a bin lies under its crest)
-function crestGap(P, ringN, cloth, clothT, u) {
+function crestGap(P, ringN, cloth, clothT, u, c) {
   let cx = 0, cz = 0, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < ringN; i++) { cx += P[i * 3] / ringN; cz += P[i * 3 + 2] / ringN; y0 = Math.min(y0, P[i * 3 + 1]); y1 = Math.max(y1, P[i * 3 + 1]); }
+  if (c) { cx = c[0]; cz = c[1]; }
   const F = 720, rin = new Float64Array(F).fill(Infinity), fb = a => Math.min(F - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * F));
   for (let i = 0; i < ringN; i++) { const b = fb(Math.atan2(P[i * 3 + 2] - cz, P[i * 3] - cx)); rin[b] = Math.min(rin[b], Math.hypot(P[i * 3] - cx, P[i * 3 + 2] - cz)); }
   const ok2 = []; for (let b = 0; b < F; b++) if (isFinite(rin[b])) ok2.push(b);
@@ -26,9 +27,10 @@ function crestGap(P, ringN, cloth, clothT, u) {
     for (let i = 0; i <= 6; i++) for (let j = 0; i + j <= 6; j++) { const wa = i / 6, wb = j / 6, wc = 1 - wa - wb; for (let c = 0; c < 3; c++) C.push(wa * cloth[ia + c] + wb * cloth[ib + c] + wc * cloth[ic + c]); } }
   cloth = C;
   for (let i = 0; i < cloth.length; i += 3) { if (cloth[i + 1] < lo || cloth[i + 1] > hi) continue; const a = Math.atan2(cloth[i + 2] - cz, cloth[i] - cx), b = Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)), r = Math.hypot(cloth[i] - cx, cloth[i + 2] - cz);
+    { const fb0 = fb(a), has = (d0, d1) => { for (let d = d0; d <= d1; d++) if (isFinite(rin[(fb0 + d + F) % F])) return true; return false; }; if (!has(-24, -16) || !has(16, 24)) continue; }   // (only where the ring is, 10 degrees in from a half belt's ends)
     gb[b] = Math.min(gb[b], rAt(a) - r); rmax[b] = Math.max(rmax[b], r); rmin[b] = Math.min(rmin[b], r); }
   // the crests: bins whose cloth reaches farthest within 10 degrees either side (a bin down in a gather's valley is bridged)
-  const g = [], v = []; for (let b = 0; b < NA; b++) { if (!isFinite(gb[b])) continue; v.push(1000 * (rmax[b] - rmin[b]) / u); let top = true; for (let d = -2; d <= 2; d++) if (rmax[(b + d + NA) % NA] > rmax[b]) top = false; if (top) g.push(1000 * gb[b] / u); }
+  const g = [], v = []; for (let b = 0; b < NA; b++) { if (!isFinite(gb[b])) continue; v.push(1000 * (rmax[b] - rmin[b]) / u); let top = true; for (let d = -2; d <= 2; d++) if (rmax[(b + d + NA) % NA] > rmax[b]) top = false; if (top) { g.push(1000 * gb[b] / u); } }
   g.sort((a, b) => a - b); v.sort((a, b) => a - b); const q = (a, p) => a[Math.min(a.length - 1, Math.floor(p * a.length))];
   return { p50: q(g, 0.5), p90: q(g, 0.9), min: g[0], valley: q(v, 0.9), crests: g.length };
 }
@@ -64,6 +66,17 @@ for (const fig of ["man", "child"]) {
       "rigid error " + (100 * worst).toFixed(3) + "%, moved off the ring " + f(1000 * drift / u) + " mm");
   }
 }
+// 3. a belt cut in halves (front and back, as Tobb's) is read as one belt round the waist, so the garment is drawn in there
+//    and each half is fitted as an arc of the ring (break beltjoin: each half alone reads no belt). Showing through is held
+//    to no more than as drawn: the measure reads a half belt about its own middle, which is off to one side
+{ const G = require("../garment_core.js"), B = X.body("man"), u = B.u, cloth0 = X.tunic(B), b = X.belt(B, cloth0), yb = b.y0 + 0.015 * u, cloth = X.folds(B, cloth0, 0.006 * u, 16, yb), band = [yb - 0.015 * u, yb + 0.015 * u];
+  const half = front => { const keep = new Int32Array(b.P.length / 3).fill(-1), P = [], T = []; for (let i = 0; i < keep.length; i++) if ((b.P[i * 3 + 2] - b.c[1] >= 0) === front) { keep[i] = P.length / 3; P.push(b.P[i * 3], b.P[i * 3 + 1] + 0.01 * u, b.P[i * 3 + 2]); }
+    for (let t = 0; t < b.T.length; t += 3) { const q = [keep[b.T[t]], keep[b.T[t + 1]], keep[b.T[t + 2]]]; if (q.every(v => v >= 0)) T.push(...q); } return { P: new Float32Array(P), T: new Uint32Array(T) }; };
+  const F2 = half(true), K2 = half(false), read = G.readBelt(B.L, [F2.P, K2.P]), alone = G.readBelt(B.L, [F2.P]);
+  const fits = [F2, K2].map(h => { const r = K.fitWorn({ kind: "belt", P: h.P, T: h.T, u, cloth: { x: cloth.P, T: cloth.T, belt: band }, body: { P: B.BP, field: B.F, H: B.H } }); const m0 = K.measureWorn({ P: h.P, src: h.P, T: h.T, u, field: B.F, under: [B.BP, cloth.P], layers: [cloth.P] }); return { r, cg: crestGap(r.P, h.P.length / 3, cloth.P, cloth.T, u, b.c), m: r.report, show0: m0.show }; });
+  ok("halves: a belt cut in front and back halves is read as one belt round the waist, and each half is fitted on the crests as an arc (break beltjoin)",
+    !!read && !alone && Math.abs((read[0] + read[1]) / 2 - (b.y0 + 0.015 * u + 0.01 * u)) < 0.01 * u && fits.every(x => x.r.method === "ring fit" && x.m.inside === 0 && x.m.show <= x.show0 && x.cg.p50 <= 2 && x.cg.p90 <= 4 && x.m.flipped === 0),
+    "read " + (read ? "band at " + f(1000 * ((read[0] + read[1]) / 2 - b.y0) / u) + " mm over the belt's foot" : "no belt") + " (one half alone: " + (alone ? "a belt" : "none") + "); " + fits.map((x, k) => (k ? "back: " : "front: ") + x.r.method + (x.r.fellBack ? " (" + x.r.fellBack + ")" : "") + ", crest gap p50/p90 " + f(x.cg.p50) + "/" + f(x.cg.p90) + " mm, showing " + x.m.show + ", stretch p95 " + f(100 * x.m.stretchP95) + "%").join("; ")); }
 console.log("time " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
 console.log(fail ? fail + " belt check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all " + pass + " belt checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : ""));
 process.exit(fail ? 1 : 0);

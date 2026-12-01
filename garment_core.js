@@ -505,8 +505,10 @@
     // per direction round the trunk (36), the middle height of the piece's points near the trunk between crotch and armpit,
     // and how tall it is there; a piece seen in at least 27 directions goes round the body: the band is the median middle
     // plus and minus half the median height (a tilted belt reads as its mean height)
-    let best = null;
-    for (const P of pieces) { const ys = Array.from({ length: 36 }, () => []);
+    // (the pieces read together too: a belt cut in halves, front and back, goes round only as a pair; Tobb's, 1 Dec; break
+    // beltjoin: each piece alone)
+    let best = null; const all = pieces.length > 1 && BRK !== "beltjoin" ? (() => { let n = 0; for (const P of pieces) n += P.length; const A = new Float32Array(n); let o = 0; for (const P of pieces) { A.set(P, o); o += P.length; } return A; })() : null;
+    for (const P of all ? pieces.concat([all]) : pieces) { const ys = Array.from({ length: 36 }, () => []);
       for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; if (y < L.crotch || y > L.armpit) continue; const m = L.mid(y), dx = P[i] - m[0], dz = P[i + 2] - m[1];
         if (Math.hypot(dx, dz) > L.half(y) + 0.06 * L.H) continue; ys[Math.min(35, Math.floor((Math.atan2(dz, dx) + Math.PI) / (2 * Math.PI) * 36))].push(y); }
       const mids = [], tall = [];

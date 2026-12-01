@@ -308,13 +308,21 @@
     const u = o.u || 1, n = A.length / 3, G = GC(), clear = (o.clear === undefined ? 1.5 : o.clear) / 1000 * u, NA = 360, TAU = 2 * Math.PI;
     if (BRK === "oldbelt") return { P: G.fitBelt(A, o.clothX, o.band, u, o.clothT, o.field), ring: n, riders: 0, old: true };
     const pp = T && T.length ? pieceParts(A, T, 0.0005 * u) : { parts: [{ n, verts: Int32Array.from({ length: n }, (_, i) => i) }] };
-    let cx = 0, cz = 0; for (let i = 0; i < n; i++) { cx += A[i * 3] / n; cz += A[i * 3 + 2] / n; }
-    const isRing = new Uint8Array(n), riders = [];
-    for (const part of pp.parts) { const seen = new Uint8Array(36); for (const i of part.verts) seen[Math.min(35, Math.floor((Math.atan2(A[i * 3 + 2] - cz, A[i * 3] - cx) + Math.PI) / TAU * 36))] = 1;
-      let k = 0; for (const v of seen) k += v; if (k >= 27 || BRK === "beltparts") for (const i of part.verts) isRing[i] = 1; else riders.push(part.verts); }
+    // the middle round which it goes: the cloth's middle over the piece's height (a belt cut in halves, front and back, has
+    // its own middle off to one side); with no cloth there, the piece's own
+    let cx = 0, cz = 0, py0 = Infinity, py1 = -Infinity; for (let i = 0; i < n; i++) { cx += A[i * 3] / n; cz += A[i * 3 + 2] / n; py0 = Math.min(py0, A[i * 3 + 1]); py1 = Math.max(py1, A[i * 3 + 1]); }
+    { const C = o.clothX; let sx = 0, sz = 0, sn = 0; for (let i = 0; i < C.length; i += 3) if (C[i + 1] >= py0 && C[i + 1] <= py1) { sx += C[i]; sz += C[i + 2]; sn++; } if (sn >= 20) { cx = sx / sn; cz = sz / sn; } }
+    // the parts: one seen from 27 of 36 directions round that middle is a ring; failing that, the largest seen from 9 or more
+    // (a quarter round) is an arc of one (a half belt); the rest ride (break beltparts: every part wrapped)
+    const isRing = new Uint8Array(n), riders = [], cov = pp.parts.map(part => { const seen = new Uint8Array(36); for (const i of part.verts) seen[Math.min(35, Math.floor((Math.atan2(A[i * 3 + 2] - cz, A[i * 3] - cx) + Math.PI) / TAU * 36))] = 1; let k = 0; for (const v of seen) k += v; return k; });
+    let arc = false; const band = pp.parts.map((p2, k) => cov[k] >= 27 || BRK === "beltparts");
+    if (!band.some(Boolean)) { let best = -1; pp.parts.forEach((p2, k) => { if (cov[k] >= 9 && (best < 0 || p2.n > pp.parts[best].n)) best = k; }); if (best >= 0) { band[best] = true; arc = true; } }
+    pp.parts.forEach((part, k) => { if (band[k]) for (const i of part.verts) isRing[i] = 1; else riders.push(part.verts); });
     let nr = 0; for (let i = 0; i < n; i++) nr += isRing[i];
-    if (!nr) { for (let i = 0; i < n; i++) isRing[i] = 1; riders.length = 0; nr = n; }
-    cx = cz = 0; for (let i = 0; i < n; i++) if (isRing[i]) { cx += A[i * 3] / nr; cz += A[i * 3 + 2] / nr; }
+    // no part goes even a quarter round (a hanger or buckle cut as its own piece): not a ring, not wrapped
+    if (!nr) return { P: new Float32Array(A), ring: 0, riders: riders.length, noRing: true };
+    // (a whole ring goes round its own middle)
+    if (!arc) { cx = cz = 0; for (let i = 0; i < n; i++) if (isRing[i]) { cx += A[i * 3] / nr; cz += A[i * 3 + 2] / nr; } }
     const binOf = a => (((a + Math.PI) / TAU * NA) % NA + NA) % NA, ang = new Float64Array(n), rad = new Float64Array(n);
     let y0 = Infinity, y1 = -Infinity, ym = 0;
     for (let i = 0; i < n; i++) { ang[i] = Math.atan2(A[i * 3 + 2] - cz, A[i * 3] - cx); rad[i] = Math.hypot(A[i * 3] - cx, A[i * 3 + 2] - cz); if (isRing[i]) { y0 = Math.min(y0, A[i * 3 + 1]); y1 = Math.max(y1, A[i * 3 + 1]); ym += A[i * 3 + 1] / nr; } }
@@ -327,7 +335,7 @@
     // (opened: a bin that caught only the outer wall, its inner point in the next bin, would read as a bump in the inner face)
     { const op = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -2; d <= 2; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; }; rin.set(op(op(rin, Math.min), Math.max)); }
     // the band: the ring's middle onto the band's middle (no band: where it is)
-    const dy = o.band ? (o.band[0] + o.band[1]) / 2 - ym : 0, w = y1 - y0, lo = y0 + dy + 0.2 * w, hi = y0 + dy + 0.8 * w;
+    const dy = o.band ? (o.band[0] + o.band[1]) / 2 - ym : 0, w = y1 - y0, lo = y0 + dy + (o.onBody ? -0.05 : 0.2) * w, hi = y0 + dy + (o.onBody ? 1.05 : 0.8) * w;   // (on bare skin, its whole width: the body is not gathered)
     // the cloth's outermost reach per angle over the ring's middle, gaps filled between the angles read; then closed (the
     // largest within a fold's width, then the least of those): the ring bridges a gather's valley and rests on its crests,
     // but follows any wider shape (the small of the back); then eased round, never under that
@@ -345,16 +353,21 @@
     const hw = BRK === "belttight" ? 0 : Math.max(1, Math.round((0.02 * H / Math.max(rm, 1e-9)) / TAU * NA)), win = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -hw; d <= hw; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; };
     const crest = win(win(R, Math.max), Math.min);
     for (let it = 0; it < (o.ease !== undefined ? o.ease : Math.round(hw * hw)); it++) { const c2 = Float64Array.from(crest); for (let b = 0; b < NA; b++) crest[b] = Math.max(crest[b], (c2[(b + NA - 1) % NA] + c2[b] + c2[(b + 1) % NA]) / 3); }
-    // each point keeps its share of the way round (the inner face's length as drawn against the new one's), so the belt is
-    // let out or taken in evenly and never stretched in one place (break beltangle: each point keeps its angle instead)
-    const arc = r => { const L = new Float64Array(NA + 1); for (let b = 0; b < NA; b++) { const a0 = (b + 0.5) / NA * TAU, a1 = (b + 1.5) / NA * TAU, r0 = r[b], r1 = r[(b + 1) % NA]; L[b + 1] = L[b] + Math.hypot(r1 * Math.cos(a1) - r0 * Math.cos(a0), r1 * Math.sin(a1) - r0 * Math.sin(a0)); } return L; };
-    const tgt = Float64Array.from(crest, v => v + clear), Ld = arc(rin), Ln = arc(tgt);
-    const share = a => { const f = binOf(a) - 0.5, b = Math.floor(f), t = f - b, bb = (b + NA) % NA; return (Ld[bb] + (Ld[bb + 1] - Ld[bb]) * t) / Ld[NA] + (b < 0 ? -Ld[NA] / Ld[NA] * 0 : 0); };
-    const angOfShare = sh => { sh = ((sh % 1) + 1) % 1; const L = sh * Ln[NA]; let lo2 = 0, hi2 = NA; while (hi2 - lo2 > 1) { const m = (lo2 + hi2) >> 1; if (Ln[m] <= L) lo2 = m; else hi2 = m; } const t = (L - Ln[lo2]) / ((Ln[lo2 + 1] - Ln[lo2]) || 1e-12); return (lo2 + 0.5 + t) / NA * TAU - Math.PI; };
-    const wrap = a => ((a + 3 * Math.PI) % TAU) - Math.PI, newAng = new Float64Array(n);
-    if (BRK !== "beltangle") { let best = 0, bestE = Infinity; for (let k = -40; k <= 40; k++) { const c = k / 800; let e = 0, m = 0; for (let i = 0; i < n; i += 7) if (isRing[i]) { e += Math.abs(wrap(angOfShare(share(ang[i]) + c) - ang[i])); m++; } if (e < bestE) { bestE = e; best = c; } }
-      for (let i = 0; i < n; i++) newAng[i] = isRing[i] ? angOfShare(share(ang[i]) + best) : ang[i]; }
-    else newAng.set(ang);
+    // each point keeps its place along the band by length: a whole ring is let out or taken in evenly (its share of the way
+    // round kept), an arc keeps its own length, laid along the new line from its middle (break beltangle: each point keeps its
+    // angle instead, and the band stretches where the new line bends differently)
+    const tgt = Float64Array.from(crest, v => v + clear), wrap = a => ((a + 3 * Math.PI) % TAU) - Math.PI, newAng = new Float64Array(n);
+    let start = 0; if (arc) { const occ = new Uint8Array(NA); for (let i = 0; i < n; i++) if (isRing[i]) occ[Math.floor(binOf(ang[i]))] = 1; let run = 0, bestRun = -1, end = 0;
+      for (let b = 0; b < 2 * NA; b++) { if (!occ[b % NA]) { run++; if (run > bestRun) { bestRun = run; end = b % NA; } } else run = 0; } start = (end + 1) % NA; }
+    const cum = r => { const L = new Float64Array(NA + 1); for (let k = 0; k < NA; k++) { const b = (start + k) % NA, b1 = (b + 1) % NA, a0 = (b + 0.5) / NA * TAU, a1 = a0 + TAU / NA; L[k + 1] = L[k] + Math.hypot(r[b1] * Math.cos(a1) - r[b] * Math.cos(a0), r[b1] * Math.sin(a1) - r[b] * Math.sin(a0)); } return L; };
+    const Ld = cum(rin), Ln = cum(tgt), posOf = a => (binOf(a) - 0.5 - start + 2 * NA) % NA, lenAt = (L, f) => { const k = Math.min(NA - 1, Math.floor(f)), t = f - k; return L[k] + (L[k + 1] - L[k]) * t; };
+    const angAt = (L, len) => { len = Math.max(0, Math.min(L[NA] - 1e-12, len)); let lo2 = 0, hi2 = NA; while (hi2 - lo2 > 1) { const m = (lo2 + hi2) >> 1; if (L[m] <= len) lo2 = m; else hi2 = m; } const t = (len - L[lo2]) / ((L[lo2 + 1] - L[lo2]) || 1e-12); return wrap((start + lo2 + t + 0.5) / NA * TAU - Math.PI); };
+    if (BRK === "beltangle") newAng.set(ang);
+    else if (arc) { let f0 = Infinity, f1 = -Infinity; for (let i = 0; i < n; i++) if (isRing[i]) { const f = posOf(ang[i]); f0 = Math.min(f0, f); f1 = Math.max(f1, f); }
+      const fm = (f0 + f1) / 2, d0 = lenAt(Ld, fm), n0 = lenAt(Ln, fm); for (let i = 0; i < n; i++) newAng[i] = isRing[i] ? angAt(Ln, n0 + lenAt(Ld, posOf(ang[i])) - d0) : ang[i]; }
+    else { const k = Ln[NA] / Ld[NA], shareTo = (sh) => { sh = ((sh % 1) + 1) % 1; return angAt(Ln, sh * Ln[NA]); }; let best = 0, bestE = Infinity; void k;
+      for (let kk = -40; kk <= 40; kk++) { const c = kk / 800; let e = 0; for (let i = 0; i < n; i += 7) if (isRing[i]) e += Math.abs(wrap(shareTo(lenAt(Ld, posOf(ang[i])) / Ld[NA] + c) - ang[i])); if (e < bestE) { bestE = e; best = c; } }
+      for (let i = 0; i < n; i++) newAng[i] = isRing[i] ? shareTo(lenAt(Ld, posOf(ang[i])) / Ld[NA] + best) : ang[i]; }
     const P = new Float32Array(A);
     for (let i = 0; i < n; i++) { if (!isRing[i]) continue; const a2 = newAng[i], r = at(tgt, a2) + (rad[i] - at(rin, ang[i]));
       P[i * 3] = cx + r * Math.cos(a2); P[i * 3 + 1] = A[i * 3 + 1] + dy; P[i * 3 + 2] = cz + r * Math.sin(a2); }
@@ -362,8 +375,10 @@
     for (const vs of riders) { let mx = 0, my = 0, mz = 0; for (const i of vs) { mx += A[i * 3] / vs.length; my += A[i * 3 + 1] / vs.length; mz += A[i * 3 + 2] / vs.length; }
       const near = []; for (let i = 0; i < n; i++) if (isRing[i]) near.push([Math.hypot(A[i * 3] - mx, A[i * 3 + 1] - my, A[i * 3 + 2] - mz), i]);
       near.sort((a, b) => a[0] - b[0]); const idx = near.slice(0, 40).map(x => x[1]), m = bestRigid(A, P, idx), Q = m.apply(A);
-      for (const i of vs) for (let c = 0; c < 3; c++) P[i * 3 + c] = Q[i * 3 + c]; }
-    return { P, ring: nr, riders: riders.length };
+      for (const i of vs) for (let c = 0; c < 3; c++) P[i * 3 + c] = Q[i * 3 + c];
+      // (clearing a rider off the cloth under it, by swinging it on where it hangs, is step 7's rider fit)
+ }
+    return { P, ring: nr, riders: riders.length, isRing };
   }
 
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
@@ -380,10 +395,13 @@
   }
   // what a fit must never do (the chain falls back when it does): more points inside the body or under the layers than as drawn,
   // a face turned over, stretch past the cap (30% by default), more self-crossings (10 spare), a part split off
-  function worse(m, m0, cap) {
+  function worse(m, m0, cap, ring) {
     const why = [];
     if (m.inside > m0.inside) why.push(m.inside + " points inside the body (as drawn " + m0.inside + ")");
-    if (m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
+    // (a ring is judged by what shows through it, not by points under the cloth: the skirt flaring out under a belt's lower
+    // edge reads as under the cloth there, as it does on a real belt)
+    if (ring && m.show > m0.show) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
+    if (!ring && m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
     if (m.flipped > m0.flipped) why.push(m.flipped + " faces turned over");
     if (m.stretchP95 > cap) why.push("stretch " + (100 * m.stretchP95).toFixed(0) + "%");
     if (m.crossings !== undefined && m.crossings > (m0.crossings || 0) + 10) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
@@ -400,7 +418,19 @@
     const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}, o = inp.opts || {}; let P, method, fellBack = null;
     const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P, layers = (c.x ? [c.x] : []).concat(inp.layers || []);
     const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, noCross: !inp.T || inp.T.length > 60000 });
-    if (inp.kind === "belt") { const r = fitRing(from, inp.T, { clothX: c.x || inp.body.P, clothT: c.x ? c.T : null, field: c.x ? F : null, band: c.belt, u, H: inp.body.H }); P = r.P; method = r.old ? "old fitBelt" : "ring fit"; }   // (no garment yet: drawn onto the body)
+    if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
+      const r = fitRing(from, inp.T, { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H }), so = { field: F, layers, u, H: inp.body.H, T: inp.T };
+      if (r.noRing) { P = rigidSeat(inp.P, so).P; method = "rigid seat"; fellBack = "not a ring (no part goes round the waist): moved whole"; }
+      else { P = r.P; method = r.old ? "old fitBelt" : "ring fit";
+        // a ring fit worse than as drawn is not kept (the same chain as a soft piece's)
+        // (judged on the ring alone: the riders are step 7's)
+        const sub = (() => { if (!r.isRing || !r.riders) return null; const map = new Int32Array(r.isRing.length).fill(-1); let k = 0; for (let i = 0; i < map.length; i++) if (r.isRing[i]) map[i] = k++;
+          const T2 = []; for (let t = 0; t < inp.T.length; t += 3) { const a2 = map[inp.T[t]], b2 = map[inp.T[t + 1]], c2 = map[inp.T[t + 2]]; if (a2 >= 0 && b2 >= 0 && c2 >= 0) T2.push(a2, b2, c2); }
+          const pick = Q => { const O = new Float32Array(k * 3); for (let i = 0; i < map.length; i++) if (map[i] >= 0) for (let c = 0; c < 3; c++) O[map[i] * 3 + c] = Q[i * 3 + c]; return O; }; return { T: new Uint32Array(T2), pick }; })();
+        const mr = Q => sub ? measureWorn({ P: sub.pick(Q), src: sub.pick(inp.P), T: sub.T, u, field: F, under: [inp.body.P].concat(layers), layers }) : measure(Q);
+        if (!r.old && BRK !== "nokeep" && inp.T) { const m0 = mr(inp.P); let why = worse(mr(P), m0, o.stretchCap || 0.3, true);
+          if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, true);
+            if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } } }
     else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < from.length; i += 3) mx += from[i]; P = G.fitBoot(from, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
@@ -424,7 +454,7 @@
     let lo = Infinity, hi = -Infinity; for (let i = 1; i < B.P.length; i += 3) { lo = Math.min(lo, B.P[i]); hi = Math.max(hi, B.P[i]); }
     const out = { P: [], reports: [] };
     inp.pieces.forEach((q, k) => { say("Fitting piece " + (k + 1) + " of " + inp.pieces.length, (k + 0.5) / inp.pieces.length);
-      const r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, field: F, H: hi - lo } });
+      const r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, T: B.T, field: F, H: hi - lo } });
       out.P.push(r.P); out.reports.push(r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }); });
     return out;
   }
