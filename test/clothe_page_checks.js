@@ -5,6 +5,7 @@
 //   clothebutton: the button does nothing   clothecard: the card's choice is ignored (no garment is made)
 //   clotheref: the reference cut is read as it lies on this body (not read on its own body and graded)
 //   clothepaint: the reference's paint is dropped
+//   paintplace: the paint carried by nearest point, not by place   paintmirror: holes filled with the nearest spot's colour (flat)
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
 const { chromium } = require("playwright");
@@ -15,6 +16,8 @@ const BREAKS = {
   clothecard: ["app.js", '$("clotheToga").onclick = () => done("toga");', '$("clotheToga").onclick = () => done(null);'],
   clotheref: ["app.js", "if (!S.noClotheRef) p.refCut =", "if (false) p.refCut ="],
   clothepaint: ["app.js", "const m = ref.cutMesh;", "const m = ref.cutMesh; m.material = new THREE.MeshStandardMaterial();"],
+  paintplace: ["garment_core.js", 'inp.paint.ref && BRK !== "paintplace"', "inp.paint.ref && false"],
+  paintmirror: ["garment_core.js", 'h[3] > 0.003 * u && BRK !== "paintmirror"', "false"],
 };
 // each reference's hem: its lowest point over its body's floor, as a share of the body's height
 const hOf = P => { let lo = 1e9, hi = -1e9; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return [lo, hi - lo]; };
@@ -38,7 +41,12 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     return pg.evaluate(n => { const S = window.__clothpin, box = m => { m.updateMatrixWorld(); return new THREE.Box3().setFromObject(m); }, b = box(S.pieces.find(p => p.role === "body").mesh), H = b.max.y - b.min.y;
       const g = S.pieces.find(q => q.garment && q.name.startsWith(n)), q = box(g.mesh), mt = g.mesh.material, cv = mt.userData.paintCanvas; let k = 0, s1 = 0, s2 = 0;
       if (cv) { const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data; for (let o = 0; o < d.length; o += 4 * 97) { const l = 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; k++; s1 += l; s2 += l * l; } }
-      return { shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
+      // flat blocks: the share of the garment's triangles whose paint is one flat colour (5 x 5 pixels round its middle all alike)
+      let flat = 0, nf = 0; if (cv) { const W = cv.width, d = cv.getContext("2d").getImageData(0, 0, W, cv.height).data, UV = g.mesh.geometry.attributes.uv.array, I = g.mesh.geometry.index.array;
+        const lum = (x, y) => { x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(W - 1, y | 0)); const o = (y * W + x) * 4; return 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; };
+        for (let t = 0; t < I.length; t += 21) { const uu = (UV[I[t] * 2] + UV[I[t + 1] * 2] + UV[I[t + 2] * 2]) / 3 * W, vv = (UV[I[t] * 2 + 1] + UV[I[t + 1] * 2 + 1] + UV[I[t + 2] * 2 + 1]) / 3 * W; let a1 = 0, a2 = 0;
+          for (let a = -2; a <= 2; a++) for (let b2 = -2; b2 <= 2; b2++) { const l = lum(uu + a, vv + b2); a1 += l; a2 += l * l; } nf++; if (Math.sqrt(Math.max(0, a2 / 25 - (a1 / 25) ** 2)) < 1) flat++; } }
+      return { flat: nf ? +(flat / nf).toFixed(3) : 1, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
         painted: !!g.garment.painted, spread: +(k ? Math.sqrt(s2 / k - (s1 / k) * (s1 / k)) : 0).toFixed(1), inside: g.garment.report.inside, cross: g.garment.report.cross, strain95: +(100 * g.garment.report.strain95).toFixed(1) }; }, name); };
   const good = (r, name, sh) => !!r && r.shoulders === sh && Math.abs(r.hem - HEM[name]) < 0.05 && r.y1 > 0.75 && Math.abs(r.cx) < 0.1 && r.inside === 0 && r.cross === 0 && r.strain95 < (name === "Tunic" ? 3 : 5);
   // 2. a toga: one shoulder, its hem where the boy's toga hangs, on the body, the reference's paint
@@ -49,6 +57,9 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   let tun = null; if (card) { await pg.evaluate(() => { window.__clothpin.noKindCard = true; }); await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheTunic"); tun = await made("Tunic"); }
   check("tunic: picking a tunic makes Tobb's tunic graded to this body: two shoulders, hem as on the reference, stretch under 3% (read as it lies on this body, not graded, it stretched 4.7%; break clotheref)", good(tun, "Tunic", "two"), JSON.stringify(tun) + " reference hem " + HEM.Tunic.toFixed(3));
   check("paint: each wears its reference's paint, not one flat colour (the toga's cloth is plain, a spread of about 7; break clothepaint)", [toga, tun].every(r => r && r.painted && r.spread > 3), [toga, tun].map(r => r && r.painted + "/" + r.spread).join(", "));
+  // the tunic's paint carried by its place on Tobb's tunic, holes filled with the cloth's own grain: no flat blocks (measured 1 Dec:
+  // 2.6% with both, 16% without the mirrored fill, 58% carried by nearest point; Joel: "a little less obvious than this")
+  check("paintblocks: the tunic's paint has no flat blocks (under 8% of its triangles one flat colour; breaks paintplace, paintmirror)", !!tun && tun.flat < 0.08, tun ? "flat " + (100 * tun.flat).toFixed(1) + "%" : "");
   await pg.screenshot({ path: path.join(tmp, "clothe.png") }); if (process.env.SHOT) fs.copyFileSync(path.join(tmp, "clothe.png"), process.env.SHOT);
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   await browser.close(); console.log(fails ? fails + " clothe page check(s) FAILED" + (B ? " (BREAK=" + B + ")" : "") : "all clothe page checks pass" + (B ? " (BREAK=" + B + ")" : "")); process.exit(fails ? 1 : 0);
