@@ -338,7 +338,13 @@
     { const got = []; for (let b = 0; b < NA; b++) if (isFinite(rin[b])) got.push(b);
       for (let b = 0; b < NA; b++) if (!isFinite(rin[b])) { let l = got[got.length - 1] - NA, h = got[0] + NA; for (const g of got) { if (g < b) l = g; else { h = g; break; } } const t = (b - l) / (h - l); rin[b] = rin[(l + NA) % NA] * (1 - t) + rin[h % NA] * t; } }
     // (opened: a bin that caught only the outer wall, its inner point in the next bin, would read as a bump in the inner face)
-    { const op = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -2; d <= 2; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; }; rin.set(op(op(rin, Math.min), Math.max)); }
+    { const op = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -2; d <= 2; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; }; rin.set(op(op(rin, Math.min), Math.max));
+      // (a braided or knotted belt's inner face is bumpy at the bins' scale: read against that, each point's height off it
+      // jumped from bin to bin and the short edges of Tobb's braid stretched to 3 times their length (ring fit 32%, so it
+      // stayed as drawn, on his cut tunic and on a made one). The inner face is eased over 6 mm of the way round;
+      // break beltbumps: as read)
+      if (BRK !== "beltbumps") { let rm0 = 0; for (let b = 0; b < NA; b++) rm0 += rin[b] / NA; const hb = Math.max(2, Math.round(0.006 * u / Math.max(rm0, 1e-9) / TAU * NA));
+        for (let it = 0; it < 3; it++) { const c2 = Float64Array.from(rin); for (let b = 0; b < NA; b++) { let sm = 0; for (let d = -hb; d <= hb; d++) sm += c2[(b + d + NA) % NA]; rin[b] = sm / (2 * hb + 1); } } } }
     // the band: the ring's middle onto the band's middle (no band: where it is)
     const dy = o.band ? (o.band[0] + o.band[1]) / 2 - ym : 0, w = y1 - y0, lo = y0 + dy + (o.onBody ? -0.05 : 0.2) * w, hi = y0 + dy + (o.onBody ? 1.05 : 0.8) * w;   // (on bare skin, its whole width: the body is not gathered)
     // the cloth's outermost reach per angle over the ring's middle, gaps filled between the angles read; then closed (the
