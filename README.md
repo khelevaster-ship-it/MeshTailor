@@ -33,7 +33,7 @@ or carry it over yourself.
 
 ## What it does
 
-**Clothe:** open any body, press **Clothe** and pick a tunic or a toga (one shoulder). MeshTailor makes it on that body from a built-in pattern, sized to the body, with no cut needed. More patterns are coming.
+**Clothe:** open any body, press **Clothe** and pick a tunic or a toga (one shoulder). MeshTailor makes it on that body from a built-in pattern, sized to the body, with no cut needed. The tunic has short sleeves over both shoulders. More patterns are coming.
 
 **New garment from this cut:** pick a garment cut out of a Meshy model (it can stay where it lies beside the body: it is read where it was drawn) and MeshTailor measures it and makes a brand-new one from flat panels, sewn and hung on the body with real cloth, belt drawn in. Its type (two shoulders or one) and how fitted it is are kept with the cut. It wears the paint of the cut itself (or another painted piece), and the belts, boots and gear are fitted onto it. It is made in the background with a progress bar, so you can keep working.
 
@@ -114,8 +114,8 @@ watching that check fail. The results are AI-made and checked by their author.
 | A belt drawn onto the garment as a ring (on the gathers' crests, let out evenly, hangers riding it unbent, a belt cut in halves read and fitted as one, a turned-down ring fit falling back only to a seat no deeper than drawn; man and child) | `node test/fit_belt_checks.js` | 10 pass; 7 breaks each fail |
 | The paint carried onto a new garment (only the outer cloth: no lining, no loose scraps, nothing of a strap's colour from round a hole; the hem band carried to the new hem however much longer; no colour made up) | `node test/paint_carry_checks.js` | 4 pass; 6 breaks each fail |
 | The test model (opened from disk: Load the test model opens Tobb's body and all his pieces; Get dressed puts each on him where it was drawn; a piece left beside him is still read where it was drawn, so nothing has to be on him) | `node test/test_model_checks.js` | 4 pass; 3 breaks each fail |
-| Clothe: a tunic or a one-shoulder toga on any body from a built-in pattern, no cut needed (man and child: the right kind, a loose fit with nothing inside the body, the right length) | `node test/clothe_checks.js` | 3 pass; 2 breaks each fail |
-| The Clothe button (asks tunic or toga, makes it on the test model's body) | `node test/clothe_page_checks.js` | 3 pass; 2 breaks each fail |
+| Clothe: a tunic or a one-shoulder toga on any body from a built-in pattern, no cut needed (man and child: the right kind, a loose fit with nothing inside the body, the right length, the tunic's short sleeves over both shoulders, alike) | `node test/clothe_checks.js` | 4 pass; 5 breaks each fail |
+| The Clothe button (asks tunic or toga, makes it on the test model's body, the tunic with sleeves) | `node test/clothe_page_checks.js` | 4 pass; 3 breaks each fail |
 | How it works on a phone (fits the view, scrolls, closes) | `node test/phone_guide_checks.js` | 3 pass; 2 breaks each fail |
 | Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 7 breaks each fail |
