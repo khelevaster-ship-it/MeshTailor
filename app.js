@@ -1580,7 +1580,7 @@
     self.onmessage = e => {
       let last = 0; const inp = Object.assign({ D: self.DrapeCore }, e.data);
       inp.onStep = (text, frac) => { const t = Date.now(); if (t - last > 250 || frac >= 0.88) { last = t; self.postMessage({ step: text, frac }); } };
-      try { const r = self.GarmentCore.makeAndFinish(inp), g = r.g, tr = [g.x.buffer, g.T.buffer, g.uv.buffer, g.side.buffer];
+      try { const r = self.GarmentCore.makeAndFinish(inp); if (r.read) { self.postMessage({ done: r }); return; } const g = r.g, tr = [g.x.buffer, g.T.buffer, g.uv.buffer, g.side.buffer];
         if (r.fin) { tr.push(r.fin.pack.P.buffer, r.fin.pack.T.buffer, r.fin.pack.U.buffer); if (r.fin.picture) tr.push(r.fin.picture.data.buffer); }
         self.postMessage({ done: r }, tr); }
       catch (err) { self.postMessage({ error: String(err && err.message || err) }); }
@@ -1635,6 +1635,17 @@
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
     S.garmentBusy = true; $("making").hidden = false; $("newGarment").disabled = true; makingNote("Making a new " + p.name + ": starting…", 0);
     try {
+      // the type is confirmed once and kept with the cut: until it is, the cut is read on its own and the card asks before
+      // anything is hung (a shoulder under a pelt reads "not sure"; Tobb's tunic came out a toga). Flag S.noTypeCard skips it
+      if (!p.opts.gTypeConfirmed && !S.noTypeCard) {
+        makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
+        const rd = (await runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; S.lastTypeRead = { secs: +((performance.now() - tr) / 1000).toFixed(1), type: rd.type, notes: rd.notes };
+        $("making").hidden = true;
+        const pick = await typeCard(p, rd); if (!pick) { toast("Nothing was made. The " + p.name + " is as it was.", 2500); return null; }
+        if (!S.pieces.includes(p)) return null;
+        p.opts.gType = pick; p.opts.gTypeConfirmed = true; inp.shoulders = pick; if (S.sel === p) $("gType").value = pick; markDirty();
+        $("making").hidden = false; makingNote("Making a new " + p.name + ": starting…", 0);
+      }
       const color = cutColour(p), t0 = performance.now(), name = p.name;
       const rr = await runGarment(inp, (text, frac) => { const el = performance.now() - t0; S.garmentStep = { text, frac };
         makingNote("New " + name + ": " + text + (frac > 0.04 ? ", " + fmtLeft(el * (1 - frac) / frac) : "") + ". You can keep working.", frac); });
@@ -1664,7 +1675,21 @@
   }
   $("newGarment").addEventListener("click", () => newGarment(S.sel));
   $("makingStop").addEventListener("click", () => { if (S.garmentStop) { makingNote("Stopping…", 0); S.garmentStop(); } });
-  $("gType").addEventListener("change", () => { if (S.sel) { S.sel.opts.gType = $("gType").value || null; markDirty(); } });
+  $("gType").addEventListener("change", () => { if (S.sel) { S.sel.opts.gType = $("gType").value || null; S.sel.opts.gTypeConfirmed = !!S.sel.opts.gType; markDirty(); } });
+  // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | null
+  function typeCard(p, rd) {
+    return new Promise(res => {
+      const box = $("typeCard"), t = rd.type, two = t.shoulders === "two";
+      $("typeCardTitle").textContent = "New " + p.name + ": " + (two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
+      const why = (rd.notes || []).filter(n => /under another piece/.test(n));
+      $("typeCardWhy").textContent = (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
+      $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two);
+      box.hidden = false; S.typeCardOpen = { piece: p.name, read: t.shoulders, sure: t.sure !== false };
+      const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeCancel").onclick = null; res(v); };
+      $("typeTwo").onclick = () => done("two"); $("typeOne").onclick = () => done("one"); $("typeCancel").onclick = () => done(null);
+      (two ? $("typeTwo") : $("typeOne")).focus();
+    });
+  }
   $("gFit").addEventListener("input", e => { if (S.sel) { S.sel.opts.gFit = +e.target.value; $("gFitVal").textContent = S.sel.opts.gFit + "%"; markDirty(); } });
   $("gPaint").addEventListener("change", () => { if (S.sel) { S.sel.opts.gPaint = $("gPaint").value; markDirty(); } });
   $("gWearer").addEventListener("change", () => { const b = S.pieces.find(q => q.role === "body"); if (b) { b.opts.wearer = $("gWearer").value; markDirty(); } });

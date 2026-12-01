@@ -105,6 +105,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: pattern and cloth | `node test/garment_checks.js`, `cloth_quality_checks.js` | 13 and 6 pass |
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Reading a cut under a pelt, a strap or with a standing collar | `node test/read_cover_checks.js` | 4 pass; 3 breaks each fail |
+| The garment type card | `node test/type_card_checks.js` | 4 pass; 2 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 34 pass; 18 breaks each fail |
 | New body and the game skeleton | `node test/body_checks.js` | 15 pass; 7 breaks each fail |

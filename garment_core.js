@@ -613,7 +613,7 @@
     const hid = [0, 0]; if (BRK !== "hiddenshoulder") for (const E of extras || []) for (const sd of [1, -1]) { const xs = mA[0] + sd * 0.6 * wA; let topY = -Infinity; for (let i = 0; i < bodyP.length; i += 3) if (Math.abs(bodyP[i] - xs) < 0.01 * u && bodyP[i + 1] < L.neck) topY = Math.max(topY, bodyP[i + 1]);
       for (let i = 0; i < E.length; i += 3) if (Math.abs(E[i] - xs) < 0.015 * u && E[i + 1] > topY - 0.01 * u && E[i + 1] < topY + 0.08 * u) hid[sd > 0 ? 0 : 1]++; }
     rd.hidden = hid;
-    // the other worn pieces (opts.covers), read at three stations across each shoulder (0.35, 0.6 and 0.85 of the way out):
+    // (the figure faces +z, so +x is its left) the other worn pieces (opts.covers), read at three stations across each shoulder (0.35, 0.6 and 0.85 of the way out):
     // a piece over all three (a pelt, a cape) means the tunic most likely went on under it, so that shoulder counts as covered
     // but the read is "not sure" (the card asks); a narrow one (a strap, a baldric) decides nothing: a strap is worn over a
     // bare shoulder as often as over a sleeve (break coverbelts: the covers are not looked at, the old belts-only rule;
@@ -626,7 +626,7 @@
     rd.covers = wide;
     const own = [cover[0] > 10 || hid[0] > 10, cover[1] > 10 || hid[1] > 10], covered = [own[0] || wide[0] > 0, own[1] || wide[1] > 0];
     let sure = true;
-    for (const k of [0, 1]) if (!own[k] && wide[k]) { sure = false; rd.notes.push("the " + (k ? "left" : "right") + " shoulder is bare in the cut but under another piece (" + coverNames[k].map(i => (opts.coverNames && opts.coverNames[i]) || "piece " + (i + 1)).join(", ") + "): read as covered, not sure"); }
+    for (const k of [0, 1]) if (!own[k] && wide[k]) { sure = false; rd.notes.push("the " + (k ? "right" : "left") + " shoulder is bare in the cut but under another piece (" + coverNames[k].map(i => (opts.coverNames && opts.coverNames[i]) || "piece " + (i + 1)).join(", ") + "): read as covered, not sure"); }
     // a two-strap dress asked for (27 Nov: "the dresses aren't togas"): both shoulders covered, the cut's covered side read for both (break toga)
     // the garment's type is set once and saved with the cut (opts.shoulders "two" | "one"; left out: read from the cut).
     // Read alone, a two-strap dress whose second strap is thin passes for one shoulder (break toga)
@@ -834,6 +834,8 @@
     // stooped elder's second shoulder can pass for bare: the man's tunic came out one-shoulder on a generated elder; break typecarry)
     if (own) { rdRef = readTunic(own.F, u, own.P, inp.cut, ex, ro); if (!ro.shoulders && BRK !== "typecarry") ro.shoulders = rdRef.type.shoulders; }
     const rd = readTunic(B.F, u, B.P, inp.cut, ex, Object.assign({ source: own ? { P: own.P, field: own.F } : null }, ro)), L = rd.L;
+    // read only (the type card asks before anything is hung): the type, how sure, why, and the belt band
+    if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers };
     const girths = rd.m.sides.map(q => [q[0], q[1] * 4]);
     let m = rd.m; if (own) m = BRK === "gradeside" ? gradeSides(rdRef, rd) : gradePattern(rdRef, rd);
     if (inp.fit) m = fitPattern(m, rd.readings, +inp.fit, { belted: !!rd.belt });
@@ -1045,7 +1047,7 @@
 
   // the page's step: the new garment made, then finished (Stage 6) when inp.finish is given: { paint, belts, boots, gear, sz }
   function makeAndFinish(inp) {
-    const g = makeGarment(inp); if (!inp.finish) return { g };
+    const g = makeGarment(inp); if (inp.readOnly) return { read: g }; if (!inp.finish) return { g };
     const fin = finishGarment(Object.assign({ D: inp.D, u: inp.u, g, body: inp.body, onStep: inp.onStep }, inp.finish));
     return { g, fin };
   }
