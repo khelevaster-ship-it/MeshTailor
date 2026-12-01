@@ -3,6 +3,7 @@
 //   fitsrc (a refit starts from where the last fit left it)   fitundo (the run is not one Ctrl+Z)
 //   fitsave (the fit is not kept through a save and load)     fitguard (Out of the body runs on a pelt set to Cloth)
 //   seatout (the smooth seat leaves an edge point inside)    seamopen (copies of a point split in the file move apart)
+//   noderead (the ring fit reads node's process, which the page's worker does not have)
 // Synthetic only: the test body (garment_body.json) with a Pelt (a tunic's left shoulder, lifted 10 mm off) and a small
 // unlabelled box at the hip (Thing, rigid gear). Fitting plan step 5: the button, refit from as drawn, one undo, kept in saves.
 "use strict";
@@ -17,6 +18,8 @@ const BREAKS = {
   fitguard: ["app.js", "if (!S.noFitGuard && p.role === \"cloth\"", "if (false && p.role === \"cloth\""],
   // the smooth seat leaves the last few points inside the body; copies of a point split in the file move apart (both: falls back)
   seatout: ["fit_core.js", "if (BRK !== \"seatout\") {", "if (false) {"],
+  // a core reading node's process in the page's own worker (1 Dec: the ring fit's tuning knob stopped New garment on Tobb)
+  noderead: ["fit_core.js", "Math.round(hw * hw)", "(process.env.RINGEASE ? 1 : Math.round(hw * hw))"],
   seamopen: ["fit_core.js", "opts.T && BRK !== \"seamopen\" ?", "false ?"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
@@ -41,6 +44,8 @@ function figureObj() {
   { const y = L.crotch + 0.02 * H, x = mA[0] - L.half(y) - 0.03 * u, z = mA[1], c = 0.01 * u, V = [];
     for (const a of [0, 3]) for (const b of [0, 12]) for (const d of [0, 3]) V.push(x - a * c, y + b * c, z + d * c);
     obj("Thing", new Float32Array(V), new Uint32Array([0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]), () => true); }
+  // a two-wall belt round the waist (the fit fixtures' belt on the fixture tunic): it must go through the ring fit in the page's own core
+  { const X = require("./fit_fixtures.js"), Bx = X.body("man"), bl = X.belt(Bx, X.tunic(Bx)); obj("Belt", bl.P, bl.T, () => true); }
   return out.join("\n") + "\n";
 }
 
@@ -56,7 +61,7 @@ function figureObj() {
   await pg.goto("file://" + path.join(tmp, "index.html"));
   await pg.evaluate(() => { try { localStorage.clear(); localStorage.setItem("clothpin:guide", "1"); } catch (e) {} });
   await pg.setInputFiles("#modelInput", model);
-  await pg.waitForFunction(() => window.__clothpin.pieces.length >= 4, null, { timeout: 60000 }); await pg.waitForTimeout(400);
+  await pg.waitForFunction(() => window.__clothpin.pieces.length >= 5, null, { timeout: 60000 }); await pg.waitForTimeout(400);
   await pg.evaluate(() => { const S = window.__clothpin, A = window.__clothpinApi; A.setPaused(true); const g = document.querySelector("#guide"); if (g) g.hidden = true;
     for (const p of S.pieces) if (p.aside) A.putOn(p);
     for (const p of S.pieces) A.setRole(p, p.name === "body" ? "body" : p.name === "Tunic" ? "hidden" : "solid");
@@ -92,8 +97,8 @@ function figureObj() {
   const all = await pg.evaluate(async () => { const S = window.__clothpin, A = window.__clothpinApi; const pel = S.pieces.find(p => p.name === "Pelt"), th = S.pieces.find(p => p.name === "Thing");
     const n0 = S.undo.length, rs = await A.fitAccessories(null), names = (rs || []).map(r => r.piece + ":" + r.method), both = !!pel.fit && !!th.fit, srcP = pel.fit.src;
     A.undo(); return { names, both, steps: S.undo.length - n0, after: { pelt: !!pel.fit && window.__d(pel.fit.src, srcP) > 0 ? "changed" : !!pel.fit, thing: !!th.fit } }; });
-  check("all: Fit all accessories fits the Pelt and the Thing in one run, and one Ctrl+Z takes the run back (break fitundo)",
-    all.both && all.names.length === 2 && all.steps === 0 && all.after.pelt === true && all.after.thing === false, JSON.stringify(all));
+  check("all: Fit all accessories fits the Pelt, the Thing and the Belt (ring fit) in one run, and one Ctrl+Z takes the run back (break fitundo)",
+    all.both && all.names.length === 3 && all.names.includes("Belt:ring fit") && all.steps === 0 && all.after.pelt === true && all.after.thing === false, JSON.stringify(all));
 
   // 5. Out of the body on a pelt set to Cloth does not run: it offers Fit instead (break fitguard)
   const gd = await pg.evaluate(() => { const S = window.__clothpin, A = window.__clothpinApi, q = S.pieces.find(p => p.name === "Pelt"); A.setRole(q, "cloth"); A.select(q); const n0 = S.undo.length;

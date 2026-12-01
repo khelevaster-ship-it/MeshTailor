@@ -344,7 +344,7 @@
     let rm = 0; for (let b = 0; b < NA; b++) rm += R[b] / NA;
     const hw = BRK === "belttight" ? 0 : Math.max(1, Math.round((0.02 * H / Math.max(rm, 1e-9)) / TAU * NA)), win = (X, f) => { const O = new Float64Array(NA); for (let b = 0; b < NA; b++) { let m = X[b]; for (let d = -hw; d <= hw; d++) m = f(m, X[(b + d + NA) % NA]); O[b] = m; } return O; };
     const crest = win(win(R, Math.max), Math.min);
-    for (let it = 0; it < (o.ease !== undefined ? o.ease : process.env.RINGEASE ? +process.env.RINGEASE : Math.round(1 * hw * hw)); it++) { const c2 = Float64Array.from(crest); for (let b = 0; b < NA; b++) crest[b] = Math.max(crest[b], (c2[(b + NA - 1) % NA] + c2[b] + c2[(b + 1) % NA]) / 3); }
+    for (let it = 0; it < (o.ease !== undefined ? o.ease : Math.round(hw * hw)); it++) { const c2 = Float64Array.from(crest); for (let b = 0; b < NA; b++) crest[b] = Math.max(crest[b], (c2[(b + NA - 1) % NA] + c2[b] + c2[(b + 1) % NA]) / 3); }
     // each point keeps its share of the way round (the inner face's length as drawn against the new one's), so the belt is
     // let out or taken in evenly and never stretched in one place (break beltangle: each point keeps its angle instead)
     const arc = r => { const L = new Float64Array(NA + 1); for (let b = 0; b < NA; b++) { const a0 = (b + 0.5) / NA * TAU, a1 = (b + 1.5) / NA * TAU, r0 = r[b], r1 = r[(b + 1) % NA]; L[b + 1] = L[b] + Math.hypot(r1 * Math.cos(a1) - r0 * Math.cos(a0), r1 * Math.sin(a1) - r0 * Math.sin(a0)); } return L; };
