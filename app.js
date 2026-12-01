@@ -3526,6 +3526,7 @@
   document.addEventListener("click", e => { if (!$("fileMenu").hidden && !$("fileMenu").contains(e.target)) closeMenu(); });
   $("showGuide").addEventListener("click", () => { closeMenu(); $("guide").hidden = false; });
   $("guideOk").addEventListener("click", () => { $("guide").hidden = true; try { localStorage.setItem("clothpin:guide", "1"); } catch (e) {} });
+  $("guideX").addEventListener("click", () => $("guideOk").click());
   let toastTimer = 0;
   function toast(msg, ms) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms || 2500); }
   function showLoading(msg) { $("loading").textContent = msg; $("loading").hidden = false; }
