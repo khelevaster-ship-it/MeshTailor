@@ -497,6 +497,16 @@
     return F;
   }
 
+  // fitted pieces are worn over the made garment they were fitted onto (belt, straps, pelt and what hangs from them; boots
+  // stay under its hem): Tobb's belt sat under the made tunic in the layer order, so the cloth was pushed out over it and hid
+  // it (1,741 of 1,743 belt points under the cloth). Flag noFitOver: the order is left as it was
+  function wearFittedOver(gp) {
+    if (S.noFitOver || !gp) return; const L = layered(); if (!L.includes(gp)) return; let top = Math.max(...L.map(q => q.layer)); let moved = false;
+    for (const q of L) if (q !== gp && q.fit && q.fit.kind !== "footwear" && q.layer <= gp.layer) { q.layer = ++top; moved = true; }
+    if (moved) S.colDirty = true;
+  }
+
+
   /* ---------- cloth on a piece ---------- */
   const NET_POINTS = 2600;
   // The cloth net is made from the garment's own faces as loaded. Cloth added later (painted on, holes closed or healed)
@@ -1713,7 +1723,7 @@
       if (fin) { const fp = finishParts(p), fi = inp.finish; let ri = 0; [[fp.belts, fin.belts, fi.belts], [fp.boots, fin.boots, fi.boots], [fp.gear, fin.gear, fi.gear.map(x => x.P)]].forEach(([qs, Ws, Src]) => qs.forEach((q, k) => { const rep = Ws[k] ? p.garment.fitReports[ri] : null; if (rep) { rep.piece = q.name; ri++; }
           if (Ws[k]) { const kind = pieceKind(q), rigid = Ws === fin.gear ? !!fi.gear[k].rigid : false; placeWorn(q, Ws[k]); q.fit = { kind, rigid, src: Src[k], method: rep ? rep.method : null, report: rep || null }; p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
         const pn = p.garment.paintFrom, src = pn && pn !== p.name ? S.pieces.find(q => q.name === pn) : null; if (src && !S.keepPaintSource) src.role = "hidden"; }
-      if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p); writeMesh(p, true);
+      if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p); writeMesh(p, true); wearFittedOver(p);
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty(); if (S.pieces.some(q => q.fit)) noteFitShape();
       const rep = r.report;
       toast("New " + p.name + ": " + (r.type.shoulders === "two" ? "two shoulders" : "one shoulder") + (p.garment.painted ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
@@ -1814,7 +1824,7 @@
       const filled = fillUnder(alive, list.map((q, k) => alive.includes(q) ? src[k] : null).filter(Boolean));
       S.lastFit = { filled, secs: +((performance.now() - t0) / 1000).toFixed(1), reports: r.reports };
       S.colDirty = true; afterPiecesChanged(false); refreshPieceCard(); markDirty();
-      noteFitShape();
+      wearFittedOver(gp); noteFitShape();
       if (o.auto) { S.lastFollow = { at: Date.now(), moved: alive.filter(q => !kept.includes(q.name)).map(q => q.name), kept };
         toast("The fitted pieces followed " + (gp ? gp.name : "the garment") + ": " + S.lastFollow.moved.join(", ") + (kept.length ? "; " + kept.join(", ") + " could not fit the new shape and stayed where they were" : "") + ". Ctrl+Z takes back the change and the refit together.", 4000); return r.reports; }
       const one = list.length === 1 ? r.reports[0] : null, fillNote = filled.length ? " Closed the opening the cut left under it in " + filled.join(", ") + "." : "";
