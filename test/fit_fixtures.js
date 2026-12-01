@@ -70,4 +70,17 @@ function knife(B) {
   face((j, k) => [0, j, k], 0, 0, ny, nz, true); face((j, k) => [nx, j, k], 0, 0, ny, nz, false);
   return { P: new Float32Array(P), T: new Uint32Array(T) };
 }
-module.exports = { body, tunic, belt, boot, knife, tube, reach };
+// a soft slab (a pelt-like shell, two walls 6 mm apart) on the front of the chest, `off` above the cloth (negative: sunk into it)
+function slab(B, cloth, off) {
+  const L = B.L, u = B.u, mA = L.mid(L.armpit), cm = 0.01 * u, nx = 21, ny = 13, P = [], T = [], zf = new Map();
+  for (let i = 0; i < cloth.P.length; i += 3) { const k = Math.round((cloth.P[i] - mA[0]) / cm) + "," + Math.round((cloth.P[i + 1] - L.armpit) / cm); if (cloth.P[i + 2] > mA[1]) zf.set(k, Math.max(zf.has(k) ? zf.get(k) : -Infinity, cloth.P[i + 2])); }
+  const zAt = (ix, iy) => { for (let r = 0; r < 4; r++) { let m = -Infinity; for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { const v = zf.get((ix + a) + "," + (iy + b)); if (v !== undefined) m = Math.max(m, v); } if (m > -Infinity) return m; } return mA[1] + 0.1 * u; };
+  const id = (i, j, w) => (j * nx + i) * 2 + w;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const ix = i - 10, iy = -3 - j, z = zAt(ix, iy); for (let w = 0; w < 2; w++) P.push(mA[0] + ix * cm, L.armpit + iy * cm, z + off + 0.002 * u + w * 0.006 * u); }
+  for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) for (let w = 0; w < 2; w++) { const q = [id(i, j, w), id(i + 1, j, w), id(i + 1, j + 1, w), id(i, j + 1, w)]; if (w) T.push(q[0], q[1], q[2], q[0], q[2], q[3]); else T.push(q[0], q[2], q[1], q[0], q[3], q[2]); }
+  // the rim joining the walls
+  const rim = []; for (let i = 0; i < nx; i++) rim.push([i, 0]); for (let j = 1; j < ny; j++) rim.push([nx - 1, j]); for (let i = nx - 2; i >= 0; i--) rim.push([i, ny - 1]); for (let j = ny - 2; j > 0; j--) rim.push([0, j]);
+  for (let k = 0; k < rim.length; k++) { const a = rim[k], b = rim[(k + 1) % rim.length]; T.push(id(a[0], a[1], 0), id(b[0], b[1], 0), id(b[0], b[1], 1), id(a[0], a[1], 0), id(b[0], b[1], 1), id(a[0], a[1], 1)); }
+  return { P: new Float32Array(P), T: new Uint32Array(T) };
+}
+module.exports = { body, tunic, belt, boot, knife, tube, reach, slab };

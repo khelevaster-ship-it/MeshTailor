@@ -1040,7 +1040,8 @@
     // every accessory goes through the fit core's one entry when it is loaded (it measures each fit: inside the body, showing
     // through, gap, stretch, wall thickness, rigid error; fitting plan step 4), else the fits below directly
     const FC = typeof module !== "undefined" && module.exports ? (() => { try { return require("./fit_core.js"); } catch (e) { return null; } })() : root.FitCore;
-    const reports = [], viaFit = (kind, A, T, rigid) => { const r = FC.fitWorn({ kind, P: A, T, rigid, u, cloth: { x: g.x, T: g.T, belt: g.belt }, body: { P: inp.body.P, field: F } }); if (r.report) reports.push(r.report); return r.P; };
+    let Hb = 0; if (FC) { let lo = Infinity, hi = -Infinity; for (let i = 1; i < inp.body.P.length; i += 3) { lo = Math.min(lo, inp.body.P[i]); hi = Math.max(hi, inp.body.P[i]); } Hb = hi - lo; }
+    const reports = [], viaFit = (kind, A, T, rigid) => { const r = FC.fitWorn({ kind, P: A, T, rigid, u, cloth: { x: g.x, T: g.T, belt: g.belt }, body: { P: inp.body.P, field: F, H: Hb } }); if (r.report) reports.push(r.report); return r.P; };
     const belts = (inp.belts || []).map((A, k) => FC && BRK !== "nofitcore" ? viaFit("belt", A, (inp.beltsT || [])[k]) : fitBelt(A, g.x, g.belt, u, g.T, F));
     if ((inp.boots || []).length) say("Fitting the boots to the legs", 0.97);
     const boots = (inp.boots || []).map((A, k) => { if (FC && BRK !== "nofitcore") return viaFit("footwear", A, (inp.bootsT || [])[k]); let mx = 0; for (let i = 0; i < A.length; i += 3) mx += A[i]; return fitBoot(A, inp.body.P, Math.sign(mx) || 1, F, u); });

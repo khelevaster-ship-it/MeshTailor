@@ -122,14 +122,14 @@
   const quant = (arr, q) => { if (!arr.length) return 0; const a = Float64Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.floor(q * a.length))]; };
   // the points of each wall paired across it, read on the piece as drawn (a point and the nearest point facing the other way
   // within 3 cm): the thickness at those pairs is compared after a fit (a crushed boot's walls come together)
-  function wallPairs(P, T, u) {
+  function wallPairs(P, T, u, all) {
     const n = P.length / 3, N = new Float32Array(P.length);
     for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
       const nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0]; for (const i of [a, b, c]) { N[i] += nx; N[i + 1] += ny; N[i + 2] += nz; } }
     for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; N[i * 3] /= l; N[i * 3 + 1] /= l; N[i * 3 + 2] /= l; }
     const cs = 0.015 * u, grid = new Map(), key = (x, y, z) => x + "," + y + "," + z, g = v => Math.floor(v / cs);
     for (let i = 0; i < n; i++) { const k = key(g(P[i * 3]), g(P[i * 3 + 1]), g(P[i * 3 + 2])); (grid.get(k) || grid.set(k, []).get(k)).push(i); }
-    const pairs = []; const step = Math.max(1, Math.floor(n / 4000));
+    const pairs = []; const step = all ? 1 : Math.max(1, Math.floor(n / 4000));
     for (let i = 0; i < n; i += step) { let best = -1, bd = 0.03 * u; const gx = g(P[i * 3]), gy = g(P[i * 3 + 1]), gz = g(P[i * 3 + 2]);
       for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (const j of grid.get(key(gx + dx, gy + dy, gz + dz)) || []) {
         if (N[i * 3] * N[j * 3] + N[i * 3 + 1] * N[j * 3 + 1] + N[i * 3 + 2] * N[j * 3 + 2] > -0.5) continue;
@@ -214,25 +214,134 @@
     { const m = bestRigid(S, P), Q = m.apply(S); let e = 0, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (let i = 0; i < P.length; i += 3) { e += (P[i] - Q[i]) ** 2 + (P[i + 1] - Q[i + 1]) ** 2 + (P[i + 2] - Q[i + 2]) ** 2; for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], S[i + c]); hi[c] = Math.max(hi[c], S[i + c]); } }
       out.rigidErr = BRK === "norigid" ? 0 : Math.sqrt(e / Math.max(1, P.length / 3)) / (Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1); }   // (break norigid)
+    // seated on what is under it (any shape, not only round the trunk): how high the piece's underside is above the body and
+    // the lower layers (per 1.5 cm neighbourhood, the lowest point), and how many points are below the top of what is under
+    // them (the cloth comes through the piece there)
+    if (inp.field && inp.layers) { const hf = heightField(inp.field, inp.layers, u), n = P.length / 3, st = Math.max(1, Math.floor(n / 6000)), ids = [], hv = [];
+      for (let i = 0; i < n; i += st) { ids.push(i); hv.push(hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])); }
+      let below = 0; for (const h of hv) if (h < -0.0005 * u) below++; out.below = Math.round(below * st);
+      const cs = 0.015 * u, g = new Map(); ids.forEach((i, j) => { const k = Math.floor(P[i * 3] / cs) + "," + Math.floor(P[i * 3 + 1] / cs) + "," + Math.floor(P[i * 3 + 2] / cs); g.set(k, Math.min(g.has(k) ? g.get(k) : Infinity, hv[j])); });
+      const seat = Array.from(g.values()).filter(isFinite).map(mm); out.seatP50 = quant(seat, 0.5); out.seatP90 = quant(seat, 0.9); out.seatP10 = quant(seat, 0.1); }
     out.secs = (Date.now() - t0) / 1000;
     return out;
+  }
+
+  // ---------- step 5: the smooth seat (B), shared by every soft piece ----------
+  // how high a point is above everything under it: the body (its distance field) and each lower layer (the nearest of its
+  // points, the height taken along the body's way out there, so an open garment needs no facing). Negative: under or inside
+  function heightField(field, layers, u) {
+    const cs = 0.02 * u, grids = layers.map(L => { const g = new Map(); for (let i = 0; i < L.length; i += 3) { const k = Math.floor(L[i] / cs) + "," + Math.floor(L[i + 1] / cs) + "," + Math.floor(L[i + 2] / cs); (g.get(k) || g.set(k, []).get(k)).push(i); } return g; });
+    const s = [0, 0, 0, 0];
+    return (x, y, z, out) => { field.sample(x, y, z, s); let h = s[0], nx = s[1], ny = s[2], nz = s[3]; if (!isFinite(h)) { h = 1e9; nx = 0; ny = 0; nz = 0; }
+      const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs);
+      layers.forEach((L, li) => { let bd = Infinity, bi = -1; const g = grids[li];
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (L[i] - x) ** 2 + (L[i + 1] - y) ** 2 + (L[i + 2] - z) ** 2; if (d < bd) { bd = d; bi = i; } }
+        if (bi < 0) return; const hl = (x - L[bi]) * nx + (y - L[bi + 1]) * ny + (z - L[bi + 2]) * nz; if (hl < h) h = hl; });
+      if (out) { out[0] = nx; out[1] = ny; out[2] = nz; } return h; };
+  }
+  // seatSoft: a proximity wrap with a smoothed offset (Blender's Shrinkwrap + Surface Deform idea, Houdini point deform from a
+  // coarse capture). Up to 1,200 handles spread over the piece; each reads how far the piece's underside within its footprint
+  // is from what lies under it, and asks for the move that leaves it `clear` above; the asks are smoothed over the handles
+  // (never less than a handle's own push, never more than its own pull), and every point takes the blend of its nearest
+  // handles' moves. Both walls and every wrap move together, so a thick shell keeps its thickness (break seatpoint: each point
+  // by its own need, the crush of 30 Nov); it pulls a floating piece in as well as pushing a sunk one out (break nopullin).
+  // opts: { field, layers: [Float32Array], u, clear (mm, default 2), foot (footprint radius, fraction of height), smooth (the
+  // same), H (the body's height), rounds }
+  function seatSoft(P0, opts) {
+    const u = opts.u || 1, H = opts.H || 1.75 * u, clear = (opts.clear === undefined ? 2 : opts.clear) / 1000 * u, rf = (opts.foot || 0.015) * H, rs = (opts.smooth || 0.025) * H;
+    const hf = heightField(opts.field, opts.layers || [], u), n = P0.length / 3, P = new Float32Array(P0), nrm = [0, 0, 0];
+    if (BRK === "seatpoint") { for (let r = 0; r < (opts.rounds || 3); r++) for (let i = 0; i < n; i++) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm), m = clear - h; if (m <= 0) continue; P[i * 3] += m * nrm[0]; P[i * 3 + 1] += m * nrm[1]; P[i * 3 + 2] += m * nrm[2]; } return { P, handles: n }; }
+    // handles: one point per voxel, voxel sized for about 1,200
+    let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], P[i * 3 + c]); hi[c] = Math.max(hi[c], P[i * 3 + c]); }
+    let vs = Math.max(0.004 * u, Math.cbrt(((hi[0] - lo[0]) * (hi[1] - lo[1]) * (hi[2] - lo[2]) || 1e-9) / 1200)), hs = [];
+    for (let tries = 0; tries < 8; tries++) { const seen = new Map(); hs = []; for (let i = 0; i < n; i++) { const k = Math.floor(P[i * 3] / vs) + "," + Math.floor(P[i * 3 + 1] / vs) + "," + Math.floor(P[i * 3 + 2] / vs); if (!seen.has(k)) { seen.set(k, 1); hs.push(i); } } if (hs.length <= 1500) break; vs *= 1.25; }
+    const nh = hs.length, grid = (cs, ids, X) => { const g = new Map(); ids.forEach((i, j) => { const k = Math.floor(X[i * 3] / cs) + "," + Math.floor(X[i * 3 + 1] / cs) + "," + Math.floor(X[i * 3 + 2] / cs); (g.get(k) || g.set(k, []).get(k)).push(j); }); return g; };
+    const near = (g, cs, X, ids, x, y, z, R) => { const out = [], r = Math.ceil(R / cs), gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs);
+      for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (const j of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const i = ids[j], d = Math.hypot(X[i * 3] - x, X[i * 3 + 1] - y, X[i * 3 + 2] - z); if (d <= R) out.push([j, d]); }
+      return out; };
+    // the points each handle's footprint reads (a sample of the piece, up to 6,000)
+    const st = Math.max(1, Math.floor(n / 6000)), samp = []; for (let i = 0; i < n; i += st) samp.push(i);
+    const pairs = opts.T && opts.T.length && BRK !== "nopairs" ? (opts.pairs || wallPairs(P0, opts.T, u, true)) : null;
+    for (let round = 0; round < (opts.rounds || 3); round++) {
+      const hsY = grid(rf, samp, P), hh = new Float64Array(samp.length), hn = new Float64Array(samp.length * 3);
+      samp.forEach((i, j) => { hh[j] = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nrm); hn[j * 3] = nrm[0]; hn[j * 3 + 1] = nrm[1]; hn[j * 3 + 2] = nrm[2]; });
+      const need = new Float64Array(nh), dir = new Float64Array(nh * 3);
+      for (let k = 0; k < nh; k++) { const i = hs[k]; let mn = Infinity, bj = -1; for (const [j] of near(hsY, rf, P, samp, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], rf)) if (hh[j] < mn) { mn = hh[j]; bj = j; }
+        if (bj < 0) { need[k] = 0; continue; } need[k] = clear - mn; if (need[k] < 0 && BRK === "nopullin") need[k] = 0;
+        dir[k * 3] = hn[bj * 3]; dir[k * 3 + 1] = hn[bj * 3 + 1]; dir[k * 3 + 2] = hn[bj * 3 + 2]; }
+      // smoothed over the handles: a Gaussian mean, never less than a handle's own push nor more than its own pull
+      const gH = grid(rs, hs, P), sm = new Float64Array(nh), sd = new Float64Array(nh * 3);
+      for (let k = 0; k < nh; k++) { const i = hs[k]; let w = 0, a = 0, dx = 0, dy = 0, dz = 0;
+        for (const [j, d] of near(gH, rs, P, hs, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], rs)) { const wt = Math.exp(-(d * d) / (0.25 * rs * rs)); w += wt; a += wt * need[j]; dx += wt * dir[j * 3]; dy += wt * dir[j * 3 + 1]; dz += wt * dir[j * 3 + 2]; }
+        sm[k] = w ? Math.max(a / w, need[k] > 0 ? need[k] : need[k]) : need[k]; if (need[k] > 0) sm[k] = Math.max(sm[k], need[k]); else sm[k] = Math.max(sm[k], need[k]);
+        const l = Math.hypot(dx, dy, dz) || 1; sd[k * 3] = dx / l; sd[k * 3 + 1] = dy / l; sd[k * 3 + 2] = dz / l; }
+      // every point: a Gaussian blend of the handles' moves within two widths (the width at least 1% of the height and two
+      // handle spacings, so the two walls of a shell, a few mm apart, take the same move)
+      const sg = Math.max(2 * vs, 0.01 * H), gP = grid(sg, hs, P), mv = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) { let cand = near(gP, sg, P, hs, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], 2 * sg); if (!cand.length) cand = near(gP, sg, P, hs, P[i * 3], P[i * 3 + 1], P[i * 3 + 2], 5 * sg);
+        let w = 0; const m = [0, 0, 0];
+        for (const [j, d] of cand) { const wt = Math.exp(-(d * d) / (sg * sg)) + 1e-12; w += wt; for (let c = 0; c < 3; c++) m[c] += wt * sm[j] * sd[j * 3 + c]; }
+        if (w) for (let c = 0; c < 3; c++) mv[i * 3 + c] = m[c] / w; }
+      // a point and its partner across the wall (read once on the piece as drawn) take the same move: the wall keeps its thickness
+      if (pairs) for (let k = 0; k < pairs.length; k += 3) { const a = pairs[k] * 3, b = pairs[k + 1] * 3; for (let c = 0; c < 3; c++) { const m = 0.5 * (mv[a + c] + mv[b + c]); mv[a + c] = m; mv[b + c] = m; } }
+      let moved = 0; for (let i = 0; i < n * 3; i++) { P[i] += mv[i]; moved = Math.max(moved, Math.abs(mv[i])); }
+      if (moved < 0.0002 * u) break;
+    }
+    return { P, handles: nh };
   }
 
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
   // step's old fits (fitBelt, fitBoot, gearOutside), so the numbers show today's state; the steps after this replace them
   // kind by kind. inp: { kind, P, T, rigid, u, cloth: { x, T, belt }, body: { P, field }, side }. Returns { P, report, method }
+  // the rigid seat (the chain's second rung): the piece moved whole along the body's way out under it, so its lowest
+  // neighbourhood sits `clear` above what is under it
+  function rigidSeat(P0, opts) {
+    const u = opts.u || 1, clear = (opts.clear === undefined ? 2 : opts.clear) / 1000 * u, hf = heightField(opts.field, opts.layers || [], u), n = P0.length / 3, st = Math.max(1, Math.floor(n / 3000)), nr = [0, 0, 0], hs = [], d = [0, 0, 0];
+    for (let i = 0; i < n; i += st) { hs.push(hf(P0[i * 3], P0[i * 3 + 1], P0[i * 3 + 2], nr)); d[0] += nr[0]; d[1] += nr[1]; d[2] += nr[2]; }
+    const l = Math.hypot(d[0], d[1], d[2]) || 1, m = clear - quant(hs, 0.02), P = new Float32Array(P0);
+    for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) P[i + c] += m * d[c] / l;
+    return { P };
+  }
+  // what a fit must never do (the chain falls back when it does): more points inside the body or under the layers than as drawn,
+  // a face turned over, stretch past the cap (30% by default), more self-crossings (10 spare), a part split off
+  function worse(m, m0, cap) {
+    const why = [];
+    if (m.inside > m0.inside) why.push(m.inside + " points inside the body (as drawn " + m0.inside + ")");
+    if (m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
+    if (m.flipped > m0.flipped) why.push(m.flipped + " faces turned over");
+    if (m.stretchP95 > cap) why.push("stretch " + (100 * m.stretchP95).toFixed(0) + "%");
+    if (m.crossings !== undefined && m.crossings > (m0.crossings || 0) + 10) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
+    if (m.parts !== undefined && m.parts !== m0.parts) why.push(m.parts + " parts (as drawn " + m0.parts + ")");
+    return why;
+  }
+  // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. Soft pieces (strap, pelt, other
+  // soft) take the smooth seat, then the chain: kept only if it is not worse than the piece as drawn (break nokeep), else the
+  // rigid seat, else as drawn, with the reason. Belts, boots and rigid gear still take the finish step's old fits (fitBelt,
+  // fitBoot, gearOutside) until steps 6-8 replace them. A refit always starts from the piece as drawn (inp.P, kept with the
+  // piece as q.fit.src), never from where the last fit left it (break refitdrift: from inp.now). inp: { kind, P, T, rigid, u,
+  // cloth: { x, T, belt }, layers: [Float32Array] (lower layers besides the new garment), body: { P, field, H }, now, opts }
   function fitWorn(inp) {
-    const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}; let P, method;
-    if (inp.kind === "belt") { P = G.fitBelt(inp.P, c.x, c.belt, u, c.T, F); method = "old fitBelt"; }
-    else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < inp.P.length; i += 3) mx += inp.P[i]; P = G.fitBoot(inp.P, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
+    const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}, o = inp.opts || {}; let P, method, fellBack = null;
+    const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P, layers = (c.x ? [c.x] : []).concat(inp.layers || []);
+    const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, noCross: !inp.T || inp.T.length > 60000 });
+    if (inp.kind === "belt") { P = G.fitBelt(from, c.x, c.belt, u, c.T, F); method = "old fitBelt"; }
+    else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < from.length; i += 3) mx += from[i]; P = G.fitBoot(from, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
-    else { P = c.x ? G.gearOutside(inp.P, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(inp.P); method = "old gearOutside"; }
-    const report = inp.T && !inp.noMeasure ? measureWorn({ P, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(c.x ? [c.x] : []), noCross: inp.T.length > 60000 }) : null;
-    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; }
-    return { P, report, method };
+    else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
+    else {
+      const so = { field: F, layers, u, H: inp.body.H, T: inp.T, clear: o.clear, foot: o.foot || (inp.kind === "strap" ? 0.01 : 0.015), smooth: o.smooth || (inp.kind === "strap" ? 0.015 : 0.025), rounds: o.rounds || 5 };
+      const m0 = measure(inp.P), cap = o.stretchCap || 0.3;
+      P = seatSoft(from, so).P; method = "smooth seat";
+      if (BRK !== "nokeep") { let why = worse(measure(P), m0, cap);
+        if (why.length) { fellBack = "smooth seat: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(measure(P), m0, cap);
+          if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+    }
+    const report = inp.T && !inp.noMeasure ? measure(P) : null;
+    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; }
+    return { P, report, method, fellBack };
   }
 
-  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn };
+  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, seatSoft, heightField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);
