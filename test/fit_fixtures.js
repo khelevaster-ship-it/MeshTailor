@@ -49,15 +49,25 @@ function belt(B, cloth) {
 }
 // a boot round one leg (sd +1: +x, the figure's left): floor to 25% of the height, 3 mm off the leg, 5 mm thick, nRings rings of
 // NA points (128 x 64 is about 33,000 faces, a Meshy boot)
-function boot(B, sd, NA, nRings) {
-  const L = B.L, u = B.u, top = L.ly + 0.25 * B.H, mA = L.mid(L.armpit), rings = [];
-  for (let k = 0; k < nRings; k++) { const y = L.ly + 0.003 * u + (top - L.ly - 0.003 * u) * k / (nRings - 1);
+
+function boot(B, sd, NA, nRings, sole, gap, shaped) {   // (shaped: each ring follows the leg's own outline, a foot long and a shin round, instead of a circle round its widest)
+  const L = B.L, u = B.u, top = L.ly + 0.25 * B.H, mA = L.mid(L.armpit), rings = [], s0 = (sole === undefined ? 0.003 : sole) * u;   // (sole: its height off the ground, m; -0.003 stands it in as a fitted boot does)
+  // (shaped: from its own foot's lowest point, which on the test body is not the same for both feet)
+  let fy = L.ly; if (shaped) { fy = Infinity; for (let i = 0; i < B.BP.length; i += 3) if (sd * (B.BP[i] - mA[0]) > 0 && B.BP[i + 1] < L.ly + 0.1 * B.H) fy = Math.min(fy, B.BP[i + 1]); }
+  for (let k = 0; k < nRings; k++) { const y = fy + s0 + (top - fy - s0) * k / (nRings - 1);
     // the leg's own section at that height (the body sliced on a 4 mm grid), the one on this side
-    const ps = G.sliceParts(B.F, Math.max(y, L.ly + 0.006 * u), 0.004 * u).filter(p => p.n > 10 && sd * (p.cx - mA[0]) > 0); if (!ps.length) continue;
+    const ps = G.sliceParts(B.F, Math.max(y, fy + 0.006 * u), 0.004 * u).filter(p => p.n > 10 && sd * (p.cx - mA[0]) > 0); if (!ps.length) continue;
     const p = ps[0], c = [p.cx, p.cz]; let r = 0; for (const q of p.pts) r = Math.max(r, Math.hypot(q[0] - c[0], q[1] - c[1]));
     // (the leg's reach just above and below too: between two rings the leg must not come out of the tube)
     for (const dy of [-0.006, 0.006]) { const yy = y + dy * u; if (yy < L.ly + 0.004 * u) continue; for (const q2 of G.sliceParts(B.F, yy, 0.004 * u).filter(p => p.n > 10 && sd * (p.cx - mA[0]) > 0).slice(0, 1)) for (const q of q2.pts) r = Math.max(r, Math.hypot(q[0] - c[0], q[1] - c[1])); }
-    rings.push({ y, c, r: () => r + 0.003 * u }); }
+    // (shaped: per angle, the ring is where its point is first `gap` clear of the skin, walked out from the leg's middle (so the other leg is never met): the skin read
+    // exactly from the body's triangles, so a fitted boot's clearance is known to the tenth of a millimetre)
+    if (shaped) { const g = (gap === undefined ? 0.003 : gap) * u, sk = B.skin || (B.skin = require("../fit_core.js").skinNear(B.BP, B.BT, L.ly + 0.4 * B.H, u)), o = [0, 0, 0, 0], NR = 256, R = new Float64Array(NR);
+      for (let k2 = 0; k2 < NR; k2++) { const an = k2 / NR * 2 * Math.PI, dx = Math.cos(an), dz = Math.sin(an); let r = 0;
+        while (r < 0.2 * u) { const ok = sk(c[0] + dx * r, y, c[1] + dz * r, o); if (ok && o[0] >= g) break; r += 0.001 * u; }
+        let lo = Math.max(0, r - 0.001 * u), hi = r; for (let it = 0; it < 12; it++) { const m = (lo + hi) / 2, ok = sk(c[0] + dx * m, y, c[1] + dz * m, o); if (ok && o[0] >= g) hi = m; else lo = m; } R[k2] = hi; }
+      rings.push({ y, c, r: a => { const t = ((a / (2 * Math.PI)) % 1 + 1) % 1 * NR, k0 = Math.floor(t) % NR, k1 = (k0 + 1) % NR, f = t - Math.floor(t); return R[k0] * (1 - f) + R[k1] * f; } }); continue; }
+    rings.push({ y, c, r: () => r + (gap === undefined ? 0.003 : gap) * u }); }
   return Object.assign(tube(rings, NA, 0.005 * u), { rings });
 }
 // a knife (rigid): a box 3 x 20 x 2 cm beside the right hip, as a closed mesh of 6 faces split 4 x 20

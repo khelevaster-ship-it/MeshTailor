@@ -383,6 +383,182 @@
     return { P, ring: nr, riders: riders.length, isRing, c: [cx, cz], arc };
   }
 
+  // ---------- step 8: boots (footwear) ----------
+  // legMarks: the legs from the body's slices below the knee and a little over (4 mm grid, 6 mm apart), each leg followed
+  // down from the top row by its nearest part, so neither the side of the body nor x = 0 is assumed. Returns { ly, H, legs:
+  // [{ rows: [{ y, c: [x, z], pts }] (top down), sole (its foot's lowest point) }] }
+  function legMarks(field, u, bodyP) {
+    const G = GC(); let ly = Infinity, hy = -Infinity; for (let i = 1; i < bodyP.length; i += 3) { ly = Math.min(ly, bodyP[i]); hy = Math.max(hy, bodyP[i]); }
+    const H = hy - ly, step = 0.006 * u, legs = [];
+    for (let y = ly + 0.33 * H; y > ly + 0.002 * u; y -= step) { const ps = G.sliceParts(field, y, 0.004 * u).filter(p => p.n > 8);
+      if (!legs.length) { if (ps.length < 2) continue; ps.slice(0, 2).forEach(p => legs.push({ rows: [{ y, c: [p.cx, p.cz], pts: p.pts }] })); continue; }
+      for (const L of legs) { const last = L.rows[L.rows.length - 1].c; let best = null, bd = 0.08 * u;
+        for (const p of ps) { const d = Math.hypot(p.cx - last[0], p.cz - last[1]); if (d < bd) { bd = d; best = p; } }
+        if (best) L.rows.push({ y, c: [best.cx, best.cz], pts: best.pts }); } }
+    // each foot's own lowest point (a foot lifted off the ground keeps its boot under it, not on the floor): the body's points
+    // nearer this leg's lowest row than the other's, near the bottom
+    for (const L of legs) { const r = L.rows[L.rows.length - 1]; L.sole = r.y; for (let i = 0; i < bodyP.length; i += 3) { if (bodyP[i + 1] > r.y + 0.02 * u) continue;
+      let mine = true; for (const M of legs) { if (M === L) continue; const q = M.rows[M.rows.length - 1]; if (Math.hypot(bodyP[i] - q.c[0], bodyP[i + 2] - q.c[1]) < Math.hypot(bodyP[i] - r.c[0], bodyP[i + 2] - r.c[1])) mine = false; }
+      if (mine) L.sole = Math.min(L.sole, bodyP[i + 1]); } }
+    return { ly, H, step, legs };
+  }
+  // skinNear: the exact distance from the skin (the body's own triangles below yMax, binned on a 2 cm grid), signed by the face's
+  // way out, and the way out from the nearest skin point: out = [d, nx, ny, nz]; false when no skin is within 2 cm. (The body's
+  // distance field is read on a 1 cm grid: on a child's shin, a quarter of its radius, it was off by 2-3 mm and the boot was eased
+  // for nothing)
+  function skinNear(bodyP, bodyT, yMax, u) {
+    const g = 0.02 * u, cells = new Map(), key = (a, b, c) => a + "," + b + "," + c, N = [], inc = [];
+    for (let t = 0; t < bodyT.length; t += 3) { const a = bodyT[t] * 3, b = bodyT[t + 1] * 3, c = bodyT[t + 2] * 3; if (Math.min(bodyP[a + 1], bodyP[b + 1], bodyP[c + 1]) > yMax) continue;
+      const e1 = [bodyP[b] - bodyP[a], bodyP[b + 1] - bodyP[a + 1], bodyP[b + 2] - bodyP[a + 2]], e2 = [bodyP[c] - bodyP[a], bodyP[c + 1] - bodyP[a + 1], bodyP[c + 2] - bodyP[a + 2]];
+      const n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(n[0], n[1], n[2]) || 1; N[t / 3] = [n[0] / l, n[1] / l, n[2] / l]; inc.push(t);
+      const lo = [0, 1, 2].map(k => Math.floor(Math.min(bodyP[a + k], bodyP[b + k], bodyP[c + k]) / g)), hi = [0, 1, 2].map(k => Math.floor(Math.max(bodyP[a + k], bodyP[b + k], bodyP[c + k]) / g));
+      for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) { const k = key(x, y, z); (cells.get(k) || cells.set(k, []).get(k)).push(t); } }
+    const cp = (px, py, pz, t) => { const A = bodyT[t] * 3, B = bodyT[t + 1] * 3, C = bodyT[t + 2] * 3, a = [bodyP[A], bodyP[A + 1], bodyP[A + 2]], b = [bodyP[B], bodyP[B + 1], bodyP[B + 2]], c = [bodyP[C], bodyP[C + 1], bodyP[C + 2]], p = [px, py, pz];
+      const sub = (x, y) => [x[0] - y[0], x[1] - y[1], x[2] - y[2]], dot = (x, y) => x[0] * y[0] + x[1] * y[1] + x[2] * y[2], ad = (x, y, s2) => [x[0] + s2 * y[0], x[1] + s2 * y[1], x[2] + s2 * y[2]];
+      const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap); if (d1 <= 0 && d2 <= 0) return a;
+      const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp); if (d3 >= 0 && d4 <= d3) return b; const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) return ad(a, ab, d1 / (d1 - d3));
+      const cpp = sub(p, c), d5 = dot(ab, cpp), d6 = dot(ac, cpp); if (d6 >= 0 && d5 <= d6) return c; const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) return ad(a, ac, d2 / (d2 - d6));
+      const va = d3 * d6 - d5 * d4; if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return ad(b, sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+      const dn = 1 / (va + vb + vc), v = vb * dn, w = vc * dn; return [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]; };
+    // inside or not by counting the skin crossed along three level rays (the majority): for a point whose nearest skin is where
+    // faces of both sides meet (a body joined from pieces, its foot's two sides touching at a point), where no normal can tell
+    const crossings = (x, y, z, ax) => { let c = 0; const o = ax === 2 ? 2 : 0, q = ax === 2 ? 0 : 2, sg = ax === 1 ? -1 : 1;
+      for (const t of inc) { const A = bodyT[t] * 3, B = bodyT[t + 1] * 3, C = bodyT[t + 2] * 3, y0 = bodyP[A + 1] - y, q0 = bodyP[A + q] - (q ? z : x), y1 = bodyP[B + 1] - y, q1 = bodyP[B + q] - (q ? z : x), y2 = bodyP[C + 1] - y, q2 = bodyP[C + q] - (q ? z : x);
+        const d = (y1 - y0) * (q2 - q0) - (y2 - y0) * (q1 - q0); if (Math.abs(d) < 1e-18) continue; const l1 = (-y0 * (q2 - q0) + (y2 - y0) * q0) / d, l2 = (-(y1 - y0) * q0 + y0 * (q1 - q0)) / d;
+        if (l1 < 0 || l2 < 0 || l1 + l2 > 1) continue; const h = bodyP[A + o] + l1 * (bodyP[B + o] - bodyP[A + o]) + l2 * (bodyP[C + o] - bodyP[A + o]); if (sg * (h - (o ? z : x)) > 0) c++; } return c & 1; };
+    return (x, y, z, out) => { const ix = Math.floor(x / g), iy = Math.floor(y / g), iz = Math.floor(z / g); let bd = Infinity, bq = null, bt = -1; const seen = new Set(), near = [];
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) { const L = cells.get(key(ix + a, iy + b, iz + c)); if (!L) continue;
+        for (const t of L) { if (seen.has(t)) continue; seen.add(t); const q = cp(x, y, z, t), d = (x - q[0]) ** 2 + (y - q[1]) ** 2 + (z - q[2]) ** 2; near.push(t, d); if (d < bd) { bd = d; bq = q; bt = t; } } }
+      if (!bq || bd > g * g) return false; const d = Math.sqrt(bd);
+      // the side: by the faces that share the nearest point, each weighted by its angle there (an edge's two alike, a corner's
+      // ring by their angles: the angle-weighted normal, whose side is always right), not the first face found (one face of a
+      // corner can face away: a boot point 6 mm out read 6 mm inside; break skinsign)
+      let n = N[bt / 3]; if (BRK !== "skinsign") { const e2 = (Math.sqrt(bd) + 1e-6 * u) ** 2, tol = 1e-6 * u, m = [0, 0, 0];
+        for (let k = 0; k < near.length; k += 2) { if (near[k + 1] > e2) continue; const t = near[k], f = N[t / 3]; let w = Math.PI;
+          for (let c = 0; c < 3; c++) { const A = bodyT[t + c] * 3; if (Math.hypot(bodyP[A] - bq[0], bodyP[A + 1] - bq[1], bodyP[A + 2] - bq[2]) > tol) continue;
+            const B1 = bodyT[t + (c + 1) % 3] * 3, C1 = bodyT[t + (c + 2) % 3] * 3, p1 = [bodyP[B1] - bodyP[A], bodyP[B1 + 1] - bodyP[A + 1], bodyP[B1 + 2] - bodyP[A + 2]], p2 = [bodyP[C1] - bodyP[A], bodyP[C1 + 1] - bodyP[A + 1], bodyP[C1 + 2] - bodyP[A + 2]];
+            w = Math.acos(Math.max(-1, Math.min(1, (p1[0] * p2[0] + p1[1] * p2[1] + p1[2] * p2[2]) / (Math.hypot(p1[0], p1[1], p1[2]) * Math.hypot(p2[0], p2[1], p2[2]) || 1)))); break; }
+          m[0] += w * f[0]; m[1] += w * f[1]; m[2] += w * f[2]; }
+        if (Math.hypot(m[0], m[1], m[2]) > 1e-9) n = m;
+        if (d > 1e-7 * u) { let pos = 0, neg = 0; for (let k = 0; k < near.length; k += 2) if (near[k + 1] <= e2) { const f = N[near[k] / 3]; ((x - bq[0]) * f[0] + (y - bq[1]) * f[1] + (z - bq[2]) * f[2] >= 0) ? pos++ : neg++; }
+          if (pos && neg) { const ins = crossings(x, y, z, 0) + crossings(x, y, z, 1) + crossings(x, y, z, 2) >= 2, vv = [(x - bq[0]) / d, (y - bq[1]) / d, (z - bq[2]) / d]; n = ins ? [-vv[0], -vv[1], -vv[2]] : vv; } } }
+      let v = d > 1e-7 * u ? [(x - bq[0]) / d, (y - bq[1]) / d, (z - bq[2]) / d] : n;
+      const sg = v[0] * n[0] + v[1] * n[1] + v[2] * n[2] >= 0 ? 1 : -1; if (sg < 0) v = [-v[0], -v[1], -v[2]]; out[0] = sg * d; out[1] = v[0]; out[2] = v[1]; out[3] = v[2]; return true; };
+  }
+  const pca2 = pts => { let mx = 0, mz = 0; for (const p of pts) { mx += p[0]; mz += p[1]; } mx /= pts.length; mz /= pts.length; let a = 0, b = 0, c = 0;
+    for (const p of pts) { const x = p[0] - mx, z = p[1] - mz; a += x * x; b += x * z; c += z * z; } const th = 0.5 * Math.atan2(2 * b, a - c), tr = (a + c) / 2, dt = Math.sqrt(((a - c) / 2) ** 2 + b * b); return { m: [mx, mz], e: [Math.cos(th), Math.sin(th)], long: (tr + dt) / Math.max(1e-18, tr - dt) }; };
+  // fitFootwear (fitting plan step 8): each boot on its own leg, every cross-section moved as a whole (so wraps stay whole):
+  // 1. turned about the up axis to the foot's own direction (past 6 degrees: a boot that fits reads up to about 3 off its foot; only when foot and sole are both clearly long: a round sole has no direction), 2. one even scale up to the foot's length (only
+  // past 5%, capped 1.15), set over the foot, then moved level till its foot is over the foot (past 6 mm), 3. the sole stood 3 mm under its foot (into the ground), 4. each section above the ankle
+  // shifted to where the shin sits in it (the shear: only where the leg would come through, never further than it must),
+  // 5. eased out, both walls alike, where the leg would still come through (2 mm clear of the skin, at most 15 mm), smoothly round and
+  // up the boot. o: { field (the body's D.BodyField), bodyP, bodyT (with it the skin is read exactly; without, from the field), u }. Returns { P, boots: [{ leg, turn (deg), scale, sole (mm),
+  // shear (mm), ease (mm) }], legs }. Breaks: oldboot (the finish step's old fitBoot), bootpair (all parts one boot),
+  // noshear, noease
+  function fitFootwear(P0, T, o) {
+    const u = o.u || 1, G = GC(), n = P0.length / 3, P = new Float32Array(P0), clear = 0.002 * u, NA = 48, slack = 0.001 * u;   // (2 mm clear of the skin; under 1 mm short is let be)
+    if (BRK === "oldboot") { let mx = 0; for (let i = 0; i < P0.length; i += 3) mx += P0[i]; return { P: G.fitBoot(P0, o.bodyP, Math.sign(mx) || 1, o.field, u), boots: [], old: true }; }
+    const LM = o.legs || legMarks(o.field, u, o.bodyP), ly = LM.ly, H = LM.H;
+    if (LM.legs.length < 2) return { P, boots: [], note: "the legs could not be found" };
+    // the boots: parts of at least 15% of the biggest; smaller bits (laces, a buckle) go with the nearest boot
+    const pp = T && T.length ? pieceParts(P0, T, 0.0001 * u) : { parts: [{ n, verts: Int32Array.from({ length: n }, (_, i) => i) }] };
+    const cen = vs => { let x = 0, y = 0, z = 0; for (const i of vs) { x += P0[i * 3]; y += P0[i * 3 + 1]; z += P0[i * 3 + 2]; } return [x / vs.length, y / vs.length, z / vs.length]; };
+    let boots = pp.parts.filter(p => p.n >= 0.15 * pp.parts[0].n).map(p => ({ verts: Array.from(p.verts), c: cen(p.verts) }));
+    if (BRK === "bootpair") boots = [{ verts: Array.from({ length: n }, (_, i) => i), c: cen(Array.from({ length: n }, (_, i) => i)) }];
+    else for (const p of pp.parts) { if (p.n >= 0.15 * pp.parts[0].n) continue; const c = cen(p.verts); let b = boots[0], bd = Infinity; for (const q of boots) { const d = Math.hypot(c[0] - q.c[0], c[1] - q.c[1], c[2] - q.c[2]); if (d < bd) { bd = d; b = q; } } b.verts.push(...p.verts); }
+    const rowAt = (L, y) => { let best = null, bd = Infinity; for (const r of L.rows) { const d = Math.abs(r.y - y); if (d < bd) { bd = d; best = r; } } return bd <= LM.step ? best : null; };
+    const out = [];
+    for (const b of boots) {
+      const V = b.verts; let y0 = Infinity, y1 = -Infinity; for (const i of V) { y0 = Math.min(y0, P[i * 3 + 1]); y1 = Math.max(y1, P[i * 3 + 1]); }
+      // its leg: the one whose shin is nearest the boot's shaft (40-70% up the boot)
+      const sh = V.filter(i => P[i * 3 + 1] > y0 + 0.4 * (y1 - y0) && P[i * 3 + 1] < y0 + 0.7 * (y1 - y0)), sc = cen(sh.length ? sh : V);
+      let leg = 0, ld = Infinity; LM.legs.forEach((L, k) => { const r = rowAt(L, sc[1]) || L.rows[L.rows.length - 1]; const d = Math.hypot(r.c[0] - sc[0], r.c[1] - sc[2]); if (d < ld) { ld = d; leg = k; } });
+      const L = LM.legs[leg], rep = { leg, turn: 0, scale: 1, slide: 0, sole: 0, shear: 0, ease: 0 };
+      // 1-2. the foot: its rows in the lowest 3% of the height, its ankle 8% up
+      const footPts = []; for (const r of L.rows) if (r.y < ly + 0.03 * H) footPts.push(...r.pts);
+      const ank = rowAt(L, ly + 0.08 * H) || L.rows[L.rows.length - 1];
+      const solePts = V.filter(i => P[i * 3 + 1] < y0 + 0.03 * H).map(i => [P[i * 3], P[i * 3 + 2]]);
+      const bAnk = V.filter(i => Math.abs(P[i * 3 + 1] - (y0 + 0.08 * H)) < 0.006 * u), ba = bAnk.length ? cen(bAnk) : sc, bc = [ba[0], ba[2]];
+      if (footPts.length > 20 && solePts.length > 20) {
+        const f = pca2(footPts), s = pca2(solePts), toe = (q, c, e) => { let t = 0; for (const p of q) t += (p[0] - c[0]) * e[0] + (p[1] - c[1]) * e[1]; return t >= 0 ? e : [-e[0], -e[1]]; };
+        const ef = toe(footPts, ank.c, f.e), es = toe(solePts, bc, s.e); let th = Math.atan2(es[0] * ef[1] - es[1] * ef[0], es[0] * ef[0] + es[1] * ef[1]);
+        if (f.long > 2 && s.long > 2 && Math.abs(th) > 6 * Math.PI / 180 && Math.abs(th) < Math.PI / 3) { const cs = Math.cos(th), sn = Math.sin(th);
+          for (const i of V) { const x = P[i * 3] - bc[0], z = P[i * 3 + 2] - bc[1]; P[i * 3] = bc[0] + cs * x - sn * z; P[i * 3 + 2] = bc[1] + sn * x + cs * z; } rep.turn = th * 180 / Math.PI; }
+        // length along the foot's line, and where its middle is
+        const ext = (q, c) => { let lo = Infinity, hi = -Infinity; for (const p of q) { const t = (p[0] - c[0]) * ef[0] + (p[1] - c[1]) * ef[1]; lo = Math.min(lo, t); hi = Math.max(hi, t); } return [lo, hi]; };
+        const sp = V.filter(i => P[i * 3 + 1] < y0 + 0.03 * H).map(i => [P[i * 3], P[i * 3 + 2]]), fe = ext(footPts, ank.c), se = ext(sp, ank.c);
+        let k = (fe[1] - fe[0] + 0.02 * u) / Math.max(1e-9, se[1] - se[0]); k = Math.max(1, Math.min(1.15, k)); if (!(k > 1.05)) k = 1;   // (only made bigger: a foot longer than the boot; a boot carried from a bigger body is sized by the carry)
+        // (scaled about the sole's middle, which stays put: the boot is never slid along the foot, a sole longer at the toe is as drawn)
+        const sm = (se[0] + se[1]) / 2, ox = ank.c[0] + ef[0] * sm, oz = ank.c[1] + ef[1] * sm;
+        if (k !== 1) { for (const i of V) { P[i * 3] = ox + (P[i * 3] - ox) * k; P[i * 3 + 1] = y0 + (P[i * 3 + 1] - y0) * k; P[i * 3 + 2] = oz + (P[i * 3 + 2] - oz) * k; } rep.scale = k; }
+        // and moved level so its foot is over the foot (the middle of the sole's points over the middle of the foot's, past 6 mm:
+        // Tobb's boots were drawn on legs 4 cm nearer each other than his body's)
+        { const sp2 = V.filter(i => P[i * 3 + 1] < y0 + 0.03 * H).map(i => [P[i * 3], P[i * 3 + 2]]), ep = [-ef[1], ef[0]];
+          // (the middles of their reach along the foot and across it: a middle of points would follow how densely each is drawn)
+          const mid = (q, e) => { let a = Infinity, b = -Infinity; for (const p of q) { const t = p[0] * e[0] + p[1] * e[1]; a = Math.min(a, t); b = Math.max(b, t); } return (a + b) / 2; };
+          const da = mid(footPts, ef) - mid(sp2, ef), db = mid(footPts, ep) - mid(sp2, ep), dx = da * ef[0] + db * ep[0], dz = da * ef[1] + db * ep[1];
+          if (BRK !== "nofootmove" && Math.hypot(dx, dz) > 0.006 * u) { for (const i of V) { P[i * 3] += dx; P[i * 3 + 2] += dz; } rep.slide = 1000 * Math.hypot(dx, dz) / u; } }
+      }
+      // 3. the sole 3 mm under its own foot's lowest point (into the ground when the foot stands on it)
+      { let lo = Infinity; for (const i of V) lo = Math.min(lo, P[i * 3 + 1]); const dy = (BRK === "bootpair" ? ly : L.sole) - 0.003 * u - lo; for (const i of V) P[i * 3 + 1] += dy; rep.sole = 1000 * dy / u; y0 += dy; y1 += dy; }
+      // the sections: 6 mm bins up the boot, each with the leg's reach and the boot's inner reach per angle about the leg's centre
+      const skin = o.bodyT ? skinNear(o.bodyP, o.bodyT, y1 + 0.03 * u, u) : (x, y, z, out) => o.field.sample(x, y, z, out);
+      const hb = 0.006 * u, nB = Math.max(1, Math.ceil((y1 - y0) / hb) + 1), bin = y => Math.max(0, Math.min(nB - 1, Math.floor((y - y0) / hb)));
+      const legC = [], legR = [];
+      for (let k = 0; k < nB; k++) { const y = y0 + (k + 0.5) * hb, r = rowAt(L, y); if (!r) { legC.push(null); legR.push(null); continue; }
+        const R = new Float64Array(NA).fill(-1); for (const dk of [-1, 0, 1]) { const q = rowAt(L, y + dk * LM.step); if (!q) continue; for (const p of q.pts) { const a = Math.atan2(p[1] - r.c[1], p[0] - r.c[0]), j = Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)); R[j] = Math.max(R[j], Math.hypot(p[0] - r.c[0], p[1] - r.c[1])); } }
+        legC.push(r.c); legR.push(R); }
+      // (only from 2.5% of the height up, over the instep and ankle: the toes and sole are closed in the boot's own foot, sized by
+      // steps 1-3; round them the nearest skin is under or over the point, and easing there stretched the toe's short edges by half)
+      // per section and angle (about the leg's centre): how far the boot's nearest point is inside `clear` of the skin (the body's
+      // distance field, not the slices' grid), and the skin's way out there (level part): a shift d of the section changes it by -d.n
+      const inner = () => { const I = { pk: Array.from({ length: nB }, () => new Float64Array(NA).fill(-Infinity)), nx: Array.from({ length: nB }, () => new Float64Array(NA)), nz: Array.from({ length: nB }, () => new Float64Array(NA)) }, sm = [0, 0, 0, 0];
+        for (const i of V) { const k = bin(P[i * 3 + 1]), c = legC[k]; if (!c || P[i * 3 + 1] < L.sole + 0.025 * H) continue; if (!skin(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], sm) || sm[0] > 0.03 * u) continue;
+          const a = Math.atan2(P[i * 3 + 2] - c[1], P[i * 3] - c[0]), j = Math.min(NA - 1, Math.floor((a + Math.PI) / (2 * Math.PI) * NA)), pk = clear - sm[0];
+          const l = Math.hypot(sm[1], sm[3]); if (l < 0.5) continue;   // (skin facing up or down, under the foot or over the instep: a level move cannot clear it, the sole stands it)
+          if (pk > I.pk[k][j]) { I.pk[k][j] = pk; I.nx[k][j] = sm[1] / l; I.nz[k][j] = sm[3] / l; } }
+        return I; };
+      const dirs = Array.from({ length: NA }, (_, j) => { const a = -Math.PI + (j + 0.5) / NA * 2 * Math.PI; return [Math.cos(a), Math.sin(a)]; });
+      const pokeMax = (k, I, dx, dz) => { let m = -Infinity; for (let j = 0; j < NA; j++) { if (!isFinite(I.pk[k][j])) continue; m = Math.max(m, I.pk[k][j] - (dx * I.nx[k][j] + dz * I.nz[k][j])); } return m; };
+      // 4. the shear: per section above the ankle, the shift (2 mm steps, up to 4 cm) that leaves the least leg coming through
+      const D = Array.from({ length: nB }, () => [0, 0]);
+      if (BRK !== "noshear") { const I = inner(), aY = ly + 0.06 * H;
+        for (let k = 0; k < nB; k++) { const y = y0 + (k + 0.5) * hb; if (!legC[k] || y < aY) continue; const p0 = pokeMax(k, I, 0, 0); if (!(p0 > slack)) continue;
+          let best = [0, 0], bv = p0; for (let a = -20; a <= 20; a++) for (let c = -20; c <= 20; c++) { const dx = a * 0.002 * u, dz = c * 0.002 * u, v = pokeMax(k, I, dx, dz); if (v < bv - 1e-9 || (Math.abs(v - bv) < 1e-9 && Math.hypot(dx, dz) < Math.hypot(best[0], best[1]))) { bv = v; best = [dx, dz]; } }
+          if (bv < p0 - 0.0005 * u) { const w = Math.min(1, (y - aY) / (0.04 * H)); D[k] = [best[0] * w, best[1] * w]; } }
+        // smoothed up the boot (each section's shift, never undone by its neighbours' none: a running max of size, then a mean)
+        const avg = (A, w) => A.map((_, k) => { let sx = 0, sz = 0, c = 0; for (let d = -w; d <= w; d++) { const q = A[k + d]; if (!q) continue; sx += q[0]; sz += q[1]; c++; } return [sx / c, sz / c]; });
+        for (let pass = 0; pass < 3; pass++) { const Sm = avg(D, 6); for (let k = 0; k < nB; k++) { const l0 = Math.hypot(D[k][0], D[k][1]), l1 = Math.hypot(Sm[k][0], Sm[k][1]); D[k] = l1 > 1e-12 && l0 > l1 ? [Sm[k][0] * l0 / l1, Sm[k][1] * l0 / l1] : Sm[k]; } }
+        { const Sm = avg(D, 3); for (let k = 0; k < nB; k++) D[k] = Sm[k]; }
+        for (const i of V) { const t = (P[i * 3 + 1] - y0) / hb - 0.5, k0 = Math.max(0, Math.min(nB - 1, Math.floor(t))), k1 = Math.min(nB - 1, k0 + 1), f = Math.max(0, Math.min(1, t - k0));
+          P[i * 3] += D[k0][0] * (1 - f) + D[k1][0] * f; P[i * 3 + 2] += D[k0][1] * (1 - f) + D[k1][1] * f; }
+        rep.shear = 1000 * Math.max(...D.map(d => Math.hypot(d[0], d[1]))) / u; }
+      // 5. eased out where the leg would still come through
+      if (BRK !== "noease") { const I = inner(), E = Array.from({ length: nB }, () => new Float64Array(NA));
+        for (let k = 0; k < nB; k++) { if (!legC[k]) continue; for (let j = 0; j < NA; j++) { if (!isFinite(I.pk[k][j])) continue; { const pk = I.pk[k][j]; E[k][j] = pk > slack ? Math.min(0.015 * u, pk) : 0; } } }
+        const smooth = (E2, axis) => { const O = E2.map(r => new Float64Array(NA));
+          for (let k = 0; k < nB; k++) for (let j = 0; j < NA; j++) { let m = 0; for (let d = -1; d <= 1; d++) { const v = axis ? (E2[k + d] ? E2[k + d][j] : 0) : E2[k][(j + d + NA) % NA]; m = Math.max(m, v); } O[k][j] = m; }
+          const O2 = O.map(r => new Float64Array(NA)); for (let k = 0; k < nB; k++) for (let j = 0; j < NA; j++) { let s = 0, c = 0; for (let d = -3; d <= 3; d++) { const v = axis ? (O[k + d] ? O[k + d][j] : null) : O[k][(j + d + NA) % NA]; if (v === null) continue; s += v; c++; } O2[k][j] = Math.max(E2[k][j], s / c); } return O2; };
+        const Es = smooth(smooth(E, 0), 1); let mx = 0;
+        // each cell's move: its ease along the skin's way out there (level part; where only the smoothing reached, straight out
+        // from the leg's middle), the same for every point in it, so both walls move alike
+        // (the way out smoothed over 5 x 5 cells, weighted by need, so neighbouring cells move alike and the walls stay together)
+        const NX = Array.from({ length: nB }, () => new Float64Array(NA)), NZ = Array.from({ length: nB }, () => new Float64Array(NA));
+        for (let k = 0; k < nB; k++) for (let j = 0; j < NA; j++) { let sx = 0, sz = 0; for (let dk = -2; dk <= 2; dk++) for (let dj = -2; dj <= 2; dj++) { const kk = k + dk, jj = (j + dj + NA) % NA; if (kk < 0 || kk >= nB) continue;
+            const w = Math.max(0, E[kk][jj]) + 1e-6 * u, hasN = isFinite(I.pk[kk][jj]); sx += w * (hasN ? I.nx[kk][jj] : dirs[jj][0]); sz += w * (hasN ? I.nz[kk][jj] : dirs[jj][1]); }
+          const l = Math.hypot(sx, sz) || 1; NX[k][j] = sx / l; NZ[k][j] = sz / l; }
+        const VX = Es.map((r, k) => r.map((e, j) => e * NX[k][j])), VZ = Es.map((r, k) => r.map((e, j) => e * NZ[k][j]));
+        for (const i of V) { const t = (P[i * 3 + 1] - y0) / hb - 0.5, k0 = Math.max(0, Math.min(nB - 1, Math.floor(t))), k1 = Math.min(nB - 1, k0 + 1), f = Math.max(0, Math.min(1, t - k0)), ca = legC[k0] || legC[k1], cb = legC[k1] || legC[k0]; if (!ca) continue; const c = [ca[0] + (cb[0] - ca[0]) * f, ca[1] + (cb[1] - ca[1]) * f];
+          const a = (Math.atan2(P[i * 3 + 2] - c[1], P[i * 3] - c[0]) + Math.PI) / (2 * Math.PI) * NA - 0.5, j0 = ((Math.floor(a) % NA) + NA) % NA, j1 = (j0 + 1) % NA, g = a - Math.floor(a);
+          const at = (A) => (A[k0][j0] * (1 - g) + A[k0][j1] * g) * (1 - f) + (A[k1][j0] * (1 - g) + A[k1][j1] * g) * f, mxv = at(VX), mzv = at(VZ), e = Math.hypot(mxv, mzv); if (e <= 0) continue;
+          const fw = Math.max(0, Math.min(1, (P[i * 3 + 1] - (L.sole + 0.02 * H)) / (0.015 * H))); if (!fw) continue;
+          P[i * 3] += fw * mxv; P[i * 3 + 2] += fw * mzv; mx = Math.max(mx, fw * e); }
+        rep.ease = 1000 * mx / u; }
+      out.push(rep);
+    }
+    return { P, boots: out, legs: LM };
+  }
+
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
   // step's old fits (fitBelt, fitBoot, gearOutside), so the numbers show today's state; the steps after this replace them
   // kind by kind. inp: { kind, P, T, rigid, u, cloth: { x, T, belt }, body: { P, field }, side }. Returns { P, report, method }
@@ -439,7 +615,9 @@
         if (!r.old && BRK !== "nokeep" && inp.T) { const m0 = mr(inp.P); let why = worse(mr(P), m0, o.stretchCap || 0.3, true);
           if (why.length) { fellBack = "ring fit: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(mr(P), m0, o.stretchCap || 0.3, BRK === "rigidbelow" ? true : "rigid");
             if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } } }
-    else if (inp.kind === "footwear") { let mx = 0; for (let i = 0; i < from.length; i += 3) mx += from[i]; P = G.fitBoot(from, inp.body.P, inp.side || Math.sign(mx) || 1, F, u); method = "old fitBoot"; }
+    else if (inp.kind === "footwear") { const r = fitFootwear(from, inp.T, { field: F, bodyP: inp.body.P, bodyT: inp.body.T, u }); P = r.P; method = r.old ? "old fitBoot" : "boot fit";
+      // (kept only if not worse than as drawn: the same chain as a soft piece's; a boot moved whole is not tried, the as-drawn place is)
+      if (!r.old && BRK !== "nokeep" && inp.T) { const why = worse(measure(P), measure(inp.P), o.stretchCap || 0.3); if (why.length) { fellBack = "boot fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
     else {
@@ -573,7 +751,7 @@
       (k, n) => say("Fitting piece " + (k + 1) + " of " + n, (k + 0.5) / n));
   }
 
-  const api = { KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
+  const api = { legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);

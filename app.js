@@ -1578,9 +1578,9 @@
   function finishParts(p) {
     const pn = garmentPaintName(p), others = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && (!q.aside || !S.noAsDrawn) && q.name !== pn);
     const k = q => pieceKind(q);
-    // the boots stay as drawn until the boot fit (fitting step 8) is ready: refitted they came out torn, the legs showing
-    // through (Joel 1 Dec: "it mangles the booots"; flag fitBoots: fitted as before)
-    return { belts: others.filter(q => k(q) === "belt"), boots: S.fitBoots ? others.filter(q => k(q) === "footwear") : [],
+    // the boots onto the legs by the boot fit (fitting step 8: each turned, sized and moved over its foot, its shaft over the
+    // shin, eased where the leg came through; the old fit tore them, Joel 1 Dec "it mangles the booots"; flag noFitBoots: as drawn)
+    return { belts: others.filter(q => k(q) === "belt"), boots: S.noFitBoots ? [] : others.filter(q => k(q) === "footwear"),
       gear: others.filter(q => !["belt", "footwear", "none"].includes(k(q)) && !q.garment) };
   }
   function hasPicture(q) { return (Array.isArray(q.mesh.material) ? q.mesh.material : [q.mesh.material]).some(m => m && m.map && m.map.image); }
@@ -1780,14 +1780,14 @@
   // (pelt, strap, other soft) gets the smooth seat, falling back to the rigid seat or to as drawn when the seat would be worse
   const FIT_KINDS = ["belt", "footwear", "strap", "pelt", "gear", "soft"];
   function fitTargets(p) {
-    const ok = q => q && q.role !== "body" && q.role !== "hidden" && !q.garment && FIT_KINDS.includes(pieceKind(q)) && (S.fitBoots || pieceKind(q) !== "footwear");   // (boots as drawn till step 8)
+    const ok = q => q && q.role !== "body" && q.role !== "hidden" && !q.garment && FIT_KINDS.includes(pieceKind(q)) && (!S.noFitBoots || pieceKind(q) !== "footwear");   // (flag noFitBoots: boots as drawn)
     if (p) return ok(p) ? [p] : [];
     return S.pieces.filter(q => ok(q) && !q.aside && (q.role === "solid" || q.fit));
   }
   async function fitAccessories(p) {
     const body = S.pieces.find(q => q.role === "body"); if (!body) { toast("Fitting is onto a body: open the body too.", 3000); return null; }
     if (S.garmentBusy) { toast("A garment or a fit is being made already.", 2000); return null; }
-    const list = fitTargets(p); if (!list.length) { toast(p ? (pieceKind(p) === "footwear" ? p.name + " stays as drawn: the boot fit is not ready yet." : p.name + " is not an accessory (set What it is first).") : "There is nothing worn to fit.", 3000); return null; }
+    const list = fitTargets(p); if (!list.length) { toast(p ? (pieceKind(p) === "footwear" ? p.name + " stays as drawn (boot fitting is off)." : p.name + " is not an accessory (set What it is first).") : "There is nothing worn to fit.", 3000); return null; }
     const toWorld = (A, m) => { const W = new Float32Array(A), v = new THREE.Vector3(); for (let i = 0; i < W.length; i += 3) { v.fromArray(W, i).applyMatrix4(m); v.toArray(W, i); } return W; };
     const ptsOf = q => { q.mesh.updateMatrixWorld(); if (q.cloth && q.role === "cloth") return new Float32Array(q.mesh.geometry.attributes.position.array); return toWorld(q.mesh.geometry.attributes.position.array, q.aside ? q.mesh.parent.matrixWorld : q.mesh.matrixWorld); };
     const sf = bodySurf(body), gp = S.pieces.find(q => q.garment && q.role === "cloth");
