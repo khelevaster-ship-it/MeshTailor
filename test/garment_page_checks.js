@@ -19,6 +19,8 @@ const BREAKS = {
   pagefinish: ['if (S.noGarmentFinish || p.opts.gFinish === false) return null;', 'return null;'],
   // the painted garment chosen in "Paint from" is not used
   pagepaint: ['const fp = finishParts(p), src = p.opts.gPaint ? S.pieces.find(q => q.name === p.opts.gPaint) : null;', 'const fp = finishParts(p), src = null;'],
+  // the boots refitted with the garment again (they came out torn till the boot fit, fitting step 8)
+  bootsasdrawn: ['boots: S.fitBoots ? others.filter(q => k(q) === "footwear") : [],', 'boots: others.filter(q => k(q) === "footwear"),'],
   // "Fitted" is not passed on
   garmentfit: ['fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100,', 'fit: 0,'],
 };
@@ -79,7 +81,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   console.log("  finished: " + JSON.stringify(f2));
   check("pagepaint: the new garment wears the paint of the garment chosen in Paint from (textured, the painted garment then put away)", f2 && f2.painted && f2.from === "painted_dress" && f2.hasMap && f2.spread > 8 && f2.srcRole === "hidden",
     f2 ? "painted " + f2.painted + ", spread " + (f2.spread || 0).toFixed(1) + ", source " + f2.srcRole : "nothing made");
-  check("pagefinish: the belt, both boots and the gear are fitted onto the new garment with it", f2 && ["belt", "boot_a", "boot_b", "strap", "bag"].every(n => f2.finished.includes(n)) && ["belt", "boot_a", "strap"].every(moved),
+  check("pagefinish: the belt and the gear are fitted onto the new garment with it, the boots left as drawn till the boot fit (flag fitBoots)", f2 && ["belt", "strap", "bag"].every(n => f2.finished.includes(n)) && ["belt", "strap"].every(moved) && !["boot_a", "boot_b"].some(n => f2.finished.includes(n) || moved(n)),
     f2 ? "fitted " + f2.finished.join(", ") + "; moved: " + ["belt", "boot_a", "boot_b", "strap", "bag"].filter(moved).join(", ") : "");
   await p2.evaluate(() => window.__clothpinApi.saveLocal()); await p2.waitForTimeout(600); await p2.reload();
   let g3 = null; try { await p2.waitForSelector("#resume:not([hidden])", { timeout: 20000 }); await p2.click("#resume"); await p2.waitForFunction(() => window.__clothpin.pieces.length > 6, null, { timeout: 120000 }); await p2.waitForTimeout(2500);

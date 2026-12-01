@@ -1297,7 +1297,14 @@
   };
   Cloth.prototype.release = function () {
     const g = this._grab; if (this.ghost) this.ghost.fill(0); if (!g) return; g.ids.forEach(i => { this.hold[i] = 0; }); this._grab = null;
+    if (BRK !== "hemkeep") this.hemKeep();
   };
+  // let go, the hem memory takes the shape you left it in, so the place you adjusted stays adjusted. Before, the whole edge
+  // remembered the shape at pick-up, so a shoulder pulled up on a new garment (its shoulder lies between the neck and the
+  // arm opening, all hem patches) crept back each time it was let go (Joel 1 Dec: "it will settle back to position 0
+  // each time"; break hemkeep)
+  Cloth.prototype.hemKeep = function () { if (this.memX && this.hemOn) this.memX.set(this.x); };   // (all of it at once: patches
+  // overlap, and memory taken only round the hand left neighbouring patches disagreeing, which pushed the cloth along without end)
 
   Cloth.prototype.snapshot = function () {
     return { x: this.x.slice(), pin: this.pin.slice(), size: this.size.slice(), bendSize: this.bendSize.slice(), memX: this.memX ? this.memX.slice() : null };
