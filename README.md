@@ -108,7 +108,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Reading a cut under a pelt, a strap or with a standing collar | `node test/read_cover_checks.js` | 4 pass; 3 breaks each fail |
 | Labels, the type and kinds cards | `node test/type_card_checks.js` | 8 pass; 4 breaks each fail |
-| What each accessory is (kinds) | `node test/fit_kind_checks.js` | 6 pass; 4 breaks each fail |
+| What each accessory is (kinds; a garment such as a tunic or underwear is known by its name and left alone) | `node test/fit_kind_checks.js` | 7 pass; 5 breaks each fail |
 | How well an accessory sits (the fit measures) | `node test/fit_measure_checks.js` | 6 pass; 4 breaks each fail |
 | A soft piece seated smoothly (pelt, strap: walls kept, floating pulled in, sunk pushed out, refit agrees, a worse fit falls back) | `node test/fit_seat_checks.js` | 6 pass; 5 breaks each fail |
 | A belt drawn onto the garment as a ring (on the gathers' crests, let out evenly, hangers riding it unbent, a belt cut in halves read and fitted as one, a turned-down ring fit falling back only to a seat no deeper than drawn; man and child) | `node test/fit_belt_checks.js` | 10 pass; 7 breaks each fail |
@@ -119,6 +119,8 @@ watching that check fail. The results are AI-made and checked by their author.
 | The Clothe button (asks tunic or toga, makes each from its reference on a generated child, graded, with the reference's paint carried by its place on the garment, no flat blocks, and none taken from under his belt, strap or pelt or through an edge band) | `node test/clothe_page_checks.js` | 7 pass; 10 breaks each fail |
 | How it works on a phone (fits the view, scrolls, closes) | `node test/phone_guide_checks.js` | 3 pass; 2 breaks each fail |
 | Boots on the legs (each boot on its own leg, even two cut as one piece; turned and sized to the foot, moved over it, the sole stood 3 mm into the ground, the shaft leaned over the shin, eased out where the leg came through, a boot that fits left as drawn; man and child) | `node test/fit_boot_checks.js` | 8 pass; 6 breaks each fail |
+| Straps (taut over the crests of the folds under them, sagging a little between the crests they rest on, their own width and thickness kept, never in the cloth; a pelt fitted after a strap lies on it) | `node test/fit_strap_checks.js` | 10 pass; 5 breaks each fail |
+| Tobb's straps fitted in the page (they lie on his tunic, and the opening the cut left under them is closed with cloth from beside it; the tunic's own openings and the boots are left alone; one Ctrl+Z) | `node test/fit_fill_page_checks.js` | 6 pass; 3 breaks each fail |
 | Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 7 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
