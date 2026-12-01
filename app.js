@@ -1793,9 +1793,12 @@
     const sf = bodySurf(body), gp = S.pieces.find(q => q.garment && q.role === "cloth");
     const pieces = list.map(q => ({ name: q.name, kind: pieceKind(q), P: q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q), T: new Uint32Array(q.mesh.geometry.index ? q.mesh.geometry.index.array : []), rigid: q.fit ? q.fit.rigid : pieceKind(q) === "gear" }));
     const src = pieces.map(x => new Float32Array(x.P));
-    // (pieces fitted before and not fitted now ride along as hosts only: a knife fitted alone still hangs from its fitted belt)
-    for (const q of S.pieces) if (q.fit && !list.includes(q) && q.role !== "hidden") pieces.push({ name: q.name, kind: q.fit.kind, P: new Float32Array(q.fit.src), fixed: ptsOf(q), T: new Uint32Array(0) });
-    const inp = { fitOnly: true, u: S.unit, body: { P: sf.P, T: sf.T }, cloth: gp ? { x: ptsOf(gp), T: new Uint32Array(gp.mesh.geometry.index.array), belt: gp.garment.belt || null } : null, pieces };
+    // (pieces fitted before and not fitted now ride along as hosts only (a knife fitted alone still hangs from its fitted belt),
+    // and as what a strap or pelt fitted now lies on)
+    for (const q of S.pieces) if (q.fit && !list.includes(q) && q.role !== "hidden") pieces.push({ name: q.name, kind: q.fit.kind, P: new Float32Array(q.fit.src), fixed: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index ? q.mesh.geometry.index.array : []) });
+    // (what straps lie on besides the new garment: the worn pieces that are not accessories, as a tunic as drawn)
+    const under = S.pieces.filter(q => q !== gp && q.role !== "body" && q.role !== "hidden" && !q.aside && !list.includes(q) && !FIT_KINDS.includes(pieceKind(q)) && q.mesh.geometry.index).map(q => ({ X: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index.array) }));
+    const inp = { fitOnly: true, u: S.unit, body: { P: sf.P, T: sf.T }, cloth: gp ? { x: ptsOf(gp), T: new Uint32Array(gp.mesh.geometry.index.array), belt: gp.garment.belt || null } : null, under, pieces };
     S.garmentBusy = true; $("making").hidden = false; makingNote("Fitting " + (list.length === 1 ? list[0].name : list.length + " pieces") + "…", 0); const t0 = performance.now();
     try {
       const r = await runGarment(inp, (text, frac) => makingNote(text + ". You can keep working.", frac));
@@ -1803,13 +1806,44 @@
       if (!S.noFitUndo) pushUndo("Fit " + (list.length === 1 ? list[0].name : list.length + " pieces"));
       list.forEach((q, k) => { if (!S.pieces.includes(q)) return; const rep = r.reports[k] || {}; rep.piece = q.name;
         placeWorn(q, r.P[k]); q.fit = { kind: pieces[k].kind, rigid: pieces[k].rigid, src: src[k], method: rep.method || null, report: rep }; });
-      S.lastFit = { secs: +((performance.now() - t0) / 1000).toFixed(1), reports: r.reports };
+      const filled = fillUnder(alive, list.map((q, k) => alive.includes(q) ? src[k] : null).filter(Boolean));
+      S.lastFit = { filled, secs: +((performance.now() - t0) / 1000).toFixed(1), reports: r.reports };
       S.colDirty = true; afterPiecesChanged(false); refreshPieceCard(); markDirty();
-      const one = list.length === 1 ? r.reports[0] : null;
-      toast(one ? "Fitted " + list[0].name + ": " + fitLine(one) + ". Ctrl+Z undoes it." : "Fitted " + list.length + " pieces (" + list.map((q, k) => q.name + ": " + (r.reports[k] && r.reports[k].method || "?")).join(", ") + "). Ctrl+Z undoes them all.", 6000);
+      const one = list.length === 1 ? r.reports[0] : null, fillNote = filled.length ? " Closed the opening the cut left under it in " + filled.join(", ") + "." : "";
+      toast(one ? "Fitted " + list[0].name + ": " + fitLine(one) + "." + fillNote + " Ctrl+Z undoes it." : "Fitted " + list.length + " pieces (" + list.map((q, k) => q.name + ": " + (r.reports[k] && r.reports[k].method || "?")).join(", ") + ")." + fillNote + " Ctrl+Z undoes them all.", 6000);
       return r.reports;
     } catch (e) { toast(e.message === "stopped" ? "Stopped. Nothing was moved." : "The fit could not be made: " + e.message, 5000); return null; }
     finally { S.garmentBusy = false; S.garmentStop = null; $("making").hidden = true; }
+  }
+  // fill under (fitting step 9): a cut piece is open where a strap or pelt lay on it as drawn (the cut gave that cloth to the
+  // strap). Once the strap is fitted off its drawn place the opening shows the skin along its edges (Tobb's tunic, 1 Dec). Each
+  // opening in a worn piece that the moved pieces alone covered as drawn is closed the way Show holes' Close does it: new cloth
+  // tucked under the edge, its picture taken from the cloth beside it. Flag noFillUnder: left open. Returns "Tunic (34 cm²)" lines
+  function fillUnder(moved, srcs) {
+    const body = S.pieces.find(q => q.role === "body"); if (S.noFillUnder || !body) return [];
+    const soft = moved.map((q, k) => ({ q, P: srcs[k] })).filter(x => x.P && ["strap", "pelt", "soft"].includes(pieceKind(x.q))); if (!soft.length) return [];
+    const u = S.unit, cs = 0.02 * u, g = new Set(), key = (x, y, z) => Math.floor(x / cs) + "," + Math.floor(y / cs) + "," + Math.floor(z / cs);
+    for (const x of soft) for (let i = 0; i < x.P.length; i += 3) g.add(key(x.P[i], x.P[i + 1], x.P[i + 2]));
+    const near = (X, i) => { const a = Math.floor(X[i] / cs), b = Math.floor(X[i + 1] / cs), c = Math.floor(X[i + 2] / cs);
+      for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) for (let dc = -1; dc <= 1; dc++) if (g.has((a + da) + "," + (b + db) + "," + (c + dc))) return true; return false; };
+    // (as if every strap, pelt and soft accessory worn were off: a slot partly under the pelt shows once the strap beside it moves)
+    const out = [], mv = S.pieces.filter(q => q.role !== "body" && q.role !== "hidden" && !q.aside && ["strap", "pelt", "soft"].includes(pieceKind(q)));
+    const bases = S.pieces.filter(b => b.role !== "body" && b.role !== "hidden" && !b.aside && b.mesh.visible && !moved.includes(b) && !FIT_KINDS.includes(pieceKind(b)) && b.mesh.geometry.index);
+    for (const b of bases) { const r = coverMapOf(b, false, mv), r0 = r && coverMapOf(b, false); if (!r || !r0 || r.S.length !== r0.S.length) continue; let area = 0;
+      // (only the skin the moved pieces alone covered: seen through b without them and not with them, within 2 to 4 cm of
+      // them as drawn; an opening of b's own (a neckline, a hole the cut made elsewhere) is left as it is)
+      const own = new Set(); for (const pl of r0.places) for (const i of pl.ids) own.add(i);
+      // (grown by 1.5 cm into the cloth round it, so the new cloth reaches under the cut's ragged edge: one sample short left
+      // hairline cracks along Tobb's strap)
+      const gs = 0.015 * u, sg = new Map(), sk = i => Math.floor(r.S[i * 3] / gs) + "," + Math.floor(r.S[i * 3 + 1] / gs) + "," + Math.floor(r.S[i * 3 + 2] / gs);
+      for (let i = 0; i < r.S.length / 3; i++) { const k = sk(i); (sg.get(k) || sg.set(k, []).get(k)).push(i); }
+      const grow = ids => { if (S.noFillGrow) return ids; const set = new Set(ids); for (const i of ids) { const a = Math.floor(r.S[i * 3] / gs), b2 = Math.floor(r.S[i * 3 + 1] / gs), c = Math.floor(r.S[i * 3 + 2] / gs);
+          for (let da = -1; da <= 1; da++) for (let db = -1; db <= 1; db++) for (let dc = -1; dc <= 1; dc++) for (const j of sg.get((a + da) + "," + (b2 + db) + "," + (c + dc)) || []) if (!set.has(j) && !own.has(j) && Math.hypot(r.S[j * 3] - r.S[i * 3], r.S[j * 3 + 1] - r.S[i * 3 + 1], r.S[j * 3 + 2] - r.S[i * 3 + 2]) <= gs) set.add(j); }
+        return [...set]; };
+      for (const pl of r.places) { let ids = pl.ids.filter(i => !own.has(i) && near(r.S, i * 3)); if (ids.length < 3) continue; ids = grow(ids);
+        if (closeIds(b, r, ids, { quiet: true })) area += pl.area * ids.length / pl.ids.length; }
+      if (area > 0) out.push(b.name + " (" + Math.round(area / (u * u) * 1e4) + " cm²)"); }
+    return out;
   }
   // the numbers a fit is judged by, in words
   function fitLine(m) {
@@ -2079,7 +2113,7 @@
     S.coverSamples = CoverCore.samples({ P: BP, T: bg.index ? bg.index.array : Uint32Array.from({ length: BP.length / 3 }, (_, i) => i) }); S.coverSamplesFor = body.id; S.sampleGrid = null;
     return S.coverSamples;
   }
-  function coverMapOf(p, current) {
+  function coverMapOf(p, current, skip) {
     const body = S.pieces.find(q => q.role === "body"); if (!body || !p) return null;
     const u = S.unit, bg = body.mesh.geometry, pg = p.mesh.geometry;
     body.mesh.updateMatrixWorld(); const BP = new Float32Array(bg.attributes.position.array); { const v = new THREE.Vector3(); for (let i = 0; i < BP.length; i += 3) { v.fromArray(BP, i).applyMatrix4(body.mesh.matrixWorld); v.toArray(BP, i); } }
@@ -2087,7 +2121,7 @@
     if (!S.coverSamples || S.coverSamplesFor !== body.id) { S.coverSamples = CoverCore.samples(bodyM); S.coverSamplesFor = body.id; S.sampleGrid = null; }
     // the piece where it was drawn to be worn (its loaded shape), wherever it is now
     // the other garments being worn (not laid aside or hidden) cover the body too, as they are shown now
-    const also = S.pieces.filter(q => q !== p && q !== body && q.role !== "hidden" && q.role !== "body" && !q.aside && q.mesh.visible).map(q => {
+    const also = S.pieces.filter(q => q !== p && q !== body && !(skip && skip.includes(q)) && q.role !== "hidden" && q.role !== "body" && !q.aside && q.mesh.visible).map(q => {
       q.mesh.updateMatrixWorld(); const qg = q.mesh.geometry, QP = new Float32Array(qg.attributes.position.array), v = new THREE.Vector3();
       for (let i = 0; i < QP.length; i += 3) { v.fromArray(QP, i).applyMatrix4(q.mesh.matrixWorld); v.toArray(QP, i); }
       return { P: QP, T: qg.index ? qg.index.array : Uint32Array.from({ length: QP.length / 3 }, (_, i) => i) };
@@ -2669,17 +2703,17 @@
     let dens = 1000 / u; const fit = Math.min((PATCH_TEX - 16) / ((umax - umin) * dens || 1), (PATCH_TEX - 16) / ((vmax - vmin) * dens || 1), 1); dens *= fit;
     const rect = patchRect(p, (umax - umin) * dens + 2, (vmax - vmin) * dens + 2), UV = new Float32Array(nT * 6);
     for (let k2 = 0; k2 < SU.length; k2 += 2) { UV[k2] = (rect.x + 1 + (SU[k2] - umin) * dens) / PATCH_TEX; UV[k2 + 1] = (rect.y + 1 + (vmax - SU[k2 + 1]) * dens) / PATCH_TEX; }
-    showLoading(o.brush ? "Making the cloth…" : "Closing the hole…");
+    if (!o.quiet) showLoading(o.brush ? "Making the cloth…" : "Closing the hole…");
     try {
       const tb = performance.now(); bakePatch(p, SP, UV, rect, o.off, o.shape && o.shape.pal, SPw && !o.off ? { at: o.shape.clone.at, SPw } : null); if (S.timing) console.log("bake ms", (performance.now() - tb) | 0);
-      pushUndo((o.brush ? "Cloth brush on " : "Close a hole in ") + p.name);
+      if (!o.quiet) pushUndo((o.brush ? "Cloth brush on " : "Close a hole in ") + p.name);
       const f0 = p.mesh.geometry.index.count / 3, nb = p.base.length / 3, TT = new Uint32Array(nT * 3); for (let i = 0; i < nT * 3; i++) TT[i] = nb + i;
       const part = { start: f0, count: nT, mat: 1 }; if (o.brush) part.brush = true;
       const th = performance.now(); applyHeal(p, { P: SP, UV, T: TT, parts: [part] }, true); if (S.timing) console.log("heal ms", (performance.now() - th) | 0);
       S.colDirty = true; refreshPieceCard(); markDirty(); p.coverCache = null;
       // it is covered now: look again
       if (cover && cover.piece === p) { const tc = performance.now(); cover.r = coverMapOf(p); cover.focus = -1; drawCover(); if (S.timing) console.log("cover ms", (performance.now() - tc) | 0); }
-      if (!o.brush) toast("Closed: new cloth tucked under the edge all round, " + nT.toLocaleString("en-US") + " faces. Ctrl+Z undoes it.", 3000);
+      if (!o.brush && !o.quiet) toast("Closed: new cloth tucked under the edge all round, " + nT.toLocaleString("en-US") + " faces. Ctrl+Z undoes it.", 3000);
       return true;
     } finally { hideLoading(); }
   }
@@ -3656,6 +3690,6 @@
   requestAnimationFrame(frame);
 
   // hooks for the checks
-  window.__clothpinApi = { clothe, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { clothe, fillUnder, pieceKind, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();

@@ -1,5 +1,5 @@
 // What each accessory is (its kind): node test/fit_kind_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: kindname kindguess partweld labelindex)
+//   (BREAK=<name> makes one feature wrong on purpose: kindname kindguess partweld labelindex kindgarment)
 // Synthetic only: a belt, two boots, a strap, a pelt, a knife and an apron built round the test body (garment_body.json)
 // and round a child made from it (70% as tall, 55% as wide), then named, guessed and split into parts.
 "use strict";
@@ -15,10 +15,17 @@ const t0 = Date.now();
 
 // 1. by name: rigid gear before belts, Meshy's "Footwear", the cut tool's numbered parts
 { const want = { "Belt pouch": "gear", "Footwear": "footwear", "Tobb_meshy_original_Footwear_1": "footwear", "Belt_1": "belt", "Strap_2": "strap", "Pelt_1": "pelt",
-    "Knife_1": "gear", "leg wraps": "footwear", "Sash": "belt", "Cape": "pelt", "Tunic_1": null, "Hair": null };
+    "Knife_1": "gear", "leg wraps": "footwear", "Sash": "belt", "Cape": "pelt", "Tunic_1": "none", "Hair": null };
   const got = Object.keys(want).map(n => [n, K.kindByName(n)]), bad = got.filter(([n, k]) => k !== want[n]);
-  ok("name: \"Belt pouch\" is rigid gear, \"Footwear\" is footwear, numbered parts keep their kind, a tunic has none (break kindname)", bad.length === 0,
+  ok("name: \"Belt pouch\" is rigid gear, \"Footwear\" is footwear, numbered parts keep their kind, a tunic is left alone (break kindname)", bad.length === 0,
     bad.length ? bad.map(([n, k]) => n + " -> " + k + " (want " + want[n] + ")").join(", ") : got.length + " names right"); }
+
+// 1a. a garment by its name is left alone, never guessed an accessory (Tobb's Tunic was guessed a strap and his underwear
+//     rigid gear on 1 Dec, so the page fitted his strap onto neither; break kindgarment)
+{ const want = { Tunic: "none", underwear: "none", Toga_2: "none", Robe: "none", Pants: "none", "Belt pouch": "gear", Shoulder_pelt: "pelt", Strap_1: "strap" };
+  const bad = Object.entries(want).filter(([n, w]) => K.kindByName(n) !== w);
+  ok("garments: a tunic, underwear, a toga, a robe and pants are left alone by their names; accessories keep their kinds (break kindgarment)", bad.length === 0,
+    bad.length ? bad.map(([n, w]) => n + " -> " + K.kindByName(n) + " (want " + w + ")").join(", ") : Object.keys(want).length + " names"); }
 
 // 1b. every name MeshShears suggests in its label box (its KNOWN_LABELS; keep the two lists the same) is read here as a
 //     garment pattern or an accessory kind, so a piece labelled with one is never asked about (break labelindex)

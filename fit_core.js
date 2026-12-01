@@ -21,6 +21,9 @@
     const s = String(name || "").replace(/[_\-.]+/g, " ");
     if (BRK === "kindname") return /belt|sash|girdle|cinch/i.test(s) ? "belt" : /boot|shoe|sandal/i.test(s) ? "footwear" : null;
     for (const [k, re] of NAME_RULES) if (re.test(s)) return k;
+    // (a garment by its name is not an accessory: it is left alone and is what straps lie on. Tobb's Tunic was guessed a strap
+    // and his underwear rigid gear on 1 Dec, so a strap fitted in the page lay on neither; break kindgarment: guessed)
+    if (BRK !== "kindgarment" && (garmentByName(name) || /under ?wear|under ?garment|braies|drawers|knickers|briefs/i.test(s))) return "none";
     return null;
   }
 
@@ -559,6 +562,123 @@
     return { P, boots: out, legs: LM };
   }
 
+  // fitStrap (fitting plan step 9): a strap or baldric laid as a strap hangs, not pressed into every fold: read along its
+  // length (stations every 1 cm, by the distance along the strap from one end), each station moved whole (so its width and
+  // thickness are kept) along the way out of what lies under it: pulled in as far as the cloth lets it, taut over the fold
+  // crests (each station lifted to the straight line between any two stations up to 15 cm apart, so it bridges the valleys
+  // between crests instead of dipping in: break notaut follows the cloth), sagging under its weight between the crests it
+  // rests on (2.5% of the span at the middle, at most 15 mm, as much of it as gravity presses toward what lies under: break nosag), and never
+  // into the cloth (1 mm clear: break strapclear lets it 4 mm in). o: { sup (the height above what lies under it: clothField
+  // or heightField, (x, y, z, out) -> h, out = the way out), u, clear }. Returns { P, rep: { len, stations, contacts, bridged
+  // (mm, the most), sag (mm, the most), lift (mm, most out), pull (mm, most in) } }
+  // rayHeights(surfs, u): how far a point is above the outermost of the given surfaces ([{ X, T }]) along a given way: the
+  // line through the point that way, 6 cm either side; the last surface it crosses going out is the one under it.
+  // Returns (x, y, z, d) -> height (less than nothing: under that surface), or null when the line meets none
+  function rayHeights(surfs, u, up) {
+    const cs = 0.02 * u, g = new Map(), tri = [];
+    for (const S of surfs) { const X = S.X, T = S.T; for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, id = tri.length; tri.push([X[a], X[a + 1], X[a + 2], X[b], X[b + 1], X[b + 2], X[c], X[c + 1], X[c + 2]]);
+      const lo = [0, 1, 2].map(k => Math.floor(Math.min(X[a + k], X[b + k], X[c + k]) / cs)), hi = [0, 1, 2].map(k => Math.floor(Math.max(X[a + k], X[b + k], X[c + k]) / cs));
+      for (let i = lo[0]; i <= hi[0]; i++) for (let j = lo[1]; j <= hi[1]; j++) for (let k = lo[2]; k <= hi[2]; k++) { const key = i + "," + j + "," + k; (g.get(key) || g.set(key, []).get(key)).push(id); } } }
+    const reach = 0.06 * u;
+    return (x, y, z, d) => { const seen = new Set(); let best = -Infinity;
+      for (let s = -reach; s <= reach + 1e-12; s += 0.01 * u) { const key = Math.floor((x + d[0] * s) / cs) + "," + Math.floor((y + d[1] * s) / cs) + "," + Math.floor((z + d[2] * s) / cs);
+        for (const id of g.get(key) || []) { if (seen.has(id)) continue; seen.add(id); const q = tri[id], e1 = [q[3] - q[0], q[4] - q[1], q[5] - q[2]], e2 = [q[6] - q[0], q[7] - q[1], q[8] - q[2]];
+          const pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2]; if (Math.abs(det) < 1e-18) continue;
+          const tv = [x - q[0], y - q[1], z - q[2]], uu = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det; if (uu < 0 || uu > 1) continue;
+          const qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]], vv = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det; if (vv < 0 || uu + vv > 1) continue;
+          const t = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det; if (t >= -reach && t <= (up === undefined ? reach : up) && t > best) best = t; } }
+      return best > -Infinity ? -best : null; };
+  }
+  function fitStrap(P0, T, o) {
+    const u = o.u || 1, n = P0.length / 3, clear = (o.clear === undefined ? 0.001 : o.clear) * u, hs = 0.01 * u, P = new Float32Array(P0), sup = o.sup, nrm = [0, 0, 0];
+    const rep0 = pieceParts(P0, T, 0.0001 * u).rep, adj = new Map(), add = (a, b) => { if (a === b) return; (adj.get(a) || adj.set(a, new Set()).get(a)).add(b); };
+    for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = rep0[T[t + e]], b = rep0[T[t + (e + 1) % 3]]; add(a, b); add(b, a); }
+    const d3 = (a, b) => Math.hypot(P0[a * 3] - P0[b * 3], P0[a * 3 + 1] - P0[b * 3 + 1], P0[a * 3 + 2] - P0[b * 3 + 2]);
+    const dij = src => { const D = new Float64Array(n).fill(Infinity); D[src] = 0; const hp = [[0, src]]; const push = x => { hp.push(x); let i = hp.length - 1; while (i) { const q = (i - 1) >> 1; if (hp[q][0] <= hp[i][0]) break; [hp[q], hp[i]] = [hp[i], hp[q]]; i = q; } };
+      const pop = () => { const top = hp[0], last = hp.pop(); if (hp.length) { hp[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hp.length && hp[l][0] < hp[m][0]) m = l; if (r < hp.length && hp[r][0] < hp[m][0]) m = r; if (m === i) break; [hp[m], hp[i]] = [hp[i], hp[m]]; i = m; } } return top; };
+      while (hp.length) { const [d, a] = pop(); if (d > D[a]) continue; for (const b of adj.get(a) || []) { const nd = d + d3(a, b); if (nd < D[b]) { D[b] = nd; push([nd, b]); } } } return D; };
+    const far = D => { let b = -1, m = -1; for (let i = 0; i < n; i++) if (rep0[i] === i && isFinite(D[i]) && D[i] > m) { m = D[i]; b = i; } return b; };
+    const S0 = dij(rep0[T[0]]), end = far(S0), S = dij(end);
+    // (the distance from one end's corner reads the two sides of the strap up to 2 cm apart: each point then takes its place on
+    // the line through the middles of 1 cm steps of that distance, three times over, so a cross-section keeps one place along the strap)
+    const sG = new Float64Array(n); for (let i = 0; i < n; i++) sG[i] = S[rep0[i]]; let line;
+    { let lg = 0; for (let i = 0; i < n; i++) if (isFinite(sG[i])) lg = Math.max(lg, sG[i]);
+      const nb = Math.max(2, Math.ceil(lg / hs) + 1), M = Array.from({ length: nb }, () => [0, 0, 0, 0]);
+      for (let i = 0; i < n; i++) if (isFinite(sG[i])) { const k = Math.min(nb - 1, Math.round(sG[i] / hs)); for (let c = 0; c < 3; c++) M[k][c] += P0[i * 3 + c]; M[k][3]++; }
+      for (let k = 0; k < nb; k++) if (M[k][3]) for (let c = 0; c < 3; c++) M[k][c] /= M[k][3];
+      for (let k = 0; k < nb; k++) if (!M[k][3]) { let a = k, b = k; while (a >= 0 && !M[a][3]) a--; while (b < nb && !M[b][3]) b++; const A = a >= 0 ? M[a] : M[b], B2 = b < nb ? M[b] : M[a], f = a >= 0 && b < nb ? (k - a) / (b - a) : 0; for (let c = 0; c < 3; c++) M[k][c] = A[c] + (B2[c] - A[c]) * f; }
+      // (the middles smoothed along the strap, the ends kept: the steps mix cross-sections a little)
+      // (near each end the steps run across the strap, its end's corners being up to a width apart in that distance: the line
+      // there is carried on straight from the middle part; the width from the strap's area over its length, its two walls)
+      { let A = 0; for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [P0[b] - P0[a], P0[b + 1] - P0[a + 1], P0[b + 2] - P0[a + 2]], e2 = [P0[c] - P0[a], P0[c + 1] - P0[a + 1], P0[c + 2] - P0[a + 2]];
+          A += 0.5 * Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]); }
+        const e = Math.min(Math.floor((nb - 2) / 3), Math.ceil(A / (2 * Math.max(lg, 1e-9)) / hs));
+        if (e > 0) { const a = M[e], a2 = M[e + 1], b = M[nb - 1 - e], b2 = M[nb - 2 - e];
+          for (let k = 0; k < e; k++) for (let c = 0; c < 3; c++) M[k][c] = a[c] + (a[c] - a2[c]) * (e - k);
+          for (let k = nb - e; k < nb; k++) for (let c = 0; c < 3; c++) M[k][c] = b[c] + (b[c] - b2[c]) * (k - (nb - 1 - e)); } }
+      line = M.map(q => [q[0], q[1], q[2]]); for (let pass = 0; pass < 3; pass++) line = line.map((q, k) => { if (k === 0 || k === nb - 1) return q; const v = [0, 0, 0]; let c = 0; for (let d = -2; d <= 2; d++) { const w = line[k + d]; if (!w) continue; for (let j = 0; j < 3; j++) v[j] += w[j]; c++; } return v.map(x => x / c); });
+      for (let i = 0; i < n; i++) { if (!isFinite(sG[i])) continue; const x = P0[i * 3], y = P0[i * 3 + 1], z = P0[i * 3 + 2]; let bd = Infinity, bs = sG[i];
+        const kc = Math.round(sG[i] / hs), k0 = Math.max(0, kc - 5), k1 = Math.min(nb - 1, kc + 5);
+        for (let k = k0; k < k1; k++) { const a = line[k], b = line[k + 1], ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2] || 1e-18;
+          const f = Math.max(k === 0 ? -3 : 0, Math.min(k + 2 >= nb ? 4 : 1, ((x - a[0]) * ab[0] + (y - a[1]) * ab[1] + (z - a[2]) * ab[2]) / l2)), q = [a[0] + ab[0] * f - x, a[1] + ab[1] * f - y, a[2] + ab[2] * f - z], d = q[0] * q[0] + q[1] * q[1] + q[2] * q[2];
+          if (d < bd) { bd = d; bs = (k + f) * hs; } }
+        sG[i] = Math.max(0, bs); } }
+    const sOf = i => sG[i];
+    let len = 0; for (let i = 0; i < n; i++) if (isFinite(sOf(i))) len = Math.max(len, sOf(i));
+    const nS = Math.max(2, Math.ceil(len / hs) + 1), C = Array.from({ length: nS }, () => [0, 0, 0, 0]), St = Array.from({ length: nS }, () => []);
+    for (let i = 0; i < n; i++) { const s = sOf(i); if (!isFinite(s)) continue; const k = Math.min(nS - 1, Math.round(s / hs)); St[k].push(i); for (let c = 0; c < 3; c++) C[k][c] += P0[i * 3 + c]; C[k][3]++; }
+    // (the stations' middles as drawn, each its own points' middle (Cd, with the folds it was drawn into), and the smoothed line
+    // the points were placed on (C: the frames))
+    const Cd = C.map(q => q[3] ? [q[0] / q[3], q[1] / q[3], q[2] / q[3]] : null);
+    for (let k = 0; k < nS; k++) { const q = line[Math.min(line.length - 1, k)]; C[k][0] = q[0]; C[k][1] = q[1]; C[k][2] = q[2]; if (!Cd[k]) Cd[k] = q.slice(); }
+    const tan = k => { const a = C[Math.max(0, k - 1)], b = C[Math.min(nS - 1, k + 1)], v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+    const Tg = C.map((_, k) => tan(k)), N = C.map((c, k) => { sup(c[0], c[1], c[2], nrm); const t = Tg[k], d = nrm[0] * t[0] + nrm[1] * t[1] + nrm[2] * t[2], v = [nrm[0] - d * t[0], nrm[1] - d * t[1], nrm[2] - d * t[2]], l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; });
+    // (each station's way out: the cloth's under it, smoothed along the strap (it turns with every crease), so neighbouring
+    // stations move alike)
+    for (let pass = 0; pass < 3; pass++) { const M = N.map((_, k) => { const v = [0, 0, 0]; for (let d = -3; d <= 3; d++) { const q = N[k + d]; if (q) for (let c = 0; c < 3; c++) v[c] += q[c]; } const t = Tg[k], dd = v[0] * t[0] + v[1] * t[1] + v[2] * t[2]; for (let c = 0; c < 3; c++) v[c] -= dd * t[c]; const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }); for (let k = 0; k < nS; k++) N[k] = M[k]; }
+    // (each point's height over what lies under it along its station's way out: a station moved d that way rises exactly d)
+    const rh = o.surfs ? rayHeights(o.surfs, u) : null, Dp = C.map(() => [0, 0, 0]), at = (Q, i, D, k) => rh ? rh(Q[i * 3] + D[0], Q[i * 3 + 1] + D[1], Q[i * 3 + 2] + D[2], N[k]) : sup(Q[i * 3] + D[0], Q[i * 3 + 1] + D[1], Q[i * 3 + 2] + D[2]);
+    // the need per station: how far its lowest point must go out to be `clear` (less than nothing: how far it can come in)
+    const need = D => St.map((v, k) => { if (!v.length) return null; let m = Infinity; for (const i of v) { const h = at(P0, i, D[k], k); if (h !== null) m = Math.min(m, h); } return isFinite(m) && m < 0.2 * u ? clear - m : null; });
+    let r = need(Dp); for (let k = 0; k < nS; k++) if (r[k] === null) { let a = k, b = k; while (a >= 0 && r[a] === null) a--; while (b < nS && r[b] === null) b++; r[k] = a >= 0 && b < nS ? Math.max(r[a] === null ? -Infinity : r[a], r[b] === null ? -Infinity : r[b]) : a >= 0 ? r[a] : b < nS ? r[b] : 0; }
+    if (BRK === "strapclear") r = r.map(v => v - 0.004 * u);
+    // taut: the strap's line as drawn, less its long bends (the trunk's own: the line smoothed over 13 cm, four times), is how
+    // much it wiggles in and out with the folds it was drawn into; the lowest it may go at each station is that wiggle plus the
+    // need. The new line is the tightest one above those lows: each station lifted to the straight line between any two
+    // stations up to 15 cm apart, so it rests on the crests and bridges the valleys between (break notaut: each station only its need)
+    let Rf = Cd.map(c => c.slice(0, 3)); for (let pass = 0; pass < 4; pass++) Rf = Rf.map((q, k) => { const v = [0, 0, 0]; let c = 0; for (let d = -6; d <= 6; d++) { const w2 = Rf[k + d]; if (!w2) continue; for (let j = 0; j < 3; j++) v[j] += w2[j]; c++; } return v.map(x => x / c); });
+    const off = Cd.map((c, k) => (c[0] - Rf[k][0]) * N[k][0] + (c[1] - Rf[k][1]) * N[k][1] + (c[2] - Rf[k][2]) * N[k][2]), lb = r.map((v, k) => off[k] + v);
+    const sx = k => k * hs, span = 0.15 * u, w = Math.round(span / hs);
+    const del = lb.map((v, k) => { if (BRK === "notaut") return r[k]; let m = v; for (let i = Math.max(0, k - w); i <= k; i++) for (let j = k; j <= Math.min(nS - 1, i + w); j++) { if (i === j) continue; const f = (sx(k) - sx(i)) / (sx(j) - sx(i)); m = Math.max(m, lb[i] + (lb[j] - lb[i]) * f); } return m - off[k]; });
+    const contact = del.map((v, k) => v - r[k] < 0.0005 * u);
+    let bridged = 0; for (let k = 0; k < nS; k++) bridged = Math.max(bridged, del[k] - r[k]);
+    for (let k = 0; k < nS; k++) for (let c = 0; c < 3; c++) Dp[k][c] = del[k] * N[k][c];
+    // the sag between the crests it rests on: straight down, less what lies along the strap
+    let sagMax = 0;
+    if (BRK !== "nosag") { const cs = []; for (let k = 0; k < nS; k++) if (contact[k]) cs.push(k);
+      for (let q = 0; q + 1 < cs.length; q++) { const i = cs[q], j = cs[q + 1], L = sx(j) - sx(i); if (L < 0.03 * u) continue;
+        for (let k = i + 1; k < j; k++) { const f = (sx(k) - sx(i)) / L, amt = Math.min(0.015 * u, 0.025 * L) * 4 * f * (1 - f), t = Tg[k], g = [t[1] * t[0], -1 + t[1] * t[1], t[1] * t[2]], gl = Math.hypot(g[0], g[1], g[2]); if (gl < 0.2) continue;
+          // (only the part of it into what lies under: where that faces up (a shoulder, a sloping chest) the strap dips toward it
+          // between the crests; where it is upright the strap is held flat against it and does not swing aside, which would bare
+          // what it covered; and into it only as far as it bridged)
+          const sn0 = (g[0] * N[k][0] + g[1] * N[k][1] + g[2] * N[k][2]) / gl * amt, sn = Math.max(-(del[k] - r[k]), Math.min(0, sn0)), sg = N[k].map(v => v * sn);
+          for (let c = 0; c < 3; c++) Dp[k][c] += sg[c]; sagMax = Math.max(sagMax, Math.hypot(sg[0], sg[1], sg[2])); } } }
+    // never into the cloth: what is still short (the frame's turns, the sag) made up along the way out, then smoothed (a running max)
+    // (the moves eased along the strap once, a station each way: the tight line's corners on the crests would shear the walls)
+    { const M = Dp.map((_, k) => { const v = [0, 0, 0]; let c = 0; for (let d = -1; d <= 1; d++) { const q = Dp[k + d]; if (!q) continue; for (let j = 0; j < 3; j++) v[j] += q[j]; c++; } return v.map(x => x / c); }); for (let k = 0; k < nS; k++) Dp[k] = M[k]; }
+    // never into the cloth: what is still short made up along the way out, each shortfall spread over 3 stations each side
+    // with a smooth fall-off (the most of any reaching a station), so the strap rises over a crest instead of kinking
+    if (BRK !== "strapclear") for (let it = 0; it < 4; it++) { const r2 = need(Dp), up = r2.map(v => v !== null && v > 0.0002 * u ? v : 0); if (!up.some(v => v > 0)) break;
+      const lf = up.map((_, j) => { let m = 0; for (let d = -3; d <= 3; d++) { const v = up[j + d]; if (v) m = Math.max(m, v * (0.5 + 0.5 * Math.cos(Math.PI * Math.abs(d) / 4))); } return m; });
+      for (let k = 0; k < nS; k++) if (lf[k] > 0) for (let c = 0; c < 3; c++) Dp[k][c] += lf[k] * N[k][c]; }
+    // (the last 2 cm at each end moved as one: the end's corners read up to a step apart along the strap)
+    for (const [a, b] of [[0, 2], [nS - 1, nS - 3]]) if (b >= 0 && b < nS) { const lo = Math.min(a, b), hi = Math.max(a, b); for (let k = lo; k <= hi; k++) Dp[k] = Dp[b].slice(); }
+    for (let i = 0; i < n; i++) { const s = sOf(i); if (!isFinite(s)) continue; const t = s / hs, k0 = Math.max(0, Math.min(nS - 1, Math.floor(t))), k1 = Math.min(nS - 1, k0 + 1), f = Math.max(0, Math.min(1, t - k0));
+      for (let c = 0; c < 3; c++) P[i * 3 + c] += Dp[k0][c] * (1 - f) + Dp[k1][c] * f; }
+    let lift = 0, pull = 0; for (let k = 0; k < nS; k++) { const v = Dp[k][0] * N[k][0] + Dp[k][1] * N[k][1] + Dp[k][2] * N[k][2]; lift = Math.max(lift, v); pull = Math.max(pull, -v); }
+    return { P, rep: { len: 1000 * len / u, stations: nS, contacts: contact.filter(Boolean).length, bridged: 1000 * bridged / u, sag: 1000 * sagMax / u, lift: 1000 * lift / u, pull: 1000 * pull / u }, C, N, S: sOf };
+  }
+
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
   // step's old fits (fitBelt, fitBoot, gearOutside), so the numbers show today's state; the steps after this replace them
   // kind by kind. inp: { kind, P, T, rigid, u, cloth: { x, T, belt }, body: { P, field }, side }. Returns { P, report, method }
@@ -599,7 +719,10 @@
   // cloth: { x, T, belt }, layers: [Float32Array] (lower layers besides the new garment), body: { P, field, H }, now, opts }
   function fitWorn(inp) {
     const G = GC(), u = inp.u || 1, F = inp.body.field, c = inp.cloth || {}, o = inp.opts || {}; let P, method, fellBack = null;
-    const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P, layers = (c.x ? [c.x] : []).concat(inp.layers || []);
+    const from = BRK === "refitdrift" && inp.now ? inp.now : inp.P;
+    // (a pelt or other soft piece lies on what was fitted before it as well: the strap under Tobb's pelt; break layerorder: on the
+    // garment alone, through the strap)
+    const layers = (c.x ? [c.x] : []).concat(inp.layers || []).concat(BRK === "layerorder" || inp.kind === "strap" ? [] : (inp.under || []).filter(q => q && q.X).map(q => q.X));
     let axisOut = null; const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
     if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
       const r = fitRing(from, inp.T, { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H }), so = { field: F, layers, u, H: inp.body.H, T: inp.T };
@@ -618,6 +741,14 @@
     else if (inp.kind === "footwear") { const r = fitFootwear(from, inp.T, { field: F, bodyP: inp.body.P, bodyT: inp.body.T, u }); P = r.P; method = r.old ? "old fitBoot" : "boot fit";
       // (kept only if not worse than as drawn: the same chain as a soft piece's; a boot moved whole is not tried, the as-drawn place is)
       if (!r.old && BRK !== "nokeep" && inp.T) { const why = worse(measure(P), measure(inp.P), o.stretchCap || 0.3); if (why.length) { fellBack = "boot fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+    else if (inp.kind === "strap" && inp.T && inp.T.length && BRK !== "oldstrap") {
+      // (what it lies on: the new garment and the worn pieces that are not being fitted (a tunic as drawn); with neither, the body)
+      const parts = (c.x && c.T ? [{ X: c.x, T: c.T }] : []).concat((inp.under || []).filter(q => q && q.X && q.T && q.T.length));
+      let sup, surfs; if (parts.length) { let nP = 0, nT = 0; for (const q of parts) { nP += q.X.length; nT += q.T.length; } const X = new Float32Array(nP), Tt = new Uint32Array(nT); let oP = 0, oT = 0;
+        for (const q of parts) { X.set(q.X, oP); for (let t = 0; t < q.T.length; t++) Tt[oT + t] = q.T[t] + oP / 3; oP += q.X.length; oT += q.T.length; } sup = clothField(F, X, Tt, u, true); surfs = [{ X, T: Tt }]; }
+      else { sup = heightField(F, [], u); surfs = inp.body.T ? [{ X: inp.body.P, T: inp.body.T }] : null; }
+      const r = fitStrap(from, inp.T, { sup, surfs, u }); P = r.P; method = "strap: taut over the crests";
+      const m0 = measure(inp.P); if (BRK !== "nokeep") { const why = worse(measure(P), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
     else {
@@ -642,7 +773,7 @@
   // point with the body's normal misreads gear at the side of the body, where the two ways out part; a rigid piece pushed out by
   // it ran on and on (87 mm on 1 Dec, before the push was capped at 4 mm). The checks read rigid gear with it, apart from the
   // fit's own heightField, so the two disagreeing shows. Same call shape as heightField: (x, y, z, out) -> height, out = the way out there
-  function clothField(field, X, T, u) {
+  function clothField(field, X, T, u, clothOnly) {
     if (!X || !T) return heightField(field, X ? [X] : [], u);
     const n = X.length / 3, N = new Float32Array(X.length), cs = 0.02 * u, g = new Map(), s = [0, 0, 0, 0];
     for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3, e1 = [X[b] - X[a], X[b + 1] - X[a + 1], X[b + 2] - X[a + 2]], e2 = [X[c] - X[a], X[c + 1] - X[a + 1], X[c + 2] - X[a + 2]];
@@ -650,7 +781,7 @@
     for (let i = 0; i < n; i++) { field.sample(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], s); let l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1;
       if (isFinite(s[0]) && N[i * 3] * s[1] + N[i * 3 + 1] * s[2] + N[i * 3 + 2] * s[3] < 0) l = -l; for (let k = 0; k < 3; k++) N[i * 3 + k] /= l;
       const key = Math.floor(X[i * 3] / cs) + "," + Math.floor(X[i * 3 + 1] / cs) + "," + Math.floor(X[i * 3 + 2] / cs); (g.get(key) || g.set(key, []).get(key)).push(i); }
-    return (x, y, z, out) => { field.sample(x, y, z, s); let h = s[0], nx = s[1], ny = s[2], nz = s[3]; if (!isFinite(h)) { h = 1e9; nx = 0; ny = 0; nz = 0; }
+    return (x, y, z, out) => { field.sample(x, y, z, s); let h = s[0], nx = s[1], ny = s[2], nz = s[3]; if (!isFinite(h) || clothOnly) { h = 1e9; nx = 0; ny = 0; nz = 0; }
       const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); let bd = Infinity, bi = -1;
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (X[i * 3] - x) ** 2 + (X[i * 3 + 1] - y) ** 2 + (X[i * 3 + 2] - z) ** 2; if (d < bd) { bd = d; bi = i; } }
       if (bi >= 0) { const hl = (x - X[bi * 3]) * N[bi * 3] + (y - X[bi * 3 + 1]) * N[bi * 3 + 1] + (z - X[bi * 3 + 2]) * N[bi * 3 + 2]; if (hl < h) { h = hl; nx = N[bi * 3]; ny = N[bi * 3 + 1]; nz = N[bi * 3 + 2]; } }
@@ -722,7 +853,9 @@
   function fitBatch(items, ctx, say) {
     const u = ctx.u || 1, c = ctx.cloth || {}, out = { P: new Array(items.length), reports: new Array(items.length) }, rank = { footwear: 0, belt: 1, strap: 2, pelt: 3, soft: 3, none: 5, gear: 9 };
     const order = items.map((q, k) => k).sort((a, b) => (rank[items[a].kind] || 4) - (rank[items[b].kind] || 4) || a - b), done = [];
-    const one = k => { const q = items[k], r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: c, body: ctx.body }); out.P[k] = r.P; out.reports[k] = r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }; done.push(k); };
+    // (a strap or pelt lies on the soft pieces fitted before it as well: a second strap over the first, the pelt over the strap)
+    const lower = () => (ctx.under || []).concat(done.filter(h => ["strap", "pelt", "soft"].includes(items[h].kind) && items[h].T && items[h].T.length && out.P[h]).map(h => ({ X: out.P[h], T: items[h].T })));
+    const one = k => { const q = items[k], r = fitWorn({ kind: q.kind, P: q.P, T: q.T, rigid: !!q.rigid, u, cloth: c, under: lower(), body: ctx.body }); out.P[k] = r.P; out.reports[k] = r.report || { method: r.method, kind: q.kind, fellBack: r.fellBack || undefined }; done.push(k); };
     // (a piece fitted before and not fitted now comes as { P: as drawn, fixed: where it is }: a host only)
     for (const k of order) if (items[k].fixed) { out.P[k] = items[k].fixed; out.reports[k] = null; done.push(k); }
     const todo = order.filter(k => !items[k].fixed);
@@ -747,11 +880,11 @@
   function fitPieces(inp) {
     const u = inp.u || 1, say = inp.onStep || (() => {}), B = inp.body, F = new inp.D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
     let lo = Infinity, hi = -Infinity; for (let i = 1; i < B.P.length; i += 3) { lo = Math.min(lo, B.P[i]); hi = Math.max(hi, B.P[i]); }
-    return fitBatch(inp.pieces, { u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, body: { P: B.P, T: B.T, field: F, H: hi - lo } },
+    return fitBatch(inp.pieces, { u, cloth: inp.cloth ? { x: inp.cloth.x, T: inp.cloth.T, belt: inp.cloth.belt || null } : {}, under: inp.under || [], body: { P: B.P, T: B.T, field: F, H: hi - lo } },
       (k, n) => say("Fitting piece " + (k + 1) + " of " + n, (k + 0.5) / n));
   }
 
-  const api = { legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
+  const api = { fitStrap, rayHeights, legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);

@@ -81,6 +81,57 @@ function knife(B) {
   return { P: new Float32Array(P), T: new Uint32Array(T) };
 }
 // a soft slab (a pelt-like shell, two walls 6 mm apart) on the front of the chest, `off` above the cloth (negative: sunk into it)
+// a strap over the left shoulder (+x), front and back down to the right hip, 4 cm wide, `thick` thick, its inner wall `gap` off
+// the cloth (the cloth's outermost reach across its width, per step along it), two walls joined at the sides and ends: the
+// path is the cloth's section by a slanted plane through the trunk (as a strap drawn on the cut lies). Returns { P, T, plane }
+function strap(B, cloth, gap, thick, nA) {
+  const L = B.L, u = B.u, H = B.H, yO = L.armpit - 0.08 * H, m0 = L.mid(yO), O = [m0[0], yO, m0[1]], W = 0.04 * u, nw = 9; nA = nA || 240; gap = gap === undefined ? 0.002 * u : gap; thick = thick || 0.004 * u;
+  let e1 = [0.6, 1, 0]; const l1 = Math.hypot(e1[0], e1[1]); e1 = [e1[0] / l1, e1[1] / l1, 0]; const e2 = [0, 0, 1], m = [e1[1], -e1[0], 0];   // (m: across the strap)
+  const C = cloth.P, a0 = 125 * Math.PI / 180, R = (th, off) => { const d = [Math.cos(th) * e1[0] + Math.sin(th) * e2[0], Math.cos(th) * e1[1] + Math.sin(th) * e2[1], Math.cos(th) * e1[2] + Math.sin(th) * e2[2]]; let best = 0;
+    for (let i = 0; i < C.length; i += 3) { const v = [C[i] - O[0], C[i + 1] - O[1], C[i + 2] - O[2]], am = v[0] * m[0] + v[1] * m[1] + v[2] * m[2]; if (Math.abs(am - off) > 0.006 * u) continue;
+      const pr = v[0] * d[0] + v[1] * d[1] + v[2] * d[2]; if (pr <= 0) continue; const q = [v[0] - am * m[0] - pr * d[0], v[1] - am * m[1] - pr * d[1], v[2] - am * m[2] - pr * d[2]]; if (Math.hypot(q[0], q[1], q[2]) > 0.006 * u) continue; best = Math.max(best, pr); } return { d, r: best }; };
+  const P = [], T = [], st = [];
+  for (let k = 0; k < nA; k++) { const th = a0 - k / (nA - 1) * 2 * a0; let r = 0, d = null; for (let j = 0; j < nw; j++) { const q = R(th, (j / (nw - 1) - 0.5) * W); r = Math.max(r, q.r); d = q.d; } st.push({ th, r, d }); }
+  // (a station with no cloth found in its plane, as where the plane meets the neck opening: from its neighbours)
+  for (let k = 0; k < nA; k++) if (!(st[k].r > 0.05 * u)) { let a = k, b = k; while (a >= 0 && !(st[a].r > 0.05 * u)) a--; while (b < nA && !(st[b].r > 0.05 * u)) b++; st[k].r = a >= 0 && b < nA ? st[a].r + (st[b].r - st[a].r) * (k - a) / (b - a) : a >= 0 ? st[a].r : st[b].r; }
+  // (each station's reach smoothed a little: a drawn strap does not follow every cell of the cloth)
+  for (let k = 0; k < nA; k++) { let mx = 0; for (let d = -1; d <= 1; d++) { const q = st[k + d]; if (q) mx = Math.max(mx, q.r); } st[k].rs = mx; }
+  for (const g of st) for (let w = 0; w < 2; w++) for (let j = 0; j < nw; j++) { const a = (j / (nw - 1) - 0.5) * W, rr = g.rs + gap + w * thick; P.push(O[0] + rr * g.d[0] + a * m[0], O[1] + rr * g.d[1] + a * m[1], O[2] + rr * g.d[2] + a * m[2]); }
+  const id = (k, w, j) => (k * 2 + w) * nw + j, ring = []; for (let j = 0; j < nw; j++) ring.push([0, j]); for (let j = nw - 1; j >= 0; j--) ring.push([1, j]);
+  for (let k = 0; k + 1 < nA; k++) for (let q = 0; q < ring.length; q++) { const a = ring[q], b = ring[(q + 1) % ring.length]; T.push(id(k, a[0], a[1]), id(k + 1, a[0], a[1]), id(k + 1, b[0], b[1]), id(k, a[0], a[1]), id(k + 1, b[0], b[1]), id(k, b[0], b[1])); }
+  for (const k of [0, nA - 1]) for (let j = 0; j + 1 < nw; j++) { if (k) T.push(id(k, 0, j), id(k, 1, j), id(k, 1, j + 1), id(k, 0, j), id(k, 1, j + 1), id(k, 0, j + 1)); else T.push(id(k, 0, j), id(k, 1, j + 1), id(k, 1, j), id(k, 0, j), id(k, 0, j + 1), id(k, 1, j + 1)); }
+  return { P: new Float32Array(P), T: new Uint32Array(T), O, e1, e2, m, nw, nA, W, thick };
+}
+// a flat cloth (a sheet facing +z, 60 x 60 cm, 5 mm cells) with ridges `amp` high, `pitch` apart (each a 2 cm wide bump),
+// and a strap 4 cm wide running down across it at 30 degrees, square across the ridges, drawn hugging the ridges (`gap` off the cloth
+// everywhere, as a strap pressed into every fold), two walls `thick` apart joined at the sides and ends. Returns { cloth, strap, h, local, up }
+function ridgeSheet(u, amp, pitch, gap, thick, lift, tilt) {
+  const ang = -30 * Math.PI / 180, t = [Math.cos(ang), Math.sin(ang)], m = [-t[1], t[0]];
+  const h = (x, y) => { const a = x * t[0] + y * t[1]; let z = 0; for (let k = -4; k <= 4; k++) { const d = (a - k * pitch) / (0.02 * u); z += amp * Math.exp(-d * d); } return z; };
+  const nx = 121, ny = 121, cP = [], cT = []; for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = (i / (nx - 1) - 0.5) * 0.6 * u, y = (j / (ny - 1) - 0.5) * 0.6 * u; cP.push(x, y, h(x, y)); }
+  for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i; cT.push(a, a + 1, a + nx + 1, a, a + nx + 1, a + nx); }
+  const W = 0.04 * u, nw = 9, nA = 160, Ls = 0.4 * u, P = [], T = [];
+  for (let k = 0; k < nA; k++) { const sl = (k / (nA - 1) - 0.5) * Ls; for (let w = 0; w < 2; w++) for (let j = 0; j < nw; j++) { const a = (j / (nw - 1) - 0.5) * W, x = sl * t[0] + a * m[0], y = sl * t[1] + a * m[1];
+    // (hugging: each point over the highest cloth within 3 mm of it along the strap, so the walls do not cut a ridge's flank)
+    let zc = -Infinity; for (let b = -1; b <= 1; b++) zc = Math.max(zc, h(x + b * 0.003 * u * t[0], y + b * 0.003 * u * t[1]));
+    P.push(x, y, zc + gap + (lift || 0) + w * thick); } }
+  const id = (k, w, j) => (k * 2 + w) * nw + j, ring = []; for (let j = 0; j < nw; j++) ring.push([0, j]); for (let j = nw - 1; j >= 0; j--) ring.push([1, j]);
+  for (let k = 0; k + 1 < nA; k++) for (let q = 0; q < ring.length; q++) { const a = ring[q], b = ring[(q + 1) % ring.length]; T.push(id(k, a[0], a[1]), id(k + 1, a[0], a[1]), id(k + 1, b[0], b[1]), id(k, a[0], a[1]), id(k + 1, b[0], b[1]), id(k, b[0], b[1])); }
+  for (const k of [0, nA - 1]) for (let j = 0; j + 1 < nw; j++) { if (k) T.push(id(k, 0, j), id(k, 1, j), id(k, 1, j + 1), id(k, 0, j), id(k, 1, j + 1), id(k, 0, j + 1)); else T.push(id(k, 0, j), id(k, 1, j + 1), id(k, 1, j), id(k, 0, j), id(k, 0, j + 1), id(k, 1, j + 1)); }
+  // (laid back by `tilt` about the level x axis, its face turned up that much, as a sloping chest or shoulder: gravity presses
+  // the strap toward it; local(x, y, z) undoes it)
+  const ca = Math.cos(tilt || 0), sa = Math.sin(tilt || 0), rot = A => { for (let i = 0; i < A.length; i += 3) { const y = A[i + 1], z = A[i + 2]; A[i + 1] = y * ca - z * sa; A[i + 2] = y * sa + z * ca; } return A; };
+  const local = (x, y, z) => [x, y * ca + z * sa, -y * sa + z * ca];
+  return { cloth: { P: rot(new Float32Array(cP)), T: new Uint32Array(cT) }, strap: { P: rot(new Float32Array(P)), T: new Uint32Array(T), nw, nA, t, m, W, thick }, h, local, up: [0, -sa, ca] };
+}
+// the tunic creased into upright folds over the chest and back (as cloth hangs from the shoulders): each point pushed out from
+// the trunk's middle by up to 2*amp, `pitch` apart across, from the waist to 4 cm under the shoulders, faded over 4 cm at each end
+function creases(B, cloth, amp, pitch) {
+  const P = new Float32Array(cloth.P), L = B.L, u = B.u, H = B.H, y0 = L.crotch + 0.45 * (L.armpit - L.crotch), y1 = L.armpit + 0.02 * H, fd = 0.04 * u;
+  for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; if (y < y0 || y > y1) continue; const wt = Math.min(1, (y - y0) / fd, (y1 - y) / fd), c = L.mid(y), dx = P[i] - c[0], dz = P[i + 2] - c[1], r = Math.hypot(dx, dz);
+    const k = (r + wt * amp * (1 + Math.cos(2 * Math.PI * (P[i] - c[0]) / pitch))) / r; P[i] = c[0] + dx * k; P[i + 2] = c[1] + dz * k; }
+  return { P, T: cloth.T };
+}
 function slab(B, cloth, off) {
   const L = B.L, u = B.u, mA = L.mid(L.armpit), cm = 0.01 * u, nx = 21, ny = 13, P = [], T = [], zf = new Map();
   for (let i = 0; i < cloth.P.length; i += 3) { const k = Math.round((cloth.P[i] - mA[0]) / cm) + "," + Math.round((cloth.P[i + 1] - L.armpit) / cm); if (cloth.P[i + 2] > mA[1]) zf.set(k, Math.max(zf.has(k) ? zf.get(k) : -Infinity, cloth.P[i + 2])); }
@@ -140,4 +191,4 @@ function hungBox(c, a, r, y, w, h, d) {
   face([-d, -w / 2, -h], [d, 0, 0], [0, w, 0], nd, nw, false); face([-d, -w / 2, 0], [d, 0, 0], [0, w, 0], nd, nw, true);
   return { P: new Float32Array(P), T: new Uint32Array(T) };
 }
-module.exports = { body, tunic, belt, boot, knife, tube, reach, slab, folds, beltWithHangers, hungBox };
+module.exports = { strap, creases, ridgeSheet, body, tunic, belt, boot, knife, tube, reach, slab, folds, beltWithHangers, hungBox };
