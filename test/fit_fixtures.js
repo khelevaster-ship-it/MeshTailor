@@ -83,4 +83,35 @@ function slab(B, cloth, off) {
   for (let k = 0; k < rim.length; k++) { const a = rim[k], b = rim[(k + 1) % rim.length]; T.push(id(a[0], a[1], 0), id(b[0], b[1], 0), id(b[0], b[1], 1), id(a[0], a[1], 0), id(b[0], b[1], 1), id(a[0], a[1], 1)); }
   return { P: new Float32Array(P), T: new Uint32Array(T) };
 }
-module.exports = { body, tunic, belt, boot, knife, tube, reach, slab };
+// the tunic gathered at the waist: radial folds nf round, each up to 2*amp out (valleys stay on the cloth as cut), full
+// strength over the waist band and fading out over 6 cm above and below (the gathers a belt sits on: valleys about 12 mm)
+function folds(B, cloth, amp, nf, yc) {
+  const P = new Float32Array(cloth.P), c = B.L.mid(yc), u = B.u;
+  for (let i = 0; i < P.length; i += 3) { const d = Math.abs(P[i + 1] - yc), wt = d < 0.03 * u ? 1 : d < 0.09 * u ? 0.5 + 0.5 * Math.cos(Math.PI * (d - 0.03 * u) / (0.06 * u)) : 0; if (!wt) continue;
+    const dx = P[i] - c[0], dz = P[i + 2] - c[1], r = Math.hypot(dx, dz), a = Math.atan2(dz, dx), k = (r + wt * amp * (1 + Math.cos(nf * a))) / r; P[i] = c[0] + dx * k; P[i + 2] = c[1] + dz * k; }
+  return { P, T: cloth.T };
+}
+// a belt as drawn on the cut (2 mm off the ungathered cloth, so it cuts through the gathers) with hanger blocks under it:
+// separate parts (2 x 4 x 1 cm boxes, 1 mm under the lower rim on the outer wall) at the given angles (degrees about the
+// belt's own centre). off: { up, out } moves the drawn belt up and out (metres in the body's units)
+function beltWithHangers(B, cloth, angles, off) {
+  // (the belt's own line eased round, never under the cloth: a drawn belt is smooth, not stepped bin by bin)
+  const b0 = belt(B, cloth), u = B.u, NA = 128, L = B.L, R0 = reach(cloth.P, b0.c, b0.y0 - 0.005 * u, b0.y0 + 0.035 * u, 128), r0 = [];
+  for (let a = 0; a < NA; a++) { const an = a / NA * 2 * Math.PI; r0.push(R0(an > Math.PI ? an - 2 * Math.PI : an)); }
+  const rs = r0.slice(); for (let it = 0; it < 40; it++) { const c = rs.slice(); for (let a = 0; a < NA; a++) rs[a] = Math.max(r0[a], (c[(a + NA - 1) % NA] + c[a] + c[(a + 1) % NA]) / 3); }
+  const rings = []; for (let k = 0; k <= 6; k++) rings.push({ y: b0.y0 + k * 0.005 * u, c: b0.c, r: an => rs[Math.round(an / (2 * Math.PI) * NA) % NA] + 0.002 * u });
+  const b = Object.assign(tube(rings, NA, 0.005 * u), { y0: b0.y0, c: b0.c, gap: 0.002 * u, thick: 0.005 * u }), P = Array.from(b.P), T = Array.from(b.T), parts = []; void L;
+  for (const deg of angles) { const a = deg * Math.PI / 180; let rmax = 0;
+    for (let i = 0; i < b.P.length; i += 3) { const aa = Math.atan2(b.P[i + 2] - b.c[1], b.P[i] - b.c[0]); if (Math.abs(((aa - a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) < 0.03 && Math.abs(b.P[i + 1] - b.y0) < 1e-6 * u) rmax = Math.max(rmax, Math.hypot(b.P[i] - b.c[0], b.P[i + 2] - b.c[1])); }
+    const base = P.length / 3, ca = Math.cos(a), sa = Math.sin(a), tx = -sa, tz = ca, top = b.y0 - 0.001 * u, V = [];
+    for (const dr of [-0.01 * u, 0]) for (const dt of [-0.01 * u, 0.01 * u]) for (const dyy of [-0.04 * u, 0]) { const r = rmax + dr; V.push([b.c[0] + r * ca + dt * tx, top + dyy, b.c[1] + r * sa + dt * tz]); }
+    const vs = []; V.forEach(v => { vs.push(P.length / 3); P.push(...v); });
+    // box corners: index = (dr, dt, dy) bits 4/2/1
+    const q = (a2, b2, c2, d2) => T.push(base + a2, base + b2, base + c2, base + a2, base + c2, base + d2);
+    q(0, 1, 3, 2); q(4, 6, 7, 5); q(0, 4, 5, 1); q(2, 3, 7, 6); q(0, 2, 6, 4); q(1, 5, 7, 3);
+    parts.push(vs); }
+  const Pf = new Float32Array(P);
+  if (off) for (let i = 0; i < Pf.length; i += 3) { const dx = Pf[i] - b.c[0], dz = Pf[i + 2] - b.c[1], r = Math.hypot(dx, dz), k = (r + (off.out || 0)) / r; Pf[i] = b.c[0] + dx * k; Pf[i + 2] = b.c[1] + dz * k; Pf[i + 1] += off.up || 0; }
+  return Object.assign({}, b, { P: Pf, T: new Uint32Array(T), hangers: parts, ringN: b.P.length / 3 });
+}
+module.exports = { body, tunic, belt, boot, knife, tube, reach, slab, folds, beltWithHangers };
