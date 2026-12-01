@@ -827,6 +827,35 @@
   // shoulders: "two" | "one" | null (the type saved with the cut; null reads it), fit: 0..1 toward form-fitting (saved
   // with the cut), fine: 1 (1 cm cloth) or 0 (2 cm, quick), from: {P, T} the body the cut was made on when it is not
   // this one (the pattern is then graded to this body, the whole pattern: heights by the body's marks, widths by girth) }
+  // ---------- Clothe: a garment from a built-in pattern on any body (no cut needed) ----------
+  // kind "tunic" (two shoulders, to the knee) or "toga" (one shoulder, the right bare, to the calf). The pattern is laid out
+  // from the body itself: the shoulder line 1.5 cm over the body's own shoulder from the neck opening (the neck's half-width
+  // plus 2.5% of the height, room for the head) out over the top of the arm, the sides the trunk's half-girth plus ease at
+  // the chest, waist and hip, flaring to the hem. It is put round the body (not hung) as a cut, and the new garment is made
+  // from that cut by the usual reading, grading and hanging (Joel 1 Dec: "I just need a clothe button. It would then prompt
+  // you to generate a toga or tunic until we have more patterns")
+  function builtinPattern(field, u, bodyP, kind) {
+    const L = bodyLandmarks(field, u, bodyP), H = L.H, mA = L.mid(L.armpit), toga = kind === "toga";
+    const top = [], x0 = L.neckHalf + 0.025 * H, x1 = Math.max(x0 + 0.06 * H, 0.17 * H), bt = new Map(), b = x => Math.round((x - mA[0]) / (0.01 * u));
+    for (let i = 0; i < bodyP.length; i += 3) if (bodyP[i + 1] < L.neck && bodyP[i + 1] > L.armpit - 0.1 * H && bodyP[i] > mA[0]) { const k = b(bodyP[i]); bt.set(k, Math.max(bt.get(k) === undefined ? -Infinity : bt.get(k), bodyP[i + 1])); }
+    const topAt = x => { const k = Math.round(x / (0.01 * u)); for (let d = 0; d < 4; d++) for (const kk of [k - d, k + d]) if (bt.has(kk)) return bt.get(kk); return L.shoulder; };
+    for (let k = 0; k < 6; k++) { const x = x0 + (x1 - x0) * k / 5; top.push([x, topAt(x) + 0.015 * u]); }
+    // (the line never rises outward: a shoulder runs down to the arm)
+    for (let k = 1; k < top.length; k++) top[k][1] = Math.min(top[k][1], top[k - 1][1]);
+    const g = y => { const v = trunkGirth(L, y); return v ? v / 4 : L.half(y) * 1.2; }, ease = 0.03 * H;
+    const yC = L.armpit - 0.05 * H, yW = L.crotch + 0.6 * (L.armpit - L.crotch), yH = L.crotch + 0.12 * (L.armpit - L.crotch), hemY = L.ly + (toga && BRK !== "clothehem" ? 0.2 : 0.3) * H;   // (break clothehem: a toga as short as a tunic)
+    const wC = g(yC) + ease, wW = Math.max(g(yW) + ease, 0.9 * wC), wH = Math.max(g(yH) + ease, wW), wHem = Math.max(wH * 1.08, wH + 0.02 * H);
+    const sides = [[yC, wC], [yW, wW], [yH, wH], [hemY + 0.001 * u, wHem]];
+    const m = { top, sides, hemY, armholeY: L.armpit - 0.08 * H, neckDepth: 0.05 * H };
+    if (toga && BRK !== "clothetype") { const y = L.armpit - 0.02 * H, W = wC, A = top[0], start = [-W, y], M = [0, (A[1] + y) / 2 + 0.02 * H];
+      m.oneShoulder = { y, neckCtl: [(4 * M[0] - A[0] - start[0]) / 2, (4 * M[1] - A[1] - start[1]) / 2] }; delete m.neckDepth; }
+    return { m, yRef: L.armpit - 0.08 * H, L, shoulders: toga && BRK !== "clothetype" ? "one" : "two" };
+  }
+  // the built-in pattern put round the body as a cut (points and triangles), for makeGarment to read
+  function builtinCut(field, u, bodyP, kind, D) {
+    const r = builtinPattern(field, u, bodyP, kind), c = dress(field, u, r.m, { D, h: 0.012, secs: 1 / 60, yRef: r.yRef }).coarse;
+    return { P: new Float32Array(c.P0), T: new Uint32Array(c.mesh.T), m: r.m, shoulders: r.shoulders };
+  }
   function makeGarment(inp) {
     if (inp.onStep) inp.onStep("Measuring the cut on the body", 0);
     const D = inp.D, u = inp.u, B = { P: inp.body.P, T: inp.body.T }; B.F = new D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
@@ -1256,7 +1285,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
+  const api = { builtinPattern, builtinCut, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);
