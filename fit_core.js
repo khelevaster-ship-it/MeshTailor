@@ -716,6 +716,38 @@
     for (let i = 0; i < P.length; i += 3) for (let c = 0; c < 3; c++) P[i + c] += m * d[c] / l;
     return { P };
   }
+  // the graded seat (a pelt or pad drawn on a bigger or smaller figure): the piece moved whole, turned and graded (one scale,
+  // 0.7 to 1.1) so its underside lies `clear` over what is under it: each round the underside points (of each pair across the
+  // wall the one nearer what is under it) ask to move along the way out by their height less `clear`, the 40% asking most are
+  // set aside (edges hanging past the shoulder; a point inside is never set aside: break gradetrim), and the best turn, shift and scale is taken (Horn, then the least-squares
+  // scale). Never bends the piece, so it keeps its shape and thickness; the smooth seat then lays it down from there
+  // (Tobb's pad, drawn on the wider Meshy shoulder, sat 65 mm off the tunic moved whole, 2 Dec; break nograde: not graded)
+  function gradedSeat(P0, opts) {
+    const u = opts.u || 1, clear = (opts.clear === undefined ? 2 : opts.clear) / 1000 * u, hf = heightField(opts.field, opts.layers || [], u), n = P0.length / 3;
+    const partner = new Int32Array(n).fill(-1), pairs = opts.T && opts.T.length ? wallPairs(P0, opts.T, u, true) : null;
+    if (pairs) for (let k = 0; k < pairs.length; k += 3) { partner[pairs[k]] = pairs[k + 1]; partner[pairs[k + 1]] = pairs[k]; }
+    const st = Math.max(1, Math.floor(n / 3000)), samp = []; for (let i = 0; i < n; i += st) samp.push(i);
+    const P = new Float32Array(P0), B = new Float32Array(n * 3), nr = [0, 0, 0], nr2 = [0, 0, 0]; let sTot = 1;
+    for (let round = 0; round < 15; round++) {
+      const pts = [], res = [];
+      for (const i of samp) { const h = hf(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], nr); if (!(h < 1e8)) continue; const j = partner[i];
+        if (j >= 0 && hf(P[j * 3], P[j * 3 + 1], P[j * 3 + 2], nr2) < h) continue;
+        const r = h - clear; for (let c = 0; c < 3; c++) B[i * 3 + c] = P[i * 3 + c] - r * nr[c]; pts.push(i); res.push(r); }
+      if (pts.length < 20) break;
+      const lim = quant(BRK === "gradetrim" ? res.map(Math.abs) : res, 0.6), idx = pts.filter((_, k) => (BRK === "gradetrim" ? Math.abs(res[k]) : res[k]) <= lim); if (idx.length < 10) break;
+      const rg = bestRigid(P, B, idx), ca = [0, 0, 0], cb = [0, 0, 0];
+      for (const i of idx) for (let c = 0; c < 3; c++) { ca[c] += P[i * 3 + c] / idx.length; cb[c] += B[i * 3 + c] / idx.length; }
+      const R = rg.R, rot = (x, y, z) => [R[0][0] * x + R[0][1] * y + R[0][2] * z, R[1][0] * x + R[1][1] * y + R[1][2] * z, R[2][0] * x + R[2][1] * y + R[2][2] * z];
+      let num = 0, den = 0; for (const i of idx) { const a = rot(P[i * 3] - ca[0], P[i * 3 + 1] - ca[1], P[i * 3 + 2] - ca[2]); for (let c = 0; c < 3; c++) { num += a[c] * (B[i * 3 + c] - cb[c]); den += a[c] * a[c]; } }
+      const s = Math.max(0.7 / sTot, Math.min(1.1 / sTot, den ? num / den : 1)); sTot *= s; let moved = 0;
+      for (let i = 0; i < n; i++) { const a = rot(P[i * 3] - ca[0], P[i * 3 + 1] - ca[1], P[i * 3 + 2] - ca[2]); for (let c = 0; c < 3; c++) { const v = cb[c] + s * a[c]; moved = Math.max(moved, Math.abs(v - P[i * 3 + c])); P[i * 3 + c] = v; } }
+      if (moved < 0.0005 * u) break;
+    }
+    // the piece as drawn at the same grade (what its stretch is judged against: grading is not stretch)
+    const c0 = [0, 0, 0]; for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) c0[c] += P0[i * 3 + c] / n;
+    const S = new Float32Array(P0.length); for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) S[i * 3 + c] = c0[c] + sTot * (P0[i * 3 + c] - c0[c]);
+    return { P, scale: sTot, src: S };
+  }
   // what a fit must never do (the chain falls back when it does): more points inside the body or under the layers than as drawn,
   // a face turned over, stretch past the cap (30% by default), more self-crossings (10 spare), a part split off
   function worse(m, m0, cap, ring) {
@@ -748,7 +780,7 @@
     // (a pelt or other soft piece lies on what was fitted before it as well: the strap under Tobb's pelt; break layerorder: on the
     // garment alone, through the strap)
     const layers = (c.x ? [c.x] : []).concat(inp.layers || []).concat(BRK === "layerorder" || inp.kind === "strap" ? [] : (inp.under || []).filter(q => q && q.X).map(q => q.X));
-    let axisOut = null, widenedRep = null, widenedSrc = null; const measure = (Q, src) => measureWorn({ P: Q, src: src || inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
+    let axisOut = null, widenedRep = null, widenedSrc = null, gradedSrc = null; const measure = (Q, src) => measureWorn({ P: Q, src: src || inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
     if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
       const ro = { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H };
       // (on a copy: the retry below starts again from the drawn place)
@@ -779,7 +811,8 @@
       else { sup = heightField(F, [], u); surfs = inp.body.T ? [{ X: inp.body.P, T: inp.body.T }] : null; }
       const r = fitStrap(from, inp.T, { sup, surfs, u, noWiden: o.noWiden }); P = r.P; method = "strap: taut over the crests"; if (r.rep.widened) { widenedRep = r.rep.widened; widenedSrc = r.W; }
       // (judged against the strap as drawn at its full width when it was widened)
-      const m0 = measure(r.W || inp.P, r.W); if (BRK !== "nokeep") { const why = worse(measure(P, r.W), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+      const m0 = measure(r.W || inp.P, r.W); if (BRK !== "nokeep") { const why = worse(measure(P, r.W), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", ");
+        P = new Float32Array(inp.P); method = "as drawn"; } } }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
     else {
@@ -787,10 +820,17 @@
       const m0 = measure(inp.P), cap = o.stretchCap || 0.3;
       P = seatSoft(from, so).P; method = "smooth seat";
       if (BRK !== "nokeep") { let why = worse(measure(P), m0, cap);
-        if (why.length) { fellBack = "smooth seat: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(measure(P), m0, cap);
-          if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+        // (a smooth seat not kept: graded, then laid down: a pelt or pad drawn on another figure's shoulder is turned and sized
+        // onto this one first (Tobb's pad, drawn on the wider Meshy shoulder, was moved whole 65 mm off the tunic, 2 Dec; break
+        // nograde: straight to the rigid seat))
+        if (why.length) { fellBack = "smooth seat: " + why.join(", ");
+          const gr = BRK === "nograde" ? null : gradedSeat(from, so);
+          if (gr) { P = seatSoft(gr.P, so).P; method = "graded seat"; gradedSrc = gr.src; why = worse(measure(P, gr.src), m0, cap);
+            if (why.length) { fellBack += "; graded seat: " + why.join(", "); P = new Float32Array(gr.P); method = "graded, moved whole"; why = worse(measure(P, gr.src), m0, cap); } }
+          if (why.length) { if (gr) fellBack += "; moved whole: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; gradedSrc = null; why = worse(measure(P), m0, cap);
+            if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } }
     }
-    const report = inp.T && !inp.noMeasure ? measure(P, method !== "as drawn" ? widenedSrc : null) : null;
+    const report = inp.T && !inp.noMeasure ? measure(P, method !== "as drawn" ? widenedSrc || gradedSrc : null) : null;
     if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; if (widenedRep && method !== "as drawn") report.widened = widenedRep; }
     return { P, report, method, fellBack };
   }
@@ -973,7 +1013,13 @@
         // (a band part that cannot be fitted as a strap rides whole instead of staying where it was drawn, under the new garment;
         // break padride: left as drawn)
         const failed = back.filter(e => e.bands).flatMap(e => e.bands).filter(j => r.reports[j] && r.reports[j].method === "as drawn");
-        if (failed.length && BRK !== "padride") { for (const j of failed) sub[j] = Object.assign({}, sub[j], { kind: "gear", rigid: true }); r = fitBatch(sub, Object.assign({}, ctx, { noPadSplit: true }), say); }
+        const firstWhy = new Map(failed.map(j => [j, r.reports[j] && r.reports[j].fellBack]));
+        // (first laid as a soft piece, graded and seated: the back half of Tobb's strap, drawn off the wider Meshy back, could only
+        // be fitted as a strap 50% short; break bandsoft: straight to riding whole)
+        if (failed.length && BRK !== "padride" && BRK !== "bandsoft") { for (const j of failed) sub[j] = Object.assign({}, sub[j], { kind: "soft" }); r = fitBatch(sub, Object.assign({}, ctx, { noPadSplit: true }), say); }
+        const softWhy = new Map(failed.map(j => [j, r.reports[j] && (r.reports[j].method + (r.reports[j].fellBack ? " (" + r.reports[j].fellBack + ")" : ""))]));
+        const still = failed.filter(j => !r.reports[j] || !/seat|graded/.test(r.reports[j].method || "") || r.reports[j].method === "rigid seat");
+        if (still.length && BRK !== "padride") { for (const j of still) sub[j] = Object.assign({}, sub[j], { kind: "gear", rigid: true }); r = fitBatch(sub, Object.assign({}, ctx, { noPadSplit: true }), say); }
         const out = { P: new Array(items.length), reports: new Array(items.length) };
         for (const e of back) { if (e.idx !== undefined) { out.P[e.k] = r.P[e.idx]; out.reports[e.k] = r.reports[e.idx]; continue; }
           const Q = new Float32Array(items[e.k].P);
@@ -981,7 +1027,7 @@
           for (const [part, sp2] of [[e.pd, e.pad]].concat(e.bs.map((b, j) => [b, e.bands[j]]))) part.back.forEach((v, i) => { for (let c2 = 0; c2 < 3; c2++) Q[v * 3 + c2] = r.P[sp2][i * 3 + c2]; });
           const rbs = e.bands.map(j => r.reports[j] || {}), rp = r.reports[e.pad] || {}, rb = rbs[0];
           out.P[e.k] = Q; out.reports[e.k] = Object.assign({}, rb, { method: "strap with a pad: " + rbs.map(x => x.method || "?").join(", ") + "; pad " + String(rp.method || "?").replace(/ \(.*$/, ""), kind: "strap",
-            joined: rbs.some(x => x.joined) ? "its own parts" : undefined, pad: { bands: e.bs.map(b => b.T.length / 3), pad: e.pd.T.length / 3, method: rp.method } }); }
+            joined: rbs.some(x => x.joined) ? "its own parts" : undefined, pad: { bands: e.bs.map(b => b.T.length / 3), pad: e.pd.T.length / 3, method: rp.method, fellBack: rp.fellBack, bandFellBack: rbs.map(x => x.fellBack || null), bandFirst: e.bands.map(j => firstWhy.get(j) || null), bandSoft: e.bands.map(j => softWhy.get(j) || null) } }); }
         return out; } }
     const u = ctx.u || 1, c = ctx.cloth || {}, out = { P: new Array(items.length), reports: new Array(items.length) }, rank = { footwear: 0, belt: 1, strap: 2, pelt: 3, soft: 3, none: 5, gear: 9 };
     const order = items.map((q, k) => k).sort((a, b) => (rank[items[a].kind] || 4) - (rank[items[b].kind] || 4) || a - b), done = [];
