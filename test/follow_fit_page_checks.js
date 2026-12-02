@@ -4,6 +4,7 @@
 //   keepfit (a piece that cannot fit the new shape jumps back to where it was drawn)
 //   beltbumps (a braided belt's bumpy inside read as it is: Tobb's belt stretched 32% and stayed as drawn)
 //   fitunder (the fitted belt stays under the made tunic in the layer order: the cloth is pushed out over it and hides it)
+//   nowiden (Tobb's front strap is fitted as thin as Meshy drew it under the pelt: 22 mm, the rest 35 to 40)
 //   nojoin (Tobb's two strap halves are fitted each on its own and stop 4 cm apart behind his shoulder)
 // Joel 1 Dec: "The fittings should be planned around fitting the made clothes not the cut clothes" and "What happens when i
 // make a made garment tighter? Di i then have to manually adjust edgy accessory?". The test model (Tobb) with his cut tunic and
@@ -19,6 +20,7 @@ const BREAKS = {
   beltbumps: ["fit_core.js", "if (BRK !== \"beltbumps\") { let rm0", "if (false) { let rm0"],
   fitunder: ["app.js", "if (S.noFitOver || !gp) return;", "return;"],
   nojoin: ["fit_core.js", "if (BRK === \"nojoin\") return [];", "return [];"],
+  nowiden: ["fit_core.js", "if (BRK !== \"nowiden\" && !o.noWiden && nS >= 10) {", "if (false) {"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 
@@ -59,6 +61,12 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     return { tips: 1000 * m / S.unit, gap: 1000 * g / S.unit, joined: a.rep && a.rep.joined }; });
   check("strap halves: Tobb's front and back strap pieces meet behind his shoulder (no gap along the strap, ends within 12 mm; break nojoin: a 40 mm gap)", sj.gap <= 1 && sj.tips <= 12 && !!sj.joined,
     "gap along the strap " + sj.gap.toFixed(1) + " mm (below 0: lying over each other), ends " + sj.tips.toFixed(1) + " mm apart; joined to " + (sj.joined || "nothing"));
+
+  // 1c. Tobb's front strap is drawn 22 mm wide over the shoulder where the pelt covers it, 35 to 40 mm elsewhere: it is fitted at
+  // its full width all along (Joel 2 Dec, his pins: "does not join")
+  const fw = await pg.evaluate(() => { const q = window.__clothpin.pieces.find(p => p.name === "Strap_1"), r = q.fit && q.fit.report; return { w: r && r.widened, st: r && r.stretchP95, m: q.fit && q.fit.method }; });
+  check("full width: Tobb's front strap, drawn thin under the pelt, is fitted as wide there as elsewhere (30 mm or more; break nowiden: left 22 mm)",
+    !!fw.w && fw.w.to >= 30 && fw.st <= 0.3, fw.w ? fw.w.stations + " stations widened from " + fw.w.from.toFixed(0) + " mm to " + fw.w.to.toFixed(0) + " mm; stretch " + (100 * fw.st).toFixed(0) + "% from the widened strap; " + fw.m : "not widened; " + fw.m);
 
   // 1b. the belt is worn over the made tunic and shows (it sat under it in the layer order and the cloth hid it), after the
   // tunic has been let move again

@@ -642,6 +642,25 @@
     // (each station's way out: the cloth's under it, smoothed along the strap (it turns with every crease), so neighbouring
     // stations move alike)
     for (let pass = 0; pass < 3; pass++) { const M = N.map((_, k) => { const v = [0, 0, 0]; for (let d = -3; d <= 3; d++) { const q = N[k + d]; if (q) for (let c = 0; c < 3; c++) v[c] += q[c]; } const t = Tg[k], dd = v[0] * t[0] + v[1] * t[1] + v[2] * t[2]; for (let c = 0; c < 3; c++) v[c] -= dd * t[c]; const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }); for (let k = 0; k < nS; k++) N[k] = M[k]; }
+    // full width (Joel 2 Dec, his pins on Tobb's strap: "does not join"): Meshy draws a strap thinner where another piece covers
+    // it (Tobb's is 22 mm over the shoulder under the pelt, 35 to 40 mm in front and behind). Each station's width across the
+    // strap; a station under 80% of the strap's full width (the 75th percentile of its stations, the last 2 cm at each end left
+    // out) is spread about its middle to that width (2.5 times at most), eased over the stations round it, before it is fitted.
+    // Break nowiden (flag o.noWiden): fitted as thin as drawn
+    let widened = null;
+    if (BRK !== "nowiden" && !o.noWiden && nS >= 10) {
+      const B = Tg.map((t, k) => { const m = N[k]; return [m[1] * t[2] - m[2] * t[1], m[2] * t[0] - m[0] * t[2], m[0] * t[1] - m[1] * t[0]]; }), lat = (Q, i, k) => (Q[i * 3] - C[k][0]) * B[k][0] + (Q[i * 3 + 1] - C[k][1]) * B[k][1] + (Q[i * 3 + 2] - C[k][2]) * B[k][2];
+      const lo = new Float64Array(nS).fill(Infinity), hi = new Float64Array(nS).fill(-Infinity);
+      for (let k = 0; k < nS; k++) for (const i of St[k]) { const l = lat(P0, i, k); if (l < lo[k]) lo[k] = l; if (l > hi[k]) hi[k] = l; }
+      const wd = Array.from(lo, (v, k) => hi[k] - v), mid = []; for (let k = 2; k < nS - 2; k++) if (isFinite(wd[k])) mid.push(wd[k]);
+      if (mid.length >= 6) { mid.sort((a, b) => a - b); const full = mid[Math.floor(0.75 * (mid.length - 1))];
+        const want = wd.map((v, k) => k >= 2 && k < nS - 2 && isFinite(v) && v > 0.25 * full && v < 0.8 * full ? Math.min(2.5, full / v) : 1);
+        // (eased: each station takes the most of its neighbours' up to 3 away, falling off with distance, so the widening has no step)
+        const sc = want.map((_, k) => { let m = 1; for (let d = -3; d <= 3; d++) { const v = want[k + d]; if (v && v > 1) m = Math.max(m, 1 + (v - 1) * (0.5 + 0.5 * Math.cos(Math.PI * Math.abs(d) / 4))); } return Math.min(m, want[k] > 1 ? want[k] : isFinite(wd[k]) && wd[k] > 0 ? Math.max(1, full / wd[k]) : 1); });
+        if (sc.some(v => v > 1.01)) { const Q = new Float32Array(P0); let nw = 0, w0 = Infinity;
+          for (let k = 0; k < nS; k++) if (sc[k] > 1.01) { nw++; w0 = Math.min(w0, wd[k]); const c = (lo[k] + hi[k]) / 2;
+            for (const i of St[k]) { const f = (lat(P0, i, k) - c) * (sc[k] - 1); for (let j = 0; j < 3; j++) Q[i * 3 + j] += f * B[k][j]; } }
+          P0 = Q; P.set(Q); widened = { stations: nw, from: 1000 * w0 / u, to: 1000 * full / u }; } } }
     // (each point's height over what lies under it along its station's way out: a station moved d that way rises exactly d)
     const rh = o.surfs ? rayHeights(o.surfs, u) : null, Dp = C.map(() => [0, 0, 0]), at = (Q, i, D, k) => rh ? rh(Q[i * 3] + D[0], Q[i * 3 + 1] + D[1], Q[i * 3 + 2] + D[2], N[k]) : sup(Q[i * 3] + D[0], Q[i * 3 + 1] + D[1], Q[i * 3 + 2] + D[2]);
     // the need per station: how far its lowest point must go out to be `clear` (less than nothing: how far it can come in)
@@ -682,7 +701,7 @@
     for (let i = 0; i < n; i++) { const s = sOf(i); if (!isFinite(s)) continue; const t = s / hs, k0 = Math.max(0, Math.min(nS - 1, Math.floor(t))), k1 = Math.min(nS - 1, k0 + 1), f = Math.max(0, Math.min(1, t - k0));
       for (let c = 0; c < 3; c++) P[i * 3 + c] += Dp[k0][c] * (1 - f) + Dp[k1][c] * f; }
     let lift = 0, pull = 0; for (let k = 0; k < nS; k++) { const v = Dp[k][0] * N[k][0] + Dp[k][1] * N[k][1] + Dp[k][2] * N[k][2]; lift = Math.max(lift, v); pull = Math.max(pull, -v); }
-    return { P, rep: { len: 1000 * len / u, stations: nS, contacts: contact.filter(Boolean).length, bridged: 1000 * bridged / u, sag: 1000 * sagMax / u, lift: 1000 * lift / u, pull: 1000 * pull / u }, C, N, S: sOf };
+    return { P, W: widened ? P0 : null, rep: { widened, len: 1000 * len / u, stations: nS, contacts: contact.filter(Boolean).length, bridged: 1000 * bridged / u, sag: 1000 * sagMax / u, lift: 1000 * lift / u, pull: 1000 * pull / u }, C, N, S: sOf };
   }
 
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
@@ -729,7 +748,7 @@
     // (a pelt or other soft piece lies on what was fitted before it as well: the strap under Tobb's pelt; break layerorder: on the
     // garment alone, through the strap)
     const layers = (c.x ? [c.x] : []).concat(inp.layers || []).concat(BRK === "layerorder" || inp.kind === "strap" ? [] : (inp.under || []).filter(q => q && q.X).map(q => q.X));
-    let axisOut = null; const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
+    let axisOut = null, widenedRep = null, widenedSrc = null; const measure = (Q, src) => measureWorn({ P: Q, src: src || inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
     if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
       const ro = { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H };
       // (on a copy: the retry below starts again from the drawn place)
@@ -758,8 +777,9 @@
       let sup, surfs; if (parts.length) { let nP = 0, nT = 0; for (const q of parts) { nP += q.X.length; nT += q.T.length; } const X = new Float32Array(nP), Tt = new Uint32Array(nT); let oP = 0, oT = 0;
         for (const q of parts) { X.set(q.X, oP); for (let t = 0; t < q.T.length; t++) Tt[oT + t] = q.T[t] + oP / 3; oP += q.X.length; oT += q.T.length; } sup = clothField(F, X, Tt, u, true); surfs = [{ X, T: Tt }]; }
       else { sup = heightField(F, [], u); surfs = inp.body.T ? [{ X: inp.body.P, T: inp.body.T }] : null; }
-      const r = fitStrap(from, inp.T, { sup, surfs, u }); P = r.P; method = "strap: taut over the crests";
-      const m0 = measure(inp.P); if (BRK !== "nokeep") { const why = worse(measure(P), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+      const r = fitStrap(from, inp.T, { sup, surfs, u, noWiden: o.noWiden }); P = r.P; method = "strap: taut over the crests"; if (r.rep.widened) { widenedRep = r.rep.widened; widenedSrc = r.W; }
+      // (judged against the strap as drawn at its full width when it was widened)
+      const m0 = measure(r.W || inp.P, r.W); if (BRK !== "nokeep") { const why = worse(measure(P, r.W), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
     else {
@@ -770,8 +790,8 @@
         if (why.length) { fellBack = "smooth seat: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(measure(P), m0, cap);
           if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
     }
-    const report = inp.T && !inp.noMeasure ? measure(P) : null;
-    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; }
+    const report = inp.T && !inp.noMeasure ? measure(P, method !== "as drawn" ? widenedSrc : null) : null;
+    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; if (widenedRep && method !== "as drawn") report.widened = widenedRep; }
     return { P, report, method, fellBack };
   }
 
