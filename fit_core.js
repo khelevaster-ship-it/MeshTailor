@@ -644,7 +644,7 @@
     for (let pass = 0; pass < 3; pass++) { const M = N.map((_, k) => { const v = [0, 0, 0]; for (let d = -3; d <= 3; d++) { const q = N[k + d]; if (q) for (let c = 0; c < 3; c++) v[c] += q[c]; } const t = Tg[k], dd = v[0] * t[0] + v[1] * t[1] + v[2] * t[2]; for (let c = 0; c < 3; c++) v[c] -= dd * t[c]; const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }); for (let k = 0; k < nS; k++) N[k] = M[k]; }
     // full width (Joel 2 Dec, his pins on Tobb's strap: "does not join"): Meshy draws a strap thinner where another piece covers
     // it (Tobb's is 22 mm over the shoulder under the pelt, 35 to 40 mm in front and behind). Each station's width across the
-    // strap; a station under 80% of the strap's full width (the 75th percentile of its stations, the last 2 cm at each end left
+    // strap; a station under 80% of the strap's full width (the 85th percentile of its stations, the last 2 cm at each end left
     // out) is spread about its middle to that width (2.5 times at most), eased over the stations round it, before it is fitted.
     // Break nowiden (flag o.noWiden): fitted as thin as drawn
     let widened = null;
@@ -653,7 +653,7 @@
       const lo = new Float64Array(nS).fill(Infinity), hi = new Float64Array(nS).fill(-Infinity);
       for (let k = 0; k < nS; k++) for (const i of St[k]) { const l = lat(P0, i, k); if (l < lo[k]) lo[k] = l; if (l > hi[k]) hi[k] = l; }
       const wd = Array.from(lo, (v, k) => hi[k] - v), mid = []; for (let k = 2; k < nS - 2; k++) if (isFinite(wd[k])) mid.push(wd[k]);
-      if (mid.length >= 6) { mid.sort((a, b) => a - b); const full = mid[Math.floor(0.75 * (mid.length - 1))];
+      if (mid.length >= 6) { mid.sort((a, b) => a - b); const full = mid[Math.floor(0.85 * (mid.length - 1))];
         const want = wd.map((v, k) => k >= 2 && k < nS - 2 && isFinite(v) && v > 0.25 * full && v < 0.8 * full ? Math.min(2.5, full / v) : 1);
         // (eased: each station takes the most of its neighbours' up to 3 away, falling off with distance, so the widening has no step)
         const sc = want.map((_, k) => { let m = 1; for (let d = -3; d <= 3; d++) { const v = want[k + d]; if (v && v > 1) m = Math.max(m, 1 + (v - 1) * (0.5 + 0.5 * Math.cos(Math.PI * Math.abs(d) / 4))); } return Math.min(m, want[k] > 1 ? want[k] : isFinite(wd[k]) && wd[k] > 0 ? Math.max(1, full / wd[k]) : 1); });
