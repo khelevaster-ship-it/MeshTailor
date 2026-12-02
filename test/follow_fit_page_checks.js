@@ -62,11 +62,12 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("strap halves: Tobb's front and back strap pieces meet behind his shoulder (no gap along the strap, ends within 12 mm; break nojoin: a 40 mm gap)", sj.gap <= 1 && sj.tips <= 12 && !!sj.joined,
     "gap along the strap " + sj.gap.toFixed(1) + " mm (below 0: lying over each other), ends " + sj.tips.toFixed(1) + " mm apart; joined to " + (sj.joined || "nothing"));
 
-  // 1c. Tobb's front strap is drawn 22 mm wide over the shoulder where the pelt covers it, 35 to 40 mm elsewhere: it is fitted at
+  // 1c. Tobb's front strap is drawn narrower over the shoulder where the pelt covers it (29 mm across elsewhere, as the fit measures
+  // it square to the strap): it is fitted at
   // its full width all along (Joel 2 Dec, his pins: "does not join")
   const fw = await pg.evaluate(() => { const q = window.__clothpin.pieces.find(p => p.name === "Strap_1"), r = q.fit && q.fit.report; return { w: r && r.widened, st: r && r.stretchP95, m: q.fit && q.fit.method }; });
-  check("full width: Tobb's front strap, drawn thin under the pelt, is fitted as wide there as elsewhere (30 mm or more; break nowiden: left 22 mm)",
-    !!fw.w && fw.w.to >= 30 && fw.st <= 0.3, fw.w ? fw.w.stations + " stations widened from " + fw.w.from.toFixed(0) + " mm to " + fw.w.to.toFixed(0) + " mm; stretch " + (100 * fw.st).toFixed(0) + "% from the widened strap; " + fw.m : "not widened; " + fw.m);
+  check("full width: Tobb's front strap, drawn thin under the pelt, is fitted as wide there as elsewhere (its narrow stretch spread to its full 27 mm or more, 10 stations or more; break nowiden: left as drawn)",
+    !!fw.w && fw.w.to >= 27 && fw.w.stations >= 10 && fw.st <= 0.3, fw.w ? fw.w.stations + " stations widened from " + fw.w.from.toFixed(0) + " mm to " + fw.w.to.toFixed(0) + " mm; stretch " + (100 * fw.st).toFixed(0) + "% from the widened strap; " + fw.m : "not widened; " + fw.m);
 
   // 1b. the belt is worn over the made tunic and shows (it sat under it in the layer order and the cloth hid it), after the
   // tunic has been let move again
