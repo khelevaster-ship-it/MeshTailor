@@ -12,6 +12,10 @@
 
 ## See it at work
 
+<p align="center"><a href="https://khelevaster-ship-it.github.io/MeshTailor/docs/video/meshshears_meshtailor_workflow.mp4"><img src="docs/img/video_poster.jpg" width="800" alt="Video, 80 seconds: from one fused Meshy model to game-ready clothes, recorded from the live MeshShears and MeshTailor sites. Click to watch."></a></p>
+
+<p align="center"><sub>80 seconds, one real run on Tobb in the two live tools: cut, fuse, generate a body, Clothe, Fit all, tighten, export. <a href="https://khelevaster-ship-it.github.io/MeshTailor/docs/video/meshshears_meshtailor_workflow.mp4">Watch the video</a>.</sub></p>
+
 <p align="center"><img src="docs/img/demo.jpg" width="800" alt="MeshTailor with a generated body wearing a tunic MeshTailor made from flat panels. Two numbered pin notes sit on the tunic, one at the hem and one on the chest, and the Pin notes card on the right holds what to fix at each."></p>
 
 <p align="center"><sub>A tunic made by New garment from this cut, hung on a generated body, with two pin notes ready to hand to an AI helper.<br>The body is a MakeHuman body (CC0); the colours are plain test colours.</sub></p>
