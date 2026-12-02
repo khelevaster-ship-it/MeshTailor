@@ -861,6 +861,46 @@
   // fitBatch: every worn piece in the order they rest on each other (boots, belts, straps, pelts and soft pieces, then the
   // rigid gear, each riding what it touched as drawn once that is fitted: a sheath, then the knife in it). items: [{ kind, P,
   // T, rigid }]; ctx: { u, body: { P, T, field, H }, cloth: { x, T, belt } }. Returns { P: [], reports: [] } in items' order
+  // strap halves joined (Joel 1 Dec, his pins on the made tunic: "strap dooesnt connect"): a strap cut in two pieces (Tobb's
+  // front half goes over the shoulder and stops 4 cm short of the back half, the gap hidden under his pelt as drawn) has each
+  // half fitted on its own; two strap ends that face each other within 6 cm are drawn together, each end's last 12 cm eased
+  // half the way (all of it when the other piece is not being fitted), tips meeting 2 mm over, the later piece 1 mm out over
+  // the first. Returns [{ a, b, gap }] (indices into items). Break nojoin: left apart
+  function strapEnds(P, T, u) {
+    const n = P.length / 3, rep = pieceParts(P, T, 0.0001 * u).rep, adj = new Map(), add = (a, b) => { if (a !== b) (adj.get(a) || adj.set(a, new Set()).get(a)).add(b); };
+    for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = rep[T[t + e]], b = rep[T[t + (e + 1) % 3]]; add(a, b); add(b, a); }
+    const d3 = (a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
+    const dij = src => { const D = new Float64Array(n).fill(Infinity); D[src] = 0; const q = [src]; let h = 0; const inq = new Uint8Array(n); inq[src] = 1;
+      while (h < q.length) { const a = q[h++]; inq[a] = 0; for (const b of adj.get(a) || []) { const nd = D[a] + d3(a, b); if (nd < D[b] - 1e-12) { D[b] = nd; if (!inq[b]) { inq[b] = 1; q.push(b); } } } } return D; };
+    const far = D => { let b = -1, m = -1; for (let i = 0; i < n; i++) if (rep[i] === i && isFinite(D[i]) && D[i] > m) { m = D[i]; b = i; } return b; };
+    if (!T.length) return null; const e1 = far(dij(rep[T[0]])), S1 = dij(e1), e2 = far(S1), S2 = dij(e2), L = S1[e2]; if (!(L > 0.15 * u)) return null;
+    const end = (S, Sf) => { const c = [0, 0, 0], p = [0, 0, 0]; let nc = 0, np = 0; const dist = new Float64Array(n);
+      for (let i = 0; i < n; i++) { const d = S[rep[i]]; dist[i] = d; if (d < 0.04 * u) { for (let k = 0; k < 3; k++) c[k] += P[i * 3 + k]; nc++; } else if (d > 0.08 * u && d < 0.12 * u) { for (let k = 0; k < 3; k++) p[k] += P[i * 3 + k]; np++; } }
+      if (!nc || !np) return null; for (let k = 0; k < 3; k++) { c[k] /= nc; p[k] /= np; } const t = [c[0] - p[0], c[1] - p[1], c[2] - p[2]], tl = Math.hypot(...t) || 1; for (let k = 0; k < 3; k++) t[k] /= tl;
+      let mx = 0; for (let i = 0; i < n; i++) if (dist[i] < 0.08 * u) mx = Math.max(mx, (P[i * 3] - c[0]) * t[0] + (P[i * 3 + 1] - c[1]) * t[1] + (P[i * 3 + 2] - c[2]) * t[2]);
+      // (the tip: the middle of the end edge, the points within 6 mm of the farthest out along the strap; the way along is read
+      // from the middles 4 cm and 10 cm in, far enough from the corner the distances start at to lie across the strap)
+      const tp = [0, 0, 0]; let nt = 0; for (let i = 0; i < n; i++) if (dist[i] < 0.08 * u && (P[i * 3] - c[0]) * t[0] + (P[i * 3 + 1] - c[1]) * t[1] + (P[i * 3 + 2] - c[2]) * t[2] > mx - 0.006 * u) { for (let k = 0; k < 3; k++) tp[k] += P[i * 3 + k]; nt++; }
+      return { tip: tp.map(v => v / nt), t, dist }; };
+    const A = end(S1), B = end(S2); return A && B ? [A, B] : null;
+  }
+  function joinStraps(items, P, moving, u, field) {
+    if (BRK === "nojoin") return []; const ends = [], out = [], s = [0, 0, 0, 0];
+    items.forEach((q, k) => { if (q.kind !== "strap" || !P[k] || !q.T || !q.T.length) return; const e = strapEnds(P[k], q.T, u); if (e) e.forEach((x, j) => ends.push(Object.assign(x, { k, j }))); });
+    const used = new Set();
+    for (let a = 0; a < ends.length; a++) for (let b = a + 1; b < ends.length; b++) { const A = ends[a], B = ends[b]; if (A.k === B.k || used.has(a) || used.has(b) || (!moving[A.k] && !moving[B.k])) continue;
+      const g = [B.tip[0] - A.tip[0], B.tip[1] - A.tip[1], B.tip[2] - A.tip[2]], gl = Math.hypot(...g); if (gl > 0.06 * u || gl < 1e-9) continue;
+      const gd = g.map(v => v / gl); if (gl > 0.005 * u && (A.t[0] * gd[0] + A.t[1] * gd[1] + A.t[2] * gd[2] < 0.3 || -(B.t[0] * gd[0] + B.t[1] * gd[1] + B.t[2] * gd[2]) < 0.3)) continue;
+      used.add(a); used.add(b); out.push({ a: A.k, b: B.k, gap: gl });
+      const over = 0.002 * u, fa = moving[B.k] ? (moving[A.k] ? 0.5 : 0) : 1, fb = moving[A.k] ? (moving[B.k] ? 0.5 : 0) : 1, Lw = 0.12 * u;
+      const pull = (E, f, dir, lift) => { if (!f) return; const X = P[E.k] = new Float32Array(P[E.k]), d = [dir[0] * (gl * f + over), dir[1] * (gl * f + over), dir[2] * (gl * f + over)];
+        for (let i = 0; i < X.length / 3; i++) { const t = E.dist[i]; if (t >= Lw) continue; const w = 0.5 + 0.5 * Math.cos(Math.PI * t / Lw); let lx = 0, ly = 0, lz = 0;
+          if (lift && field) { field.sample(X[i * 3], X[i * 3 + 1], X[i * 3 + 2], s); if (isFinite(s[0])) { lx = s[1] * lift; ly = s[2] * lift; lz = s[3] * lift; } }
+          X[i * 3] += w * (d[0] + lx); X[i * 3 + 1] += w * (d[1] + ly); X[i * 3 + 2] += w * (d[2] + lz); } };
+      pull(A, fa, gd, 0); pull(B, fb, gd.map(v => -v), 0.001 * u); }
+    return out;
+  }
+
   function fitBatch(items, ctx, say) {
     const u = ctx.u || 1, c = ctx.cloth || {}, out = { P: new Array(items.length), reports: new Array(items.length) }, rank = { footwear: 0, belt: 1, strap: 2, pelt: 3, soft: 3, none: 5, gear: 9 };
     const order = items.map((q, k) => k).sort((a, b) => (rank[items[a].kind] || 4) - (rank[items[b].kind] || 4) || a - b), done = [];
@@ -871,6 +911,8 @@
     for (const k of order) if (items[k].fixed) { out.P[k] = items[k].fixed; out.reports[k] = null; done.push(k); }
     const todo = order.filter(k => !items[k].fixed);
     let i = 0; for (; i < todo.length && items[todo[i]].kind !== "gear"; i++) { if (say) say(i, items.length); one(todo[i]); }
+    // (strap halves that face each other drawn together, before anything rides on them)
+    { const mv = items.map(q => !q.fixed); for (const j of joinStraps(items, out.P, mv, u, ctx.body.field)) for (const k of [j.a, j.b]) if (out.reports[k]) out.reports[k].joined = (out.reports[k].joined ? out.reports[k].joined + ", " : "") + (items[k === j.a ? j.b : j.a].name || "piece " + ((k === j.a ? j.b : j.a) + 1)) + " (" + (1000 * j.gap / u).toFixed(0) + " mm)"; }
     let pend = todo.slice(i);
     while (pend.length) { let moved = false;
       for (const k of pend.slice()) { const q = items[k]; let r = null;
@@ -895,7 +937,7 @@
       (k, n) => say("Fitting piece " + (k + 1) + " of " + n, (k + 0.5) / n));
   }
 
-  const api = { fitStrap, rayHeights, legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
+  const api = { fitStrap, strapEnds, joinStraps, rayHeights, legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);
