@@ -1,4 +1,9 @@
-<p align="center"><img src="docs/img/hero.svg" width="800" alt="MeshTailor. Make new clothes from a cut, fitted to any body, gear and all."></p>
+<p align="center"><img src="docs/img/before_after.jpg" width="800" alt="MeshTailor: an AI-made Meshy model with its clothes fused to the body, the same model cut into pieces in MeshShears, and a generated body wearing a new tunic made by MeshTailor with the boots, belt, strap, shoulder pad and knife fitted to it."></p>
+
+<!-- the video: when the uploaded GitHub video link exists, it replaces the next line -->
+<p align="center"><a href="https://khelevaster-ship-it.github.io/MeshTailor/docs/video/meshshears_meshtailor_workflow.mp4"><img src="docs/img/video_poster.jpg" width="800" alt="Video, 80 seconds: from one fused Meshy model to game-ready clothes, recorded from the live MeshShears and MeshTailor sites. Click to watch."></a></p>
+
+<p align="center"><b>If MeshTailor saves you time, a star helps other people find it.</b></p>
 
 <p align="center">A browser tool that turns clothes cut out of a 3D model into clean new garments and fits them,<br>with their belts, boots and gear, onto any body. Then drape, pin and fix by hand, and export the dressed model.</p>
 
