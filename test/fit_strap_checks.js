@@ -1,5 +1,5 @@
 // Straps (fitting plan step 9): node test/fit_strap_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: notaut nosag strapclear oldstrap layerorder nojoin nowiden)
+//   (BREAK=<name> makes one feature wrong on purpose: notaut nosag strapclear oldstrap layerorder nojoin nowiden nopad padride)
 // Joel 1 Dec: "straps like shoulder straps need too look like they experience gravity, but also not follow the exact
 // topograpphy of the tunic/garment". A strap is pulled taut over the crests of the folds under it, sags a little between
 // the crests it rests on, keeps its own width and thickness, and never sinks into the cloth.
@@ -88,6 +88,19 @@ for (const kind of ["man", "child"]) {
   const wOf = (Q, k) => d(Q, k * per, k * per + st.nw - 1), full = wOf(st.P, 0), wm = Math.min(...thin.map(k => wOf(r.P, k))), wd = Math.min(...thin.map(k => wOf(P, k)));
   ok("full width: a strap drawn 40% narrower where a pelt covers it is fitted as wide there as elsewhere (90% or more of its width; break nowiden: 60%)",
     r.method === "strap: taut over the crests" && wm >= 0.9 * full, "narrowest there " + mm(1000 * wm / u) + " (drawn " + mm(1000 * wd / u) + ") of " + mm(1000 * full / u) + ", " + thin.length + " rings; " + r.method + (r.fellBack ? " (" + r.fellBack + ")" : "")); }
+
+// strap with a pad: the strap on the test man made 6 times as wide over 20 cm at the shoulder, as Tobb's shoulder pad fused
+// into his strap in MeshShears makes one piece; the band either side is fitted (as a strap, or riding whole where it cannot) and the
+// pad seated over it, not the whole left where it was drawn
+{ const B = X.body("man"), u = B.u, H = B.H, tun = X.tunic(B), st = X.strap(B, tun, 0.002 * u, 0.004 * u), per = st.nw * 2, P = new Float32Array(st.P);
+  let top = 0; for (let i = 1; i < P.length; i += 3) if (P[i] > P[top * 3 + 1]) top = (i - 1) / 3; const kTop = Math.floor(top / per);
+  const cen = k => { const c = [0, 0, 0]; for (let j = 0; j < per; j++) for (let q = 0; q < 3; q++) c[q] += st.P[(k * per + j) * 3 + q] / per; return c; };
+  let along = 0; const pad = [kTop]; for (const dir of [-1, 1]) { along = 0; for (let k = kTop + dir; k >= 0 && k < st.nA; k += dir) { const a = cen(k), b = cen(k - dir); along += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); if (along > 0.1 * u) break; pad.push(k); } }
+  for (const k of pad) { const a = k * per, w = [0, 1, 2].map(q => st.P[(a + st.nw - 1) * 3 + q] - st.P[a * 3 + q]), l = Math.hypot(...w), c = cen(k);
+    for (let j = 0; j < per; j++) { const i = a + j, o = ((st.P[i * 3] - c[0]) * w[0] + (st.P[i * 3 + 1] - c[1]) * w[1] + (st.P[i * 3 + 2] - c[2]) * w[2]) / l; for (let q = 0; q < 3; q++) P[i * 3 + q] += 5 * o * w[q] / l; } }
+  const sp = K.strapPad(P, st.T, u), out = K.fitBatch([{ kind: "strap", P, T: st.T, name: "Strap" }], { u, cloth: { x: tun.P, T: tun.T }, body: { P: B.BP, T: B.BT, field: B.F, H } }), rep = out.reports[0] || {};
+  ok("strap with a pad: a strap with a shoulder pad in the same piece is fitted as its band with the pad seated over it, nothing left as drawn (break nopad: the whole piece left as drawn; break padride: its band parts left as drawn)",
+    !!sp && /^strap with a pad: /.test(rep.method || "") && !/as drawn/.test(rep.method || ""), (sp ? "band " + sp.band.length + " faces, pad " + sp.pad.length + "; " : "no pad found; ") + (rep.method || "?") + (rep.fellBack ? " (" + rep.fellBack + ")" : "")); }
 
 // strap halves: two flat 3 cm strips end to end with a gap, as a strap cut in two pieces is (Tobb's front half stops 37 mm
 // short of his back half); within 6 cm and facing each other they are drawn together; 10 cm apart, or ends turned away, they are not
