@@ -642,6 +642,25 @@
     // (each station's way out: the cloth's under it, smoothed along the strap (it turns with every crease), so neighbouring
     // stations move alike)
     for (let pass = 0; pass < 3; pass++) { const M = N.map((_, k) => { const v = [0, 0, 0]; for (let d = -3; d <= 3; d++) { const q = N[k + d]; if (q) for (let c = 0; c < 3; c++) v[c] += q[c]; } const t = Tg[k], dd = v[0] * t[0] + v[1] * t[1] + v[2] * t[2]; for (let c = 0; c < 3; c++) v[c] -= dd * t[c]; const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }); for (let k = 0; k < nS; k++) N[k] = M[k]; }
+    // full width (Joel 2 Dec, his pins on Tobb's strap: "does not join"): Meshy draws a strap thinner where another piece covers
+    // it (Tobb's is 22 mm over the shoulder under the pelt, 35 to 40 mm in front and behind). Each station's width across the
+    // strap; a station under 80% of the strap's full width (the 85th percentile of its stations, the last 2 cm at each end left
+    // out) is spread about its middle to that width (2.5 times at most), eased over the stations round it, before it is fitted.
+    // Break nowiden (flag o.noWiden): fitted as thin as drawn
+    let widened = null;
+    if (BRK !== "nowiden" && !o.noWiden && nS >= 10) {
+      const B = Tg.map((t, k) => { const m = N[k]; return [m[1] * t[2] - m[2] * t[1], m[2] * t[0] - m[0] * t[2], m[0] * t[1] - m[1] * t[0]]; }), lat = (Q, i, k) => (Q[i * 3] - C[k][0]) * B[k][0] + (Q[i * 3 + 1] - C[k][1]) * B[k][1] + (Q[i * 3 + 2] - C[k][2]) * B[k][2];
+      const lo = new Float64Array(nS).fill(Infinity), hi = new Float64Array(nS).fill(-Infinity);
+      for (let k = 0; k < nS; k++) for (const i of St[k]) { const l = lat(P0, i, k); if (l < lo[k]) lo[k] = l; if (l > hi[k]) hi[k] = l; }
+      const wd = Array.from(lo, (v, k) => hi[k] - v), mid = []; for (let k = 2; k < nS - 2; k++) if (isFinite(wd[k])) mid.push(wd[k]);
+      if (mid.length >= 6) { mid.sort((a, b) => a - b); const full = mid[Math.floor(0.85 * (mid.length - 1))];
+        const want = wd.map((v, k) => k >= 2 && k < nS - 2 && isFinite(v) && v > 0.25 * full && v < 0.8 * full ? Math.min(2.5, full / v) : 1);
+        // (eased: each station takes the most of its neighbours' up to 3 away, falling off with distance, so the widening has no step)
+        const sc = want.map((_, k) => { let m = 1; for (let d = -3; d <= 3; d++) { const v = want[k + d]; if (v && v > 1) m = Math.max(m, 1 + (v - 1) * (0.5 + 0.5 * Math.cos(Math.PI * Math.abs(d) / 4))); } return Math.min(m, want[k] > 1 ? want[k] : isFinite(wd[k]) && wd[k] > 0 ? Math.max(1, full / wd[k]) : 1); });
+        if (sc.some(v => v > 1.01)) { const Q = new Float32Array(P0); let nw = 0, w0 = Infinity;
+          for (let k = 0; k < nS; k++) if (sc[k] > 1.01) { nw++; w0 = Math.min(w0, wd[k]); const c = (lo[k] + hi[k]) / 2;
+            for (const i of St[k]) { const f = (lat(P0, i, k) - c) * (sc[k] - 1); for (let j = 0; j < 3; j++) Q[i * 3 + j] += f * B[k][j]; } }
+          P0 = Q; P.set(Q); widened = { stations: nw, from: 1000 * w0 / u, to: 1000 * full / u }; } } }
     // (each point's height over what lies under it along its station's way out: a station moved d that way rises exactly d)
     const rh = o.surfs ? rayHeights(o.surfs, u) : null, Dp = C.map(() => [0, 0, 0]), at = (Q, i, D, k) => rh ? rh(Q[i * 3] + D[0], Q[i * 3 + 1] + D[1], Q[i * 3 + 2] + D[2], N[k]) : sup(Q[i * 3] + D[0], Q[i * 3 + 1] + D[1], Q[i * 3 + 2] + D[2]);
     // the need per station: how far its lowest point must go out to be `clear` (less than nothing: how far it can come in)
@@ -682,7 +701,7 @@
     for (let i = 0; i < n; i++) { const s = sOf(i); if (!isFinite(s)) continue; const t = s / hs, k0 = Math.max(0, Math.min(nS - 1, Math.floor(t))), k1 = Math.min(nS - 1, k0 + 1), f = Math.max(0, Math.min(1, t - k0));
       for (let c = 0; c < 3; c++) P[i * 3 + c] += Dp[k0][c] * (1 - f) + Dp[k1][c] * f; }
     let lift = 0, pull = 0; for (let k = 0; k < nS; k++) { const v = Dp[k][0] * N[k][0] + Dp[k][1] * N[k][1] + Dp[k][2] * N[k][2]; lift = Math.max(lift, v); pull = Math.max(pull, -v); }
-    return { P, rep: { len: 1000 * len / u, stations: nS, contacts: contact.filter(Boolean).length, bridged: 1000 * bridged / u, sag: 1000 * sagMax / u, lift: 1000 * lift / u, pull: 1000 * pull / u }, C, N, S: sOf };
+    return { P, W: widened ? P0 : null, rep: { widened, len: 1000 * len / u, stations: nS, contacts: contact.filter(Boolean).length, bridged: 1000 * bridged / u, sag: 1000 * sagMax / u, lift: 1000 * lift / u, pull: 1000 * pull / u }, C, N, S: sOf };
   }
 
   // fitWorn(inp): the single entry every accessory fit goes through, and what it measured. For now it calls the finish
@@ -729,7 +748,7 @@
     // (a pelt or other soft piece lies on what was fitted before it as well: the strap under Tobb's pelt; break layerorder: on the
     // garment alone, through the strap)
     const layers = (c.x ? [c.x] : []).concat(inp.layers || []).concat(BRK === "layerorder" || inp.kind === "strap" ? [] : (inp.under || []).filter(q => q && q.X).map(q => q.X));
-    let axisOut = null; const measure = Q => measureWorn({ P: Q, src: inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
+    let axisOut = null, widenedRep = null, widenedSrc = null; const measure = (Q, src) => measureWorn({ P: Q, src: src || inp.P, T: inp.T, u, field: F, under: [inp.body.P].concat(layers), layers, axis: axisOut, noCross: !inp.T || inp.T.length > 60000 });
     if (inp.kind === "belt") {   // (no garment yet: drawn onto the body)
       const ro = { clothX: c.x || inp.body.P, clothT: c.x ? c.T : inp.body.T || null, onBody: !c.x, field: c.x ? F : null, band: c.belt, u, H: inp.body.H };
       // (on a copy: the retry below starts again from the drawn place)
@@ -758,8 +777,9 @@
       let sup, surfs; if (parts.length) { let nP = 0, nT = 0; for (const q of parts) { nP += q.X.length; nT += q.T.length; } const X = new Float32Array(nP), Tt = new Uint32Array(nT); let oP = 0, oT = 0;
         for (const q of parts) { X.set(q.X, oP); for (let t = 0; t < q.T.length; t++) Tt[oT + t] = q.T[t] + oP / 3; oP += q.X.length; oT += q.T.length; } sup = clothField(F, X, Tt, u, true); surfs = [{ X, T: Tt }]; }
       else { sup = heightField(F, [], u); surfs = inp.body.T ? [{ X: inp.body.P, T: inp.body.T }] : null; }
-      const r = fitStrap(from, inp.T, { sup, surfs, u }); P = r.P; method = "strap: taut over the crests";
-      const m0 = measure(inp.P); if (BRK !== "nokeep") { const why = worse(measure(P), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
+      const r = fitStrap(from, inp.T, { sup, surfs, u, noWiden: o.noWiden }); P = r.P; method = "strap: taut over the crests"; if (r.rep.widened) { widenedRep = r.rep.widened; widenedSrc = r.W; }
+      // (judged against the strap as drawn at its full width when it was widened)
+      const m0 = measure(r.W || inp.P, r.W); if (BRK !== "nokeep") { const why = worse(measure(P, r.W), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
     else {
@@ -770,8 +790,8 @@
         if (why.length) { fellBack = "smooth seat: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; why = worse(measure(P), m0, cap);
           if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } }
     }
-    const report = inp.T && !inp.noMeasure ? measure(P) : null;
-    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; }
+    const report = inp.T && !inp.noMeasure ? measure(P, method !== "as drawn" ? widenedSrc : null) : null;
+    if (report) { delete report.showCells; report.method = method; report.kind = inp.kind; if (fellBack) report.fellBack = fellBack; if (widenedRep && method !== "as drawn") report.widened = widenedRep; }
     return { P, report, method, fellBack };
   }
 
@@ -901,7 +921,68 @@
     return out;
   }
 
+  // a strap with a pad (Joel 2 Dec: Tobb's shoulder pad fused into his strap in MeshShears, one piece): along the piece from
+  // one end, 1 cm steps of its area; steps over 2.2 times the median step are the pad (at least 3 in a row, at least 15% of
+  // its area, and the band at least 40% of the steps). Returns null, or { band: [face ids], pad: [face ids] }. The band is
+  // fitted as a strap and the pad as a pelt over it (fitBatch); break nopad: the whole piece fitted as one strap (it falls back
+  // to as drawn: the pad drags the strap's line)
+  function strapPad(P, T, u) {
+    if (BRK === "nopad" || !T || T.length < 300) return null;
+    const n = P.length / 3, rep = pieceParts(P, T, 0.0001 * u).rep, adj = new Map(), add = (a, b) => { if (a === b) return; (adj.get(a) || adj.set(a, new Set()).get(a)).add(b); };
+    for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = rep[T[t + e]], b = rep[T[t + (e + 1) % 3]]; add(a, b); add(b, a); }
+    const d3 = (a, b) => Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]);
+    const dij = src => { const D = new Float64Array(n).fill(Infinity); D[src] = 0; const hp = [[0, src]];
+      const push = x => { hp.push(x); let i = hp.length - 1; while (i) { const q = (i - 1) >> 1; if (hp[q][0] <= hp[i][0]) break; [hp[q], hp[i]] = [hp[i], hp[q]]; i = q; } };
+      const pop = () => { const top = hp[0], last = hp.pop(); if (hp.length) { hp[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hp.length && hp[l][0] < hp[m][0]) m = l; if (r < hp.length && hp[r][0] < hp[m][0]) m = r; if (m === i) break; [hp[m], hp[i]] = [hp[i], hp[m]]; i = m; } } return top; };
+      while (hp.length) { const [d, a] = pop(); if (d > D[a]) continue; for (const b of adj.get(a) || []) { const nd = d + d3(a, b); if (nd < D[b]) { D[b] = nd; push([nd, b]); } } } return D; };
+    const far = D => { let b = -1, m = -1; for (let i = 0; i < n; i++) if (rep[i] === i && isFinite(D[i]) && D[i] > m) { m = D[i]; b = i; } return b; };
+    const D = dij(far(dij(rep[T[0]]))), hs = 0.01 * u, nF = T.length / 3, fb = new Int32Array(nF).fill(-1); let nb = 0;
+    for (let f = 0; f < nF; f++) { const d = D[rep[T[f * 3]]]; if (!isFinite(d)) return null; fb[f] = Math.floor(d / hs); nb = Math.max(nb, fb[f] + 1); }
+    if (nb < 10) return null;
+    const A = new Float64Array(nb); for (let f = 0; f < nF; f++) { const a = T[f * 3] * 3, b = T[f * 3 + 1] * 3, c = T[f * 3 + 2] * 3, e1 = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], e2 = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]];
+      A[fb[f]] += 0.5 * Math.hypot(e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]); }
+    const med = Array.from(A).sort((a, b) => a - b)[Math.floor(nb / 2)], wide = Array.from(A, v => v > 2.2 * med);
+    // (runs shorter than 3 steps are not a pad: a buckle, a fold)
+    for (let k = 0; k < nb;) { if (!wide[k]) { k++; continue; } let j = k; while (j < nb && wide[j]) j++; if (j - k < 3) for (let q = k; q < j; q++) wide[q] = false; k = j; }
+    // (the pad grown by 5 cm along the piece each way: the band's ragged end where it goes under the pad edge rides with the pad)
+    const padS = wide.map((w, k) => { for (let d = -5; d <= 5; d++) if (wide[k + d]) return true; return false; });
+    let band = [], pad = []; for (let f = 0; f < nF; f++) (padS[fb[f]] ? pad : band).push(f);
+    let aW = 0, aAll = 0; for (let k = 0; k < nb; k++) { aAll += A[k]; if (wide[k]) aW += A[k]; }
+    if (aW < 0.15 * aAll || wide.filter(x => !x).length < 0.4 * nb) return null;
+    // (the band in its parts either side of the pad, each a strap of its own (joined again where they face each other);
+    // crumbs under 5% of the band go with the pad)
+    const par = new Int32Array(n).map((_, i) => i), fd = a => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+    for (const f of band) { const a = fd(rep[T[f * 3]]); for (let c = 1; c < 3; c++) { const b = fd(rep[T[f * 3 + c]]); if (a !== b) par[b] = a; } }
+    const G = new Map(); for (const f of band) { const r = fd(rep[T[f * 3]]); (G.get(r) || G.set(r, []).get(r)).push(f); }
+    const bands = []; for (const F of G.values()) { if (F.length >= 0.05 * band.length) bands.push(F); else pad = pad.concat(F); }
+    return { band: bands.flat(), bands, pad };
+  }
+  // a sub-piece of the faces F: its points (renumbered) and the map back
+  function subPiece(P, T, F) { const map = new Map(), back = [], Ts = new Uint32Array(F.length * 3);
+    F.forEach((f, j) => { for (let c = 0; c < 3; c++) { const v = T[f * 3 + c]; let w = map.get(v); if (w === undefined) { w = back.length; map.set(v, w); back.push(v); } Ts[j * 3 + c] = w; } });
+    const Ps = new Float32Array(back.length * 3); back.forEach((v, i) => { Ps[i * 3] = P[v * 3]; Ps[i * 3 + 1] = P[v * 3 + 1]; Ps[i * 3 + 2] = P[v * 3 + 2]; }); return { P: Ps, T: Ts, back }; }
   function fitBatch(items, ctx, say) {
+    // (a strap with a pad is fitted as its band, a strap, with the pad riding it, and put back together as one piece)
+    if (!ctx.noPadSplit) { const sp = items.map(q => q.kind === "strap" && !q.fixed && q.T ? strapPad(q.P, q.T, ctx.u || 1) : null);
+      if (sp.some(Boolean)) { const sub = [], back = [];
+        items.forEach((q, k) => { if (!sp[k]) { back.push({ k, idx: sub.length }); sub.push(q); return; }
+          const bs = sp[k].bands.map(F => subPiece(q.P, q.T, F)), pd = subPiece(q.P, q.T, sp[k].pad);
+          back.push({ k, bands: bs.map((_, j) => sub.length + j), pad: sub.length + bs.length, bs, pd });
+          bs.forEach((b, j) => sub.push({ kind: "strap", P: b.P, T: b.T, name: (q.name || "strap") + " band " + (j + 1) })); sub.push({ kind: "pelt", P: pd.P, T: pd.T, name: (q.name || "strap") + " pad" }); });
+        let r = fitBatch(sub, Object.assign({}, ctx, { noPadSplit: true }), say);
+        // (a band part that cannot be fitted as a strap rides whole instead of staying where it was drawn, under the new garment;
+        // break padride: left as drawn)
+        const failed = back.filter(e => e.bands).flatMap(e => e.bands).filter(j => r.reports[j] && r.reports[j].method === "as drawn");
+        if (failed.length && BRK !== "padride") { for (const j of failed) sub[j] = Object.assign({}, sub[j], { kind: "gear", rigid: true }); r = fitBatch(sub, Object.assign({}, ctx, { noPadSplit: true }), say); }
+        const out = { P: new Array(items.length), reports: new Array(items.length) };
+        for (const e of back) { if (e.idx !== undefined) { out.P[e.k] = r.P[e.idx]; out.reports[e.k] = r.reports[e.idx]; continue; }
+          const Q = new Float32Array(items[e.k].P);
+          // (the pad first, then the band over it: a point on both takes the band's place)
+          for (const [part, sp2] of [[e.pd, e.pad]].concat(e.bs.map((b, j) => [b, e.bands[j]]))) part.back.forEach((v, i) => { for (let c2 = 0; c2 < 3; c2++) Q[v * 3 + c2] = r.P[sp2][i * 3 + c2]; });
+          const rbs = e.bands.map(j => r.reports[j] || {}), rp = r.reports[e.pad] || {}, rb = rbs[0];
+          out.P[e.k] = Q; out.reports[e.k] = Object.assign({}, rb, { method: "strap with a pad: " + rbs.map(x => x.method || "?").join(", ") + "; pad " + String(rp.method || "?").replace(/ \(.*$/, ""), kind: "strap",
+            joined: rbs.some(x => x.joined) ? "its own parts" : undefined, pad: { bands: e.bs.map(b => b.T.length / 3), pad: e.pd.T.length / 3, method: rp.method } }); }
+        return out; } }
     const u = ctx.u || 1, c = ctx.cloth || {}, out = { P: new Array(items.length), reports: new Array(items.length) }, rank = { footwear: 0, belt: 1, strap: 2, pelt: 3, soft: 3, none: 5, gear: 9 };
     const order = items.map((q, k) => k).sort((a, b) => (rank[items[a].kind] || 4) - (rank[items[b].kind] || 4) || a - b), done = [];
     // (a strap or pelt lies on the soft pieces fitted before it as well: a second strap over the first, the pelt over the strap)
@@ -937,7 +1018,7 @@
       (k, n) => say("Fitting piece " + (k + 1) + " of " + n, (k + 0.5) / n));
   }
 
-  const api = { fitStrap, strapEnds, joinStraps, rayHeights, legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
+  const api = { fitStrap, strapPad, strapEnds, joinStraps, rayHeights, legMarks, fitFootwear, skinNear, KINDS, KIND_TEXT, kindByName, garmentByName, pieceParts, guessKind, measureWorn, bestRigid, wallPairs, cellsOf, fitWorn, fitPieces, fitRing, fitBatch, rideRigid, fitRigid, seatSoft, heightField, clothField, rigidSeat };
   api.source = "(" + fitCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.FitCore = api;
 })(typeof self !== "undefined" ? self : this);
