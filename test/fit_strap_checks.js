@@ -1,5 +1,5 @@
 // Straps (fitting plan step 9): node test/fit_strap_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: notaut nosag strapclear oldstrap layerorder)
+//   (BREAK=<name> makes one feature wrong on purpose: notaut nosag strapclear oldstrap layerorder nojoin)
 // Joel 1 Dec: "straps like shoulder straps need too look like they experience gravity, but also not follow the exact
 // topograpphy of the tunic/garment". A strap is pulled taut over the crests of the folds under it, sags a little between
 // the crests it rests on, keeps its own width and thickness, and never sinks into the cloth.
@@ -74,6 +74,19 @@ for (const kind of ["man", "child"]) {
   for (let i = 0; i < out.P[1].length; i += 3) { const Q = out.P[1]; B.F.sample(Q[i], Q[i + 1], Q[i + 2], bn); const h = RH(Q[i], Q[i + 1], Q[i + 2], [bn[1], bn[2], bn[3]]); if (h === null) continue; over++; mn = Math.min(mn, h); if (h < -0.0005 * u) under++; }
   ok("layer order: a pelt fitted with the strap lies on it, no pelt point under or in the strap (break layerorder: through it)", over > 20 && under === 0,
     over + " pelt points over the strap, " + under + " under or in it, lowest " + mm(1000 * mn / u) + "; pelt " + ((out.reports[1] || {}).method || "?")); }
+
+// strap halves: two flat 3 cm strips end to end with a gap, as a strap cut in two pieces is (Tobb's front half stops 37 mm
+// short of his back half); within 6 cm and facing each other they are drawn together; 10 cm apart, or ends turned away, they are not
+{ const strip = (x0, x1, z) => { const P = [], T = [], N = 30; for (let i = 0; i <= N; i++) { const x = x0 + (x1 - x0) * i / N; P.push(x, 1, z - 0.015, x, 1, z + 0.015); }
+    for (let i = 0; i < N; i++) { const a = 2 * i; T.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } return { P: new Float32Array(P), T: new Uint32Array(T) }; };
+  const tips = (Ps, Ts) => { const e0 = K.strapEnds(Ps[0], Ts[0], 1), e1 = K.strapEnds(Ps[1], Ts[1], 1); let m = Infinity; for (const a of e0) for (const b of e1) m = Math.min(m, Math.hypot(a.tip[0] - b.tip[0], a.tip[1] - b.tip[1], a.tip[2] - b.tip[2])); return m; };
+  const run = (gap, flip) => { const A = strip(-0.3, 0, 0), B = flip ? strip(gap + 0.3, gap + 0.6, 0) : strip(gap, gap + 0.3, 0), items = [{ kind: "strap", T: A.T, name: "front" }, { kind: "strap", T: B.T, name: "back" }], P = [A.P, B.P];
+    const before = tips(P, [A.T, B.T]), j = K.joinStraps(items, P, [true, true], 1, null); return { before, after: tips(P, [A.T, B.T]), j: j.length }; };
+  const r37 = run(0.037), r100 = run(0.1), rFar = run(0.037, true);
+  ok("strap halves: two strap pieces whose ends face each other 37 mm apart are drawn together till they meet (break nojoin: left apart)", r37.j === 1 && r37.after < 0.003,
+    "gap " + mm(1000 * r37.before) + " -> " + mm(1000 * r37.after));
+  ok("strap halves: pieces 10 cm apart, or with their near ends turned away, are left as they are", r100.j === 0 && Math.abs(r100.after - r100.before) < 1e-6 && rFar.j === 0,
+    "10 cm: " + (r100.j ? "joined" : "left") + "; turned away: " + (rFar.j ? "joined" : "left")); }
 
 const secs = (Date.now() - t0) / 1000;
 ok("time: the strap checks run in 30 s or less", secs <= 30, secs.toFixed(1) + " s");

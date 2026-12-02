@@ -4,6 +4,7 @@
 //   keepfit (a piece that cannot fit the new shape jumps back to where it was drawn)
 //   beltbumps (a braided belt's bumpy inside read as it is: Tobb's belt stretched 32% and stayed as drawn)
 //   fitunder (the fitted belt stays under the made tunic in the layer order: the cloth is pushed out over it and hides it)
+//   nojoin (Tobb's two strap halves are fitted each on its own and stop 4 cm apart behind his shoulder)
 // Joel 1 Dec: "The fittings should be planned around fitting the made clothes not the cut clothes" and "What happens when i
 // make a made garment tighter? Di i then have to manually adjust edgy accessory?". The test model (Tobb) with his cut tunic and
 // underwear hidden, a tunic made by Clothe on him, Fit all accessories (the belt shows over the tunic); then the tunic tightened at the belt for 0.6 s: once it
@@ -17,6 +18,7 @@ const BREAKS = {
   keepfit: ["app.js", "&& q.fit.method !== \"as drawn\" && !S.noKeepFit)", "&& false)"],
   beltbumps: ["fit_core.js", "if (BRK !== \"beltbumps\") { let rm0", "if (false) { let rm0"],
   fitunder: ["app.js", "if (S.noFitOver || !gp) return;", "return;"],
+  nojoin: ["fit_core.js", "if (BRK === \"nojoin\") return [];", "return [];"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 
@@ -47,6 +49,16 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("made tunic: Tobb's braided belt goes round it as a ring and his straps lie on it (break beltbumps: the belt stays as drawn)",
     f1.Belt && f1.Belt.m === "ring fit" && f1.Belt.inside === 0 && ["Strap_1", "Strap_2"].every(n => f1[n] && f1[n].m === "strap: taut over the crests"),
     Object.entries(f1).map(([n, r]) => n + ": " + r.m + (r.st !== undefined ? " " + (100 * r.st).toFixed(0) + "%" : "")).join(", "));
+
+  // 1a. Tobb's strap comes in two pieces (front over the shoulder, back): their ends meet behind the shoulder (Joel 1 Dec, his
+  // pins: "strap dooesnt connect"; drawn 4 cm apart under the pelt)
+  const sj = await pg.evaluate(() => { const S = window.__clothpin, w = n => { const q = S.pieces.find(p => p.name === n); q.mesh.updateMatrixWorld(); const P = q.mesh.geometry.attributes.position.array, v = new THREE.Vector3(), W = new Float32Array(P.length);
+      for (let i = 0; i < P.length; i += 3) { v.fromArray(P, i).applyMatrix4(q.mesh.matrixWorld); W[i] = v.x; W[i + 1] = v.y; W[i + 2] = v.z; } return { W, T: q.mesh.geometry.index.array, rep: q.fit && q.fit.report }; };
+    const a = w("Strap_1"), b = w("Strap_2"), ea = FitCore.strapEnds(a.W, a.T, S.unit), eb = FitCore.strapEnds(b.W, b.T, S.unit); let m = Infinity, g = 0; for (const x of ea) for (const y of eb) { const d = Math.hypot(x.tip[0] - y.tip[0], x.tip[1] - y.tip[1], x.tip[2] - y.tip[2]); if (d < m) { m = d; g = (y.tip[0] - x.tip[0]) * x.t[0] + (y.tip[1] - x.tip[1]) * x.t[1] + (y.tip[2] - x.tip[2]) * x.t[2]; } }
+    // (gap: how far the back piece's end is out beyond the front piece's end along the strap; below 0 they lie over each other)
+    return { tips: 1000 * m / S.unit, gap: 1000 * g / S.unit, joined: a.rep && a.rep.joined }; });
+  check("strap halves: Tobb's front and back strap pieces meet behind his shoulder (no gap along the strap, ends within 12 mm; break nojoin: a 40 mm gap)", sj.gap <= 1 && sj.tips <= 12 && !!sj.joined,
+    "gap along the strap " + sj.gap.toFixed(1) + " mm (below 0: lying over each other), ends " + sj.tips.toFixed(1) + " mm apart; joined to " + (sj.joined || "nothing"));
 
   // 1b. the belt is worn over the made tunic and shows (it sat under it in the layer order and the cloth hid it), after the
   // tunic has been let move again
