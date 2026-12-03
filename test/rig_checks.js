@@ -26,6 +26,8 @@ const BREAKS = {
   rigfacing: ["rig_core.js", "if (s < 0) fwd.negate();", ""],
   // the pose assumes a T rest pose instead of measuring where each bone points now
   rigrestpose: ["rig_core.js", "q.setFromUnitVectors(cur, want);", "q.setFromUnitVectors(F.side.clone().multiplyScalar(outSign), want);"],
+  // Export facing +X does nothing: the figure goes out facing the standard way
+  nofacex: ["app.js", "const R = exact && S.exportFaceX ?", "const R = false ?"],
   // a click takes the bone farthest from it, not the nearest
   rigclick: ["rig_core.js", "if (e < d) { d = e; k = i; }", "if (e > d || d === Infinity) { d = e; k = i; }"],
   // the clicked joints are not kept with the work
@@ -244,6 +246,17 @@ function buildFigure(THREE, opt) {
   const gb = await pg.evaluate(() => { const A = window.__clothpinApi, S = window.__clothpin, sl = S.pieces.find(p => p.name === "sleeve"); const was = sl.role; sl.role = "solid";
     const rg = A.riggedGroup(true, null, true); sl.role = was; let bones = 0; if (rg) rg.group.traverse(o => { if (o.isSkinnedMesh && o.name === "sleeve") { const I = o.geometry.attributes.skinIndex, W = o.geometry.attributes.skinWeight, set = new Set(); for (let i = 0; i < I.count; i++) for (let c = 0; c < 4; c++) if (W.array[i * 4 + c] > 0.01) set.add(I.array[i * 4 + c]); bones = set.size; } });
     return { guess: sl.guess, bones }; });
+  // Export facing +X: every bone and point turned a quarter round the up axis (forward +Z goes to +X), the skin still at rest
+  const fx = await pg.evaluate(() => { const A = window.__clothpinApi, S = window.__clothpin;
+    const a = A.riggedGroup(true, null, true); S.exportFaceX = true; const b = A.riggedGroup(true, null, true); S.exportFaceX = false;
+    const R = new THREE.Matrix4().makeRotationY(Math.PI / 2); let bone = 0, pt = 0, rest = 0;
+    a.heads.forEach((h, i) => { bone = Math.max(bone, h.clone().applyMatrix4(R).distanceTo(b.heads[i])); });
+    a.parts.forEach((q, k) => { const P = q.rest, Q = b.parts[k].rest; for (let i = 0; i < P.length; i += 3) pt = Math.max(pt, new THREE.Vector3(P[i], P[i + 1], P[i + 2]).applyMatrix4(R).distanceTo(new THREE.Vector3(Q[i], Q[i + 1], Q[i + 2]))); });
+    b.group.updateMatrixWorld(true); b.skeleton.update();
+    for (const q of b.parts) { const m = q.mesh, P = m.geometry.attributes.position, v = new THREE.Vector3(); for (let i = 0; i < P.count; i += 7) { v.fromBufferAttribute(P, i); const w = v.clone(); m.boneTransform(i, w); rest = Math.max(rest, w.distanceTo(v)); } }
+    return { bone, pt, rest, moved: a.heads.reduce((s, h, i) => Math.max(s, h.distanceTo(b.heads[i])), 0) }; });
+  check("nofacex: Export facing +X turns every bone and point a quarter round the up axis (forward to +X, within 0.1 mm) and the skin still sits at rest on the turned bones (within 0.1 mm)",
+    fx.moved > 0.01 && fx.bone <= 1e-4 && fx.pt <= 1e-4 && fx.rest <= 1e-4, "bones moved up to " + (fx.moved * 1000).toFixed(0) + " mm; off the turn: bones " + (fx.bone * 1000).toFixed(3) + " mm, points " + (fx.pt * 1000).toFixed(3) + " mm; skin at rest " + (fx.rest * 1000).toFixed(3) + " mm");
   check("garmentbend: a garment left on Solid still bends with the body when exported (only real solids go stiff on one bone)", gb.guess === "cloth" && gb.bones > 1, JSON.stringify(gb));
   check("rigcopy: with the elbow bent 45 degrees the sleeve goes with the arm (95% of its points within 2 cm of their place round the arm, none past 6 cm)", ex.follow95 <= 0.02 && ex.followMax <= 0.06, ex.follow95 !== undefined ? "95%: " + (ex.follow95 * 100).toFixed(2) + " cm, worst " + (ex.followMax * 100).toFixed(2) + " cm" : "");
 

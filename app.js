@@ -3327,8 +3327,13 @@
   // its own; every other piece gets the body's weights copied on (a Solid piece all on one bone). only: one piece.
   function riggedGroup(includeBody, only, exact) {
     const body = rigBody(); if (!body) return null;
-    const g = new THREE.Group(); body.mesh.updateMatrixWorld(); const M = body.mesh.matrixWorld, sk = body.rig.skel;
+    const g = new THREE.Group(); body.mesh.updateMatrixWorld(); let M = body.mesh.matrixWorld; const sk = body.rig.skel;
     const bones = sk.bones.map(b => { const o = new THREE.Bone(); o.name = b.name; return o; });
+    // (Face +X: the export turned a quarter round the up axis so the figure faces +X, as clips made facing +X expect: the
+    // game's clips played on Tobb turned him 90 degrees in Unreal, 2 Dec; the file's points and bones turn together)
+    // (break nofacex: the switch does nothing)
+    const R = exact && S.exportFaceX ? new THREE.Matrix4().makeRotationY(Math.PI / 2) : null;
+    if (R) M = R.clone().multiply(M);
     const W = sk.bones.map(b => new THREE.Matrix4().fromArray(b.world).premultiply(M));
     // bones go out at scale 1 (metres, as glTF expects): a scaled bone (the game skeleton's 0.01, made in centimetres)
     // makes Blender and Unreal show the body a hundred times too big at rest and shrink it back when posed
@@ -3344,7 +3349,7 @@
       if (p === body && !includeBody) continue;
       if (only && p !== only && p !== body) continue;
       p.mesh.updateMatrixWorld();
-      const geo = p.mesh.geometry.clone(); geo.applyMatrix4(p.mesh.matrixWorld); geo.computeVertexNormals();
+      const geo = p.mesh.geometry.clone(); geo.applyMatrix4(p.mesh.matrixWorld); if (R) geo.applyMatrix4(R); geo.computeVertexNormals();
       const G = geo.attributes.position.array, n = G.length / 3; let wt = null, how = "copied";
       if (p === body) { wt = { idx: body.rig.idx, w: body.rig.w, k: body.rig.k || 4 }; how = "own"; }
       else if (p.rig && p.rig.skel !== sk && (p.rig.k || 4) === 4 && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
@@ -3392,6 +3397,7 @@
   document.querySelectorAll("#poseList button").forEach(b => b.addEventListener("click", () => showPose(b.dataset.pose)));
   $("jointsGo").addEventListener("click", startJointClicks);
   $("exportRig").addEventListener("change", e => { S.exportRig = e.target.checked; });
+  $("exportFaceX").addEventListener("change", e => { S.exportFaceX = e.target.checked; });
   function closePose() {
     if (!poseView) return;
     scene.remove(poseView.group); poseView = null; root.visible = true; poseDots.visible = false;

@@ -64,7 +64,7 @@ Export gives you `dressed.glb`, or one file per piece, with every piece's points
 onto every garment (smoothed where bones meet) and each solid piece on the one bone it sits on, so a posing tool opens
 it ready to move. The **pose check** shows the dressed figure in an A pose, T pose, arms up, a crouch or a stride, with
 any cloth pushed into the body marked in red. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
-3ds Max skeletons by their bone names; for any other, click its twelve joints once.
+3ds Max skeletons by their bone names; for any other, click its twelve joints once. Clips made facing +X (as in Unreal with X forward) play one to one with **Export facing +X** on (Display card); off, the file keeps the standard glTF facing.
 
 **The game skeleton and New body:** a body on MakeHuman's points (a MakeHuman or MPFB body) gets a full game skeleton
 fitted to it the moment it opens: 121 bones (54 to animate, plus twist and helper bones that keep shoulders, elbows and
@@ -131,7 +131,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 8 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
-| Bones, weights and pose check | `node test/rig_checks.js` | 34 pass; 18 breaks each fail |
+| Bones, weights and pose check | `node test/rig_checks.js` | 35 pass; 19 breaks each fail |
 | New body and the game skeleton | `node test/body_checks.js` | 15 pass; 7 breaks each fail |
 | Twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 4 pass; 3 breaks each fail |
 
