@@ -7,6 +7,7 @@
 | fflate | `vendor/fflate.min.js` | MIT (Arjun Barrett) |
 | coi-serviceworker | `coi-serviceworker.js` | MIT, see `coi-serviceworker_LICENSE.txt` |
 | MakeHuman base mesh and macro targets (from MPFB2), packed | `body_shapes.js` | CC0 (MakeHuman team) |
+| Finger knuckle places (eight numbers: where the knuckle sits between wrist and fingertip, the median of 50 people), measured from ContactPose's recorded hands | `body_core.js` (`KNUCKLE`) | ContactPose data MIT (Brahmbhatt, Tang, Twigg, Kemp, Hays, ECCV 2020); only the numbers are kept |
 | Page styling | `style.css` | Shared with MeshShears (MIT) |
 
 The cloth engine (`drape_core.js`) and the page (`app.js`) were written for this tool. They take ideas from published work on position-based cloth (Müller and others), and they copy no code.

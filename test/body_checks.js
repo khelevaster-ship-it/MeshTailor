@@ -15,6 +15,18 @@ const BREAKS = {
   skelfit: ["body_core.js", "return h.clone().addScaledVector(m, 1 / sw);", "return h.clone();"],
   // the skeleton is not put into a MakeHuman body by itself
   autoskel: ["app.js", "if (S.noAutoSkeleton || !window.BodyCore || !window.MeshTailorSkeleton) return;", "return;"],
+  // the finger knuckles are left where the game skeleton had them (about 2 cm out toward the fingertips)
+  knuckles: ["body_core.js", "if (pin.noKnuckles) return { bones: out, idx, w, moved };", "return { bones: out, idx, w, moved };"],
+  // the finger joints are left along the back of the fingers (or outside them), not sunk into them
+  fingerdepth: ["body_core.js", "if (palm && !pin.noFingerDepth) {", "if (false) {"],
+  // the knuckles are moved but the skin round them is not evened out
+  knucklesmooth: ["body_core.js", "      if (any && T) {", "      if (false) {"],
+  // the knuckles are moved but the weights at the next two finger joints still change about 1 cm early
+  fingerjoints: ["body_core.js", "      for (const d of done) {\n        const r = Math.max(1e-4, 0.32 * d.C.distanceTo(d.B));", "      for (const d of []) {\n        const r = Math.max(1e-4, 0.32 * d.C.distanceTo(d.B));"],
+  // a body that comes with the game skeleton (Tobb's, an earlier export) keeps its old knuckles
+  rigknuckles: ["app.js", "if (S.noKnuckleFix || !window.BodyCore || !r || r.knuckles ||", "if (true ||"],
+  // tools/fix_knuckles.js moves the knuckle bones in a file but leaves their inverse bind matrices as they were
+  fixfile: ["tools/fix_knuckles.js", "for (let c = 0; c < 16; c++) set(s2.inverseBindMatrices, j2, c, ib[c]); });", "});"],
   // the export keeps only four of the eight weights a point
   // the bones go out with the game skeleton's 0.01 scale (Blender shows the body 100 times too big at rest)
   bonescale: ["app.js", "if (!S.keepBoneScale) for (const m of W)", "if (false) for (const m of W)"],
@@ -51,8 +63,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("mhpoints: a body on MakeHuman's points is known, and one with 13,380 points but other triangles is not", BC.onMakeHumanPoints(13380, nb.T) && !BC.onMakeHumanPoints(13380, shuffled) && !BC.onMakeHumanPoints(13379, nb.T));
   // the skeleton fitted to its own body gives itself back; to a body stretched by a known amount, the joints move with it
   const K = BC.loadSkeleton(), heads = K.bones.map(b => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)));
-  { const f = BC.fitSkeleton(K.P); let worst = 0; f.bones.forEach((b, i) => { worst = Math.max(worst, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)).distanceTo(heads[i])); });
-    check("skelfit: on the body it was made on, the skeleton comes back where it was (within 0.5 mm)", worst < 5e-4, (worst * 1000).toFixed(3) + " mm"); }
+  { const f = BC.fitSkeleton(K.P); let worst = 0; f.bones.forEach((b, i) => { if (/^(index|middle|ring|pinky)_0[123]_/.test(b.name)) return; worst = Math.max(worst, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)).distanceTo(heads[i])); });
+    check("skelfit: on the body it was made on, the skeleton comes back where it was (within 0.5 mm; the four fingers' joints are moved on purpose, see knuckles and fingerdepth)", worst < 5e-4, (worst * 1000).toFixed(3) + " mm"); }
   { // legs 20% longer below the hips, arms 15% longer out from the shoulders, the whole turned 90 degrees and moved
     const hipY = heads[K.bones.findIndex(b => b.name === "pelvis")].y, shX = Math.abs(heads[K.bones.findIndex(b => b.name === "upperarm_l")].x);
     const warp = v => { const o = v.clone(); if (o.y < hipY) o.y = hipY - (hipY - o.y) * 1.2; if (Math.abs(o.x) > shX) o.x = Math.sign(o.x) * (shX + (Math.abs(o.x) - shX) * 1.15); o.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2); o.x += 0.4; return o; };
@@ -66,6 +78,96 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     check("skelfit: on a body with longer legs and arms, turned and moved, every main joint lands within 1.5 cm of where it should, and the forearm bone points down the forearm", worst < 0.015 && along > 0.995, "worst " + (worst * 100).toFixed(2) + " cm (" + who + "), forearm aim " + along.toFixed(4)); }
   { const f = BC.fitSkeleton(nb.P), r = RC.mapBones(f.bones.map(b => ({ name: b.name, parent: b.parent })));
     check("game skeleton: its limbs are read by name for the pose check", r.ok, r.missing.join(",")); }
+
+  /* ---------- the finger knuckles (BodyCore.fixKnuckles, in fitSkeleton) ---------- */
+  // ContactPose (50 people's measured hands): where the knuckle sits along wrist -> joints -> fingertip, 5th to 95th
+  // percentile of the people (median in body_core.js KNUCKLE)
+  const KN_RANGE = { index: [0.477, 0.531], middle: [0.444, 0.495], ring: [0.445, 0.516], pinky: [0.496, 0.591] };
+  const pos = (bones, n) => { const W = bones.find(b => b.name === n).world; return new THREE.Vector3(W[12], W[13], W[14]); };
+  const tipOf = (f, n) => { const c = f.bones.findIndex(b => b.name === n), C = pos(f.bones, n); let best = null, far = -1;
+    for (let i = 0; i < f.idx.length / f.k; i++) { let x = 0; for (let j = 0; j < f.k; j++) if (f.idx[i * f.k + j] === c) x += f.w[i * f.k + j]; if (x < 0.5) continue; const p = new THREE.Vector3(f.P[i * 3], f.P[i * 3 + 1], f.P[i * 3 + 2]), d = p.distanceToSquared(C); if (d > far) { far = d; best = p; } } return best; };
+  // each finger on each hand: the knuckle's share of the way from the wrist to the tip, and its first bone over its second
+  const knuckleNumbers = f => { const out = [];
+    for (const s of ["l", "r"]) for (const g of ["index", "middle", "ring", "pinky"]) { const H = pos(f.bones, "hand_" + s), A = pos(f.bones, g + "_01_" + s), B = pos(f.bones, g + "_02_" + s), C = pos(f.bones, g + "_03_" + s), T = tipOf(f, g + "_03_" + s);
+      const L = A.distanceTo(H) + B.distanceTo(A) + C.distanceTo(B) + T.distanceTo(C); out.push({ g, s, at: A.distanceTo(H) / L, ratio: B.distanceTo(A) / C.distanceTo(B) }); } return out; };
+  const bodies = [["the body it was made on", K.P], ["a man", BC.makeBody({ gender: 1, age: 0.5 }).P], ["a woman", BC.makeBody({ gender: 0, age: 0.5, weight: 0.3 }).P], ["a child", BC.makeBody(BC.randomValues("child", 7)).P], ["an elder", BC.makeBody(BC.randomValues("elder", 3)).P]];
+  { const bad = [], seen = []; for (const [label, P] of bodies) { const f = Object.assign(BC.fitSkeleton(P), { P }); for (const r of knuckleNumbers(f)) { const [lo, hi] = KN_RANGE[r.g]; if (!(r.at >= lo && r.at <= hi && r.ratio >= 1.4)) bad.push(label + " " + r.g + "_" + r.s + " " + r.at.toFixed(3) + " x" + r.ratio.toFixed(2)); }
+      const ix = knuckleNumbers(f).find(r => r.g === "index" && r.s === "l"); seen.push(label + " index " + ix.at.toFixed(3) + ", first bone x" + ix.ratio.toFixed(2)); }
+    check("knuckles: on a man, a woman, a child, an elder and the skeleton's own body, every finger's knuckle sits where measured hands have it (ContactPose, 5th to 95th percentile of the way from wrist to fingertip) and its first bone is at least 1.4 times its second", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // each finger joint's place across its finger: where the line through it toward the pad meets the skin, measured
+  // from the back skin toward the pad (the palm's side read from the wrist and the index and little
+  // fingertips, toward the resting curl); the joint's share of the way in
+  const depthOf = (f, g, s, k) => { const nm3 = ["hand_" + s, g + "_01_" + s, g + "_02_" + s, g + "_03_" + s], H = pos(f.bones, nm3[0]), J = pos(f.bones, nm3[k]), prev = pos(f.bones, nm3[k - 1]);
+    const ti = tipOf(f, "index_03_" + s), tp = tipOf(f, "pinky_03_" + s), palm = new THREE.Vector3().crossVectors(ti.sub(H), tp.sub(H)).normalize(); let curl = 0;
+    for (const x of ["index", "middle", "ring", "pinky"]) curl += pos(f.bones, x + "_03_" + s).sub(pos(f.bones, x + "_01_" + s)).dot(palm); if (curl < 0) palm.negate();
+    const back = J.clone().sub(prev).normalize(), u = k < 3 ? pos(f.bones, nm3[k + 1]).sub(J).normalize().add(back).normalize() : back, nn = palm.clone().addScaledVector(u, -palm.dot(u)).normalize(), side = new THREE.Vector3().crossVectors(u, nn);
+    const bj = f.bones.findIndex(b => b.name === nm3[k]), bp = f.bones.findIndex(b => b.name === nm3[k - 1]), size = H.distanceTo(tipOf(f, g + "_03_" + s)) / 0.19, T = K.tri; let lo = Infinity, hi = -Infinity;
+    const sh = i => { let x = 0; for (let j = 0; j < f.k; j++) if (f.idx[i * f.k + j] === bj || f.idx[i * f.k + j] === bp) x += f.w[i * f.k + j]; return x; }, V = i => new THREE.Vector3(f.P[i * 3], f.P[i * 3 + 1], f.P[i * 3 + 2]);
+    // where the line through the joint toward the pad meets the finger's skin (each triangle carried mostly by this bone and the one before)
+    const ray = new THREE.Ray(), hit = new THREE.Vector3();
+    for (let t = 0; t < T.length; t += 3) { if (sh(T[t]) + sh(T[t + 1]) + sh(T[t + 2]) < 1.5) continue; for (const d of [nn, nn.clone().negate()]) { ray.set(J, d); if (ray.intersectTriangle(V(T[t]), V(T[t + 1]), V(T[t + 2]), false, hit)) { const x = hit.sub(J).dot(nn); if (Math.abs(x) < 0.03 * size) { lo = Math.min(lo, x); hi = Math.max(hi, x); } } } }
+    return -lo / (hi - lo); };
+  { const bad = [], seen = []; for (const [label, P] of bodies) { const f = Object.assign(BC.fitSkeleton(P), { P }); let lo = 1, hi = 0;
+      for (const s of ["l", "r"]) for (const g of ["index", "middle", "ring", "pinky"]) for (const k of [1, 2, 3]) { const x = depthOf(f, g, s, k); lo = Math.min(lo, x); hi = Math.max(hi, x); if (!(x >= 0.3 && x <= 0.5)) bad.push(label + " " + g + "_0" + k + "_" + s + " " + (x * 100).toFixed(0) + "%"); }
+      seen.push(label + " " + (lo * 100).toFixed(0) + " to " + (hi * 100).toFixed(0) + "%"); }
+    check("fingerdepth: on all five bodies every finger joint sits inside its finger, 30 to 50% of the way from the back skin to the pad (the game skeleton ran them along the back or up to 6 mm outside it)", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // the weights: where a point's share passes from one bone to the next, measured along the finger near its middle line
+  // (the points' shares averaged in 1 mm steps along the finger, and the place where they pass one half read between steps)
+  const crossing = (f, par, ch, axis) => { const bp = f.bones.findIndex(b => b.name === par), bc = f.bones.findIndex(b => b.name === ch), A = pos(f.bones, ch), u = axis.clone().normalize(), bins = new Map();
+    for (let i = 0; i < f.idx.length / f.k; i++) { let a = 0, c = 0; for (let j = 0; j < f.k; j++) { if (f.idx[i * f.k + j] === bp) a += f.w[i * f.k + j]; if (f.idx[i * f.k + j] === bc) c += f.w[i * f.k + j]; }
+      if (a + c < 0.6) continue; const p = new THREE.Vector3(f.P[i * 3], f.P[i * 3 + 1], f.P[i * 3 + 2]).sub(A), t = p.dot(u); if (Math.abs(t) > 0.04 || p.clone().addScaledVector(u, -t).length() > 0.025) continue;
+      const k = Math.round(t * 1000), e = bins.get(k) || [0, 0, 0]; e[0] += t; e[1] += c / (a + c); e[2]++; bins.set(k, e); }
+    const row = [...bins.values()].map(e => [e[0] / e[2], e[1] / e[2]]).sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i + 1 < row.length; i++) if (row[i][1] < 0.5 && row[i + 1][1] >= 0.5) return row[i][0] + (row[i + 1][0] - row[i][0]) * (0.5 - row[i][1]) / (row[i + 1][1] - row[i][1]);
+    return NaN; };
+  // a bend of the knuckles, the middle joints and the end joints of the four fingers by the given degrees, toward the
+  // palm (the side the resting fingers curl to), skinned on the processor: the worst stretch or squash of a skin edge on
+  // the hand, and the skin triangles turned over against the bone carrying them
+  const bend = (f, deg, s) => { const at = new Map(f.bones.map((b, i) => [b.name, i])), D = f.bones.map(() => new THREE.Matrix4()), H = pos(f.bones, "hand_" + s);
+    let n = new THREE.Vector3().crossVectors(pos(f.bones, "index_01_" + s).sub(H), pos(f.bones, "pinky_01_" + s).sub(H)).normalize(), curl = 0;
+    for (const g of ["index", "middle", "ring", "pinky"]) curl += tipOf(f, g + "_03_" + s).sub(pos(f.bones, g + "_01_" + s)).dot(n); if (curl < 0) n.negate();
+    const rot = (c, ax, a) => new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeRotationAxis(ax, a)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+    for (const g of ["index", "middle", "ring", "pinky"]) { const A = pos(f.bones, g + "_01_" + s), B = pos(f.bones, g + "_02_" + s), C = pos(f.bones, g + "_03_" + s), ax = new THREE.Vector3().crossVectors(B.clone().sub(A), n).normalize(), r = deg.map(x => x * Math.PI / 180);
+      const d1 = rot(A, ax, r[0]), d2 = d1.clone().multiply(rot(B, ax, r[1])), d3 = d2.clone().multiply(rot(C, ax, r[2])); D[at.get(g + "_01_" + s)] = d1; D[at.get(g + "_02_" + s)] = d2; D[at.get(g + "_03_" + s)] = d3; }
+    const Q = RC.skin(f.P, f.idx, f.w, D.map(m => m.elements), f.k), hand = new Set(["hand", "index_01", "middle_01", "ring_01", "pinky_01", "index_02", "middle_02", "ring_02", "pinky_02", "index_03", "middle_03", "ring_03", "pinky_03"].map(x => at.get(x + "_" + s)));
+    const onHand = i => { let x = 0; for (let j = 0; j < f.k; j++) if (hand.has(f.idx[i * f.k + j])) x += f.w[i * f.k + j]; return x > 0.5; }, P = f.P, T = K.tri, V = (X, i) => new THREE.Vector3(X[i * 3], X[i * 3 + 1], X[i * 3 + 2]);
+    let worst = 0, over = 0; for (let t = 0; t < T.length; t += 3) { const a = T[t], b = T[t + 1], c = T[t + 2]; if (!onHand(a) || !onHand(b) || !onHand(c)) continue;
+      for (const [i, j] of [[a, b], [b, c], [a, c]]) { const r = V(Q, i).distanceTo(V(Q, j)) / (V(P, i).distanceTo(V(P, j)) || 1e-9); worst = Math.max(worst, r, 1 / r); }
+      const M = new THREE.Matrix4().set(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0); for (let j = 0; j < f.k; j++) { const x = f.w[a * f.k + j]; if (x) for (let q = 0; q < 16; q++) M.elements[q] += x * D[f.idx[a * f.k + j]].elements[q]; }
+      const ex = V(P, b).applyMatrix4(M).sub(V(P, a).applyMatrix4(M)).cross(V(P, c).applyMatrix4(M).sub(V(P, a).applyMatrix4(M))), got = V(Q, b).sub(V(Q, a)).cross(V(Q, c).sub(V(Q, a)));
+      if (ex.lengthSq() > 0 && got.lengthSq() > 0 && ex.dot(got) < 0) over++; }
+    return { worst, over }; };
+  { const man = bodies[1][1], f = Object.assign(BC.fitSkeleton(man), { P: man }); const bad = [], got = [];
+    for (const s of ["l", "r"]) for (const g of ["index", "middle", "ring", "pinky"]) {
+      const H = pos(f.bones, "hand_" + s), A = pos(f.bones, g + "_01_" + s), B = pos(f.bones, g + "_02_" + s), C = pos(f.bones, g + "_03_" + s);
+      const x = [crossing(f, "hand_" + s, g + "_01_" + s, A.clone().sub(H).normalize().add(B.clone().sub(A).normalize())), crossing(f, g + "_01_" + s, g + "_02_" + s, B.clone().sub(A).normalize().add(C.clone().sub(B).normalize())), crossing(f, g + "_02_" + s, g + "_03_" + s, C.clone().sub(B))];
+      if (!(Math.abs(x[0]) < 0.007 && Math.abs(x[1]) < 0.004 && Math.abs(x[2]) < 0.004)) bad.push(g + "_" + s + " " + x.map(v => (v * 1000).toFixed(1)).join("/") + " mm"); if (s === "l" && g === "index") got.push(x.map(v => (v * 1000).toFixed(1)).join(", ") + " mm"); }
+    check("fingerjoints: on a man, the skin passes from the hand to each finger within 7 mm of the knuckle, and from bone to bone along the finger within 4 mm of the joint (the old skeleton: 17 to 23 mm and 9 to 13 mm before them)", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : "left index: " + got[0]);
+    const k90 = ["l", "r"].map(s => bend(f, [90, 0, 0], s)), fist = ["l", "r"].map(s => bend(f, [90, 100, 70], s)), half = ["l", "r"].map(s => bend(f, [45, 45, 30], s));
+    const b0 = Math.max(...k90.map(r => r.worst)), oF = Math.max(...fist.map(r => r.over)), oH = Math.max(...half.map(r => r.over)), wF = Math.max(...fist.map(r => r.worst));
+    check("knucklesmooth: with the knuckles bent 90 degrees, no skin edge on the hand is stretched or squashed more than 7.5 times (the game skeleton's old knuckles: about 8; the joints moved without evening the skin: see the break)", b0 < 7.5, "worst " + b0.toFixed(2));
+    check("fingerjoints: a full fist (90, 100, 70 degrees) and a half fist (45, 45, 30) turn over far fewer skin triangles on the hand than the game skeleton did (fist about 490, half about 110; with the knuckles moved but the joints not sunk, 373 and 72: now under 150 and under 20), and no skin edge in the fist is squashed more than 12 times (old: about 27)", oF < 150 && oH < 20 && wF < 12, "fist " + oF + " turned over, worst " + wF.toFixed(2) + "; half fist " + oH);
+    const again = BC.fixKnuckles(f.bones, man, f.idx, f.w, f.k, K.tri); let same = true; for (let i = 0; i < f.w.length; i++) if (again.w[i] !== f.w[i] || again.idx[i] !== f.idx[i]) { same = false; break; }
+    check("knuckles: a second run on a skeleton already fixed changes nothing (an earlier export opened again keeps its knuckles)", !again.moved.length && same, again.moved.length + " moved"); }
+
+  // tools/fix_knuckles.js on a file made before the fix (Tobb's body from the game, with the game skeleton of its own)
+  { const FK = require(path.join(tmp, "tools/fix_knuckles.js")), src = fs.readFileSync(path.join(tmp, "test_model/tobb_body.js"), "utf8"), before = Buffer.from(src.match(/= "([^"]+)"/)[1], "base64");
+    const r = FK.fixFile(before), again = FK.fixFile(r.glb);
+    // the body at rest, as a file's bones and inverse bind matrices put it, and the knuckle's share of the way to the tip
+    const rest = buf => { const jl = buf.readUInt32LE(12), J = JSON.parse(buf.slice(20, 20 + jl).toString()), bin = buf.slice(28 + jl), par = new Map(); J.nodes.forEach((n, i) => (n.children || []).forEach(c => par.set(c, i)));
+      const loc = n => n.matrix ? new THREE.Matrix4().fromArray(n.matrix) : new THREE.Matrix4().compose(new THREE.Vector3(...(n.translation || [0, 0, 0])), new THREE.Quaternion(...(n.rotation || [0, 0, 0, 1])), new THREE.Vector3(...(n.scale || [1, 1, 1])));
+      const wor = i => { const m = loc(J.nodes[i]); for (let q = par.get(i); q !== undefined; q = par.get(q)) m.premultiply(loc(J.nodes[q])); return m; };
+      const ni = J.nodes.findIndex(n => n.skin !== undefined), sk = J.skins[J.nodes[ni].skin], at = J.meshes[J.nodes[ni].mesh].primitives[0].attributes;
+      const F = (a, i, c, size) => { const A = J.accessors[a], V = J.bufferViews[A.bufferView], o = (V.byteOffset || 0) + (A.byteOffset || 0), ct = A.componentType;
+        const x = ct === 5126 ? bin.readFloatLE(o + (i * size + c) * 4) : ct === 5123 ? bin.readUInt16LE(o + (i * size + c) * 2) : bin.readUInt8(o + i * size + c); return A.normalized ? x / (ct === 5123 ? 65535 : 255) : x; };
+      const J0 = (i, c) => { const A = J.accessors[at.JOINTS_0], V = J.bufferViews[A.bufferView], o = (V.byteOffset || 0) + (A.byteOffset || 0); return A.componentType === 5121 ? bin.readUInt8(o + i * 4 + c) : bin.readUInt16LE(o + (i * 4 + c) * 2); };
+      const Mx = sk.joints.map((j, b) => wor(j).multiply(new THREE.Matrix4().fromArray(Array.from({ length: 16 }, (_, c) => F(sk.inverseBindMatrices, b, c, 16))))), n = J.accessors[at.POSITION].count, P = new Float32Array(n * 3), v = new THREE.Vector3(), o = new THREE.Vector3();
+      for (let i = 0; i < n; i++) { o.set(0, 0, 0); let sw = 0; for (let c = 0; c < 4; c++) { const x = F(at.WEIGHTS_0, i, c, 4); sw += x; if (x) o.addScaledVector(v.set(F(at.POSITION, i, 0, 3), F(at.POSITION, i, 1, 3), F(at.POSITION, i, 2, 3)).applyMatrix4(Mx[J0(i, c)]), x); } o.multiplyScalar(1 / (sw || 1)); P[i * 3] = o.x; P[i * 3 + 1] = o.y; P[i * 3 + 2] = o.z; }
+      const bones = sk.joints.map(j => ({ name: J.nodes[j].name, world: wor(j).toArray() })), idx = new Uint16Array(n * 4), w = new Float32Array(n * 4); for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) { idx[i * 4 + c] = J0(i, c); w[i * 4 + c] = F(at.WEIGHTS_0, i, c, 4); }
+      const nums = knuckleNumbers({ bones, idx, w, k: 4, P }); return { P, at: nums.find(x => x.g === "index" && x.s === "l").at, all: nums }; };
+    const A = rest(before), B = rest(r.glb); let moved = 0; for (let i = 0; i < A.P.length; i++) moved = Math.max(moved, Math.abs(A.P[i] - B.P[i]));
+    const inRange = B.all.every(x => x.at >= KN_RANGE[x.g][0] && x.at <= KN_RANGE[x.g][1]);
+    check("fixfile: tools/fix_knuckles.js on a file made before the fix (Tobb's body from the game) moves his eight knuckles to where measured hands have them, the body at rest does not move (within 0.05 mm), and a second run finds nothing to move", r.report.length === 1 && inRange && moved < 5e-5 && !again.report.length, "index " + A.at.toFixed(3) + " -> " + B.at.toFixed(3) + ", rest moved " + (moved * 1000).toFixed(3) + " mm, " + (r.report[0] || "nothing moved").slice(0, 60)); }
 
   /* ---------- part 2: the page ---------- */
   const { chromium } = require("playwright");
@@ -106,6 +208,23 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     for (const n of J.nodes) if (n.scale) worst = Math.max(worst, ...n.scale.map(x => Math.abs(x - 1)));
     check("bonescale: every bone in the export is at scale 1 (other tools show the body its real size at rest)", worst < 1e-4, "worst " + worst.toExponential(2)); }
   check("eight: the export carries the 121 bones (twist and helper bones too) and all eight weights a point, summing to 1", ex.bones === 121 && ex.twist && ex.helper && ex.second && ex.bad === 0 && ex.used8 > 1000, JSON.stringify(ex));
+  // the knuckles in the page and in the file: the child's rig has them where measured hands do, and the file's bones
+  // (read back from its inverse bind matrices) have the same wrist-to-knuckle lengths as the page's
+  const kn = await pg.evaluate(() => { const b = window.__clothpinApi.rigBody(), sk = b.rig.skel.bones, at = n => { const W = sk.find(x => x.name === n).world; return new THREE.Vector3(W[12], W[13], W[14]); };
+    return { moved: (b.rig.knuckles || []).length, len: ["index", "middle", "ring", "pinky"].map(f => at("hand_l").distanceTo(at(f + "_01_l"))) }; });
+  if (glb) { const jl = glb.readUInt32LE(12), J = JSON.parse(glb.slice(20, 20 + jl).toString()), bin = glb.slice(20 + jl + 8), sk = J.skins[0], a = J.accessors[sk.inverseBindMatrices], v = J.bufferViews[a.bufferView], o = (v.byteOffset || 0) + (a.byteOffset || 0);
+    const I = new Float32Array(bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + a.count * 64)), at = n => { const j = sk.joints.findIndex(x => J.nodes[x].name === n); return new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(I.slice(j * 16, j * 16 + 16)).invert()); };
+    kn.file = ["index", "middle", "ring", "pinky"].map(f => at("hand_l").distanceTo(at(f + "_01_l"))); }
+  check("knuckles: in the page, New body's child has its eight knuckles and sixteen other finger joints moved, and the exported file's bones have the same wrist-to-knuckle lengths (within 0.1 mm)", kn.moved === 24 && kn.file && kn.len.every((x, i) => Math.abs(x - kn.file[i]) < 1e-4), "moved " + kn.moved + ", page " + kn.len.map(x => (x * 1000).toFixed(1)).join("/") + " mm, file " + (kn.file || []).map(x => (x * 1000).toFixed(1)).join("/") + " mm");
+  // a body that comes with the game skeleton of its own (Tobb's, from the game) gets the same knuckles, once
+  const tk = await pg.evaluate(async () => { const A = window.__clothpinApi, S = window.__clothpin; await new Promise((res, rej) => { const sc = document.createElement("script"); sc.src = "test_model/tobb_body.js"; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); });
+    const b64 = window.MeshTailorTestModel["Tobb_body.glb"], u8 = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); for (const p of S.pieces) if (p.role === "body") p.role = "hidden";
+    await A.openFiles([new File([u8], "Tobb_body.glb")], { inPlace: true, quiet: true }); const b = A.rigBody(); if (!b) return { none: true };
+    const sk = b.rig.skel.bones, at = n => { const W = sk.find(x => x.name === n).world; return new THREE.Vector3(W[12], W[13], W[14]); }, P = b.mesh.geometry.attributes.position.array, K = b.rig.k || 4, c = sk.findIndex(x => x.name === "index_03_l");
+    let tip = null, far = -1; for (let i = 0; i < P.length / 3; i++) { let x = 0; for (let j = 0; j < K; j++) if (b.rig.idx[i * K + j] === c) x += b.rig.w[i * K + j]; if (x < 0.5) continue; const p = new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]), d = p.distanceToSquared(at("index_03_l")); if (d > far) { far = d; tip = p; } }
+    const H = at("hand_l"), A1 = at("index_01_l"), B = at("index_02_l"), C = at("index_03_l"), L = A1.distanceTo(H) + B.distanceTo(A1) + C.distanceTo(B) + tip.distanceTo(C);
+    A.rigBody(); return { own: !b.rig.auto, moved: (b.rig.knuckles || []).length, at: A1.distanceTo(H) / L, again: sk.find(x => x.name === "index_01_l").world[12] === at("index_01_l").x }; });
+  check("rigknuckles: Tobb's body, which comes with the game skeleton of its own, gets his eight knuckles moved to where measured hands have them (index 0.477 to 0.531 of the way from wrist to fingertip) and his other finger joints sunk into his fingers (24 joints in all)", tk.own && tk.moved === 24 && tk.at > 0.477 && tk.at < 0.531, JSON.stringify(tk));
   // the poses work on it
   await pg.click('#poseList button[data-pose="crouch"]'); await pg.waitForTimeout(300);
   const pv = await pg.evaluate(() => { const v = window.__clothpinApi.poseView(); return v ? v.name : document.getElementById("poseStatus").textContent; });

@@ -50,6 +50,33 @@ MeshTailor's export writes the bones at scale 1, in metres, as glTF expects (a s
 body a hundred times too big at rest). To use a bone from the file with the rules, put the 0.01 back:
 `Mr = C4.T @ Mg @ S`, with `S = diag(0.01, 0.01, 0.01, 1)`.
 
+## Finger knuckles
+
+Each finger's first bone (`index_01` to `pinky_01`) starts at the knuckle. The skeleton as made had the knuckles 16 to
+19 mm out toward the fingertips, where the fingers part rather than where they bend, so a bent finger folded from
+inside itself and its tip never reached the middle of the palm. MeshTailor now moves each knuckle to where measured
+hands have it, every time it fits the skeleton and whenever a body comes with this skeleton of its own:
+
+- **Where:** along the line from the wrist (`hand`) through the finger's joints to its tip, at the share of the way
+  that 50 people's hands have it in ContactPose (Brahmbhatt et al., ECCV 2020; the median of one hand a person): index
+  0.506, middle 0.467, ring 0.469, little 0.529. The bone keeps its turn, re-aimed at the finger's next joint; nothing
+  else moves. The next two joints were already where measured hands have them (within 2 mm).
+- **The skin:** the weights already passed from the hand to the finger round the real knuckle, so they now match it;
+  near the knuckles they are evened out over the skin's neighbours. Along the finger, the weights passed to the next
+  bone about 1 cm before each joint (skin in front of the joint turned with the bone past it and folded into the
+  crease); they now pass evenly across the joint.
+- **Depth:** the skeleton also ran the finger joints along the back of the fingers or up to 6 mm outside them, so a
+  finger bent about a pivot outside itself and its pad swung out into the other fingers. Each finger's three joints
+  now sit inside it, 40% of the way from the back skin to the pad (the bones lie nearer the back; MakeHuman's own rig
+  puts them at 44 to 55%), read where the line through the joint toward the palm meets the skin. The thumb's joints
+  were already inside the thumb and are not moved.
+- A knuckle within 3 mm of its place, or a joint within 1 mm of its depth, is left alone, so a file fixed once stays
+  as it is.
+
+`BodyCore.fixKnuckles` in `body_core.js` does this; `tools/fix_knuckles.js <in.glb> <out.glb>` does the same to a file
+exported before it (only the finger bones, their inverse bind matrices in every skin, and the body's weights change;
+the body at rest does not move). In an engine, take the bone places from an export made now.
+
 ## Twist bones
 
 Each of the eight limb bones (upper arm, forearm, thigh, calf on each side) has two twist bones on it. Their rule:

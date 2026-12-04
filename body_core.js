@@ -126,9 +126,140 @@
       fix[i] = f; q.premultiply(f);
       out.push({ name: b.name, parent: b.parent, kind: b.kind, world: new T.Matrix4().compose(moved[i], q, sc).toArray() });
     });
-    return { bones: out, idx: K.idx, w: K.w, k: K.k, scale: sim.s };
+    // the finger knuckles to their measured place, and the skin round them to match (fixKnuckles)
+    const kn = fixKnuckles(out, P, K.idx, K.w, K.k, K.tri);
+    return { bones: kn.bones, idx: kn.idx, w: kn.w, k: K.k, scale: sim.s, knuckles: kn.moved };
   }
 
-  const api = { N, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  /* ---------- the finger knuckles ---------- */
+  // Where each finger's first joint (the knuckle, index_01 .. pinky_01) sits along the line from the wrist through the
+  // finger's joints to its tip, as a share of that line: measured on 50 people's hands in ContactPose (Brahmbhatt et
+  // al., ECCV 2020, MIT licence; 21 measured joints a hand, one hand a person, the median). The game skeleton had the
+  // knuckles 16 to 19 mm out toward the fingertips (where the fingers part, not where they bend: the index at 0.60 of
+  // the way, against the measured 0.51), so a finger bent from inside itself and its tip never reached the middle of
+  // the palm. Along the finger, the next two joints were where measured hands have them (within 2 mm).
+  const KNUCKLE = { index: 0.506, middle: 0.467, ring: 0.469, pinky: 0.529 };
+  // how far into the finger, from the back skin toward the pad, its joints sit: the bones lie nearer the back (thin skin
+  // over the back, the soft pad under the bone); MakeHuman's own rig puts them at 44 to 55%
+  const SINK = 0.4;
+  // bones: [{ name, parent, world (16, column major) }], P: the body's points (flat xyz, the bones' frame), idx/w: k
+  // weights a point, T: the body's triangles. For each finger on each hand:
+  //  1. its knuckle bone goes back along the wrist-to-knuckle line to its measured place (lengths seen from the
+  //     palm's side); then its three joints go down into the finger, to SINK of its depth in from the back skin (the
+  //     game skeleton ran them along the back of the finger or up to 6 mm outside it, so a finger bent about a pivot
+  //     outside itself, its pad swung out and struck the other fingers, and the fist stopped early). Each bone keeps its
+  //     turn, re-aimed at its next joint (a bone's world matrix holds its own place, so nothing else moves);
+  //  2. the skin round the knuckle: the weights shared by the hand and the four knuckle bones are evened out over the
+  //     skin's neighbours, near the knuckles only (they already changed from hand to finger round the real knuckle;
+  //     evening them stops single points being dragged across the bend);
+  //  3. the two finger joints beyond: the weights there changed to the next bone about 1 cm before its joint, so skin
+  //     in front of a joint turned with the bone past it and folded into the crease; they now change from one bone to
+  //     the next evenly across the joint (a third of the middle finger bone's length each way).
+  // A knuckle already within 3 mm of its place, and a joint within 1 mm of its depth, is left as it is, so a second run
+  // changes nothing.
+  // Returns { bones (a new list), idx, w (new arrays), moved: [{ bone, mm }] }; a skeleton without these bones comes
+  // back unchanged.
+  function fixKnuckles(bones, P, idx, w, k, T) {
+    const V = root.THREE.Vector3, Q = root.THREE.Quaternion, M4 = root.THREE.Matrix4, at = new Map(bones.map((b, i) => [b.name, i]));
+    const out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })), moved = [], n = P.length / 3;
+    idx = Uint16Array.from(idx); w = Float32Array.from(w);
+    const pin = root.__clothpin || {}; if (pin.noKnuckles) return { bones: out, idx, w, moved };
+    const head = i => new V(out[i].world[12], out[i].world[13], out[i].world[14]), pt = i => new V(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+    const share = (i, b) => { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === b) x += w[i * k + j]; return x; };
+    let nb = null;   // the skin's neighbours, made when first needed
+    const neighbours = () => { if (nb) return nb; nb = Array.from({ length: n }, () => []); const add = (a, b) => { if (a !== b && !nb[a].includes(b)) nb[a].push(b); };
+      if (T) for (let t = 0; t + 2 < T.length; t += 3) { const a = T[t], b = T[t + 1], c = T[t + 2]; add(a, b); add(b, a); add(b, c); add(c, b); add(a, c); add(c, a); } return nb; };
+    // a point's weights rewritten: its share of the bones in grp replaced by the given amounts (the rest kept), the k
+    // biggest kept and summing to 1
+    const rewrite = (i, grp, amounts) => {
+      const m = new Map(); for (let j = 0; j < k; j++) { const b = idx[i * k + j], x = w[i * k + j]; if (x > 0 && !grp.includes(b)) m.set(b, (m.get(b) || 0) + x); }
+      grp.forEach((b, g) => { if (amounts[g] > 1e-6) m.set(b, (m.get(b) || 0) + amounts[g]); });
+      const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), s = top.reduce((a, e) => a + e[1], 0) || 1;
+      for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / s : 0; }
+    };
+    for (const s of ["l", "r"]) {
+      const hand = at.get("hand_" + s), done = [];
+      if (hand === undefined) continue;
+      // the fingertips: the point on each finger's last bone farthest from the wrist (skin, so it never moves)
+      const H0 = head(hand), tips = {};
+      for (const f in KNUCKLE) { const c = at.get(f + "_03_" + s); if (c === undefined) continue; let far = -1;
+        for (let i = 0; i < n; i++) { if (share(i, c) < 0.5) continue; const d = pt(i).distanceToSquared(H0); if (d > far) { far = d; tips[f] = pt(i); } } }
+      // the palm's side of the hand: square to the wrist-to-index-tip and wrist-to-little-tip lines, toward where the
+      // resting fingers curl (from the skin only, so a second run reads the same)
+      let palm = null;
+      if (tips.index && tips.pinky) { palm = new V().crossVectors(tips.index.clone().sub(H0), tips.pinky.clone().sub(H0)).normalize(); let curl = 0;
+        for (const f in KNUCKLE) { const x = at.get(f + "_01_" + s), y = at.get(f + "_03_" + s); if (x !== undefined && y !== undefined) curl += head(y).sub(head(x)).dot(palm); } if (curl < 0) palm.negate(); }
+      // a joint's place across its finger: the line through the joint toward the pad (dir, square to the finger's
+      // length) meets the skin on the back and on the pad; returns how far to move the joint along it so it sits SINK
+      // of the way in from the back skin, or null when the line does not cross the finger's skin twice. Only skin
+      // carried mostly by the bones in carry counts (they share the same skin before and after the weights are redone,
+      // so a second run reads the same), and only within reach
+      const across = (carry, J, along, dir, size) => { const sh = i => { let x = 0; for (const b of carry) x += share(i, b); return x; };
+        const u = along.clone().normalize(), nn = dir.clone().addScaledVector(u, -dir.dot(u)).normalize(), reach = 0.03 * size / 0.19; let lo = Infinity, hi = -Infinity, hits = 0;
+        if (!T) return null;
+        const e1 = new V(), e2 = new V(), pv = new V(), tv = new V(), qv = new V();
+        for (let t = 0; t + 2 < T.length; t += 3) { const ia = T[t], ib = T[t + 1], ic = T[t + 2];
+          if (sh(ia) + sh(ib) + sh(ic) < 1.5) continue;
+          const A0 = pt(ia); e1.copy(pt(ib)).sub(A0); e2.copy(pt(ic)).sub(A0); pv.crossVectors(nn, e2); const det = e1.dot(pv); if (Math.abs(det) < 1e-14) continue;
+          tv.copy(J).sub(A0); const uu = tv.dot(pv) / det; if (uu < 0 || uu > 1) continue; qv.crossVectors(tv, e1); const vv = nn.dot(qv) / det; if (vv < 0 || uu + vv > 1) continue;
+          const d = e2.dot(qv) / det; if (Math.abs(d) > reach) continue; lo = Math.min(lo, d); hi = Math.max(hi, d); hits++; }
+        return hits >= 2 && hi - lo > 0.004 * size / 0.19 ? nn.multiplyScalar(lo + SINK * (hi - lo)) : null; };
+      // a bone re-aimed: kept turned about its own length, its length's direction turned from 'from' to 'to'
+      const aim = (i, at0, from, to) => { const M = new M4().fromArray(out[i].world), p = new V(), q = new Q(), sc = new V(); M.decompose(p, q, sc);
+        if (from.lengthSq() > 1e-16 && to.lengthSq() > 1e-16) q.premultiply(new Q().setFromUnitVectors(from.clone().normalize(), to.clone().normalize())); out[i].world = new M4().compose(at0, q, sc).toArray(); };
+      for (const f in KNUCKLE) {
+        const a = at.get(f + "_01_" + s), b = at.get(f + "_02_" + s), c = at.get(f + "_03_" + s);
+        if ([a, b, c].some(x => x === undefined)) continue;
+        const C = head(c), tip = tips[f]; if (!tip) continue;
+        const H = head(hand), A = head(a), B = head(b);
+        // lengths seen from the palm's side (without their depth across the hand, which step 1b sets), so the depth
+        // never moves the knuckle's share of the way
+        const flat = (x, y) => { const d = y.clone().sub(x); if (palm) d.addScaledVector(palm, -d.dot(palm)); return d.length(); };
+        const L1 = flat(H, A), L = L1 + flat(A, B) + flat(B, C) + flat(C, tip), want = KNUCKLE[f] * L;
+        // 1a. the knuckle back along the wrist-to-knuckle line to its measured place
+        let nA = A.clone(); if (L1 > 1e-6 && L1 - want >= 0.003 * L / 0.19) nA = H.clone().lerp(A, want / L1);   // (3 mm on a hand 19 cm from wrist to fingertip)
+        // 1b. the three joints down into the finger: the game skeleton ran its finger joints along the back of the
+        // finger or outside it (about 6 mm above the back skin at the middle and end joints), so a finger bent about a
+        // pivot outside itself and its pad swung out and struck the others. Each joint goes to SINK of the finger's
+        // depth in from the back, toward the pad
+        const P3 = [nA, B.clone(), C.clone()], bones3 = [a, b, c], par3 = [hand, a, b];
+        if (palm && !pin.noFingerDepth) { const Q3 = P3.map(x => x.clone()), mvs = [0, 1, 2].map(k => {   // (all measured first, then moved)
+            const prev = k ? Q3[k - 1] : H, back = Q3[k].clone().sub(prev).normalize(), along = k < 2 ? Q3[k + 1].clone().sub(Q3[k]).normalize().add(back) : back;
+            return across(k ? [bones3[k], par3[k]] : [hand, a, b].concat(["index", "middle", "ring", "pinky"].map(x => at.get(x + "_01_" + s)).filter(x => x !== undefined && x !== a)), Q3[k], along, palm, L); });   // (the knuckle: across the palm)
+          mvs.forEach((mv, k) => { if (mv && mv.length() >= 0.001 * L / 0.19) P3[k].add(mv); }); }
+        const shift = [P3[0].distanceTo(A), P3[1].distanceTo(B), P3[2].distanceTo(C)];
+        if (shift.every(x => x < 1e-9)) continue;
+        // each bone keeps its turn, re-aimed from its new place to its next joint (the last one to the fingertip)
+        aim(a, P3[0], B.clone().sub(A), P3[1].clone().sub(P3[0])); aim(b, P3[1], C.clone().sub(B), P3[2].clone().sub(P3[1])); aim(c, P3[2], tip.clone().sub(C), tip.clone().sub(P3[2]));
+        bones3.forEach((x, k) => { if (shift[k] > 1e-9) moved.push({ bone: out[x].name, mm: +(shift[k] * 1000).toFixed(1) }); });
+        done.push({ f, a, b, c, nA: P3[0], B: P3[1], C: P3[2] });
+      }
+      if (!done.length || pin.noKnuckleWeights) continue;
+      // 2. round the knuckles: the hand and knuckle bones' weights evened out over the neighbours, four rounds, fully
+      // within reach of a moved knuckle and fading out to twice that (reach: 0.45 of that finger's first bone)
+      const grp = [hand].concat(["index", "middle", "ring", "pinky"].map(f => at.get(f + "_01_" + s)).filter(x => x !== undefined)), G = grp.length;
+      const near = new Float32Array(n); let any = false;
+      for (let i = 0; i < n; i++) { const x = pt(i); let v = 0; for (const d of done) { const R = 0.45 * d.B.distanceTo(d.nA), e = x.distanceTo(d.nA); v = Math.max(v, e < R ? 1 : e < 2 * R ? (2 * R - e) / R : 0); } near[i] = v; if (v) any = true; }
+      if (any && T) {
+        const NB = neighbours(), tot = new Float32Array(n); let sh = Array.from({ length: n }, (_, i) => { const m = grp.map(g => share(i, g)), t = m.reduce((x, y) => x + y, 0); tot[i] = t; return t > 0 ? m.map(x => x / t) : m; });
+        for (let r = 0; r < 4; r++) { const nx = sh.slice(); for (let i = 0; i < n; i++) { if (!near[i] || tot[i] < 0.5) continue; const avg = new Float64Array(G); let cnt = 0;
+            for (const j of NB[i]) { if (tot[j] < 0.5) continue; for (let g = 0; g < G; g++) avg[g] += sh[j][g]; cnt++; }
+            if (!cnt) continue; const al = 0.5 * near[i]; nx[i] = sh[i].map((x, g) => (1 - al) * x + al * avg[g] / cnt); } sh = nx; }
+        for (let i = 0; i < n; i++) if (near[i] && tot[i] >= 0.5) rewrite(i, grp, sh[i].map(x => x * tot[i]));
+      }
+      // 3. the finger's next two joints: the change from one bone to the next laid evenly across each joint
+      for (const d of done) {
+        const r = Math.max(1e-4, 0.32 * d.C.distanceTo(d.B));
+        for (const [par, ch, J, dir] of [[d.a, d.b, d.B, d.C.clone().sub(d.B).normalize().add(d.B.clone().sub(d.nA).normalize()).normalize()], [d.b, d.c, d.C, d.C.clone().sub(d.B).normalize()]]) {
+          for (let i = 0; i < n; i++) { const x0 = share(i, par), x1 = share(i, ch), t0 = x0 + x1; if (t0 < 0.05) continue;
+            const t = pt(i).sub(J).dot(dir); if (Math.abs(t) > 3 * r) continue;
+            const u = Math.min(1, Math.max(0, (t + r) / (2 * r))), e = u * u * (3 - 2 * u); rewrite(i, [par, ch], [t0 * (1 - e), t0 * e]); }
+        }
+      }
+    }
+    return { bones: out, idx, w, moved };
+  }
+
+  const api = { N, KNUCKLE, SINK, fixKnuckles, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
