@@ -559,6 +559,8 @@
     c.opts.pullThrough = !!S.pullThrough;
     c.opts.ringPush = S.ringPush === undefined ? 1 : S.ringPush;   // and the cloth round it is pushed out as usual (0.15: gently)
   }
+  // the body's hand edges (GarmentCore.handEdges), worked out once per body field
+  function handEdgesOf(F) { if (F._handEdges) return F._handEdges; try { F._handEdges = GarmentCore.handEdges(GarmentCore.bodyLandmarks(F, S.unit, F.P), F.P, F.T); } catch (e) { F._handEdges = new Int32Array(0); } return F._handEdges; }
   function writeMesh(p, exact) {
     const g = p.mesh.geometry, a = g.attributes.position;
     D.applyBind(a.array, p.bind, p.cloth.x, p.proxy.tris);
@@ -570,7 +572,10 @@
     const resting = exact || p !== S.live || S.asleep || S.paused;
     // the net is coarser than the garment: fine detail riding between net points can dip into the skin, so the
     // full mesh is pushed back out of the body here (the net itself is already kept out by the cloth rules)
-    const F = S.field && !S.noSkinFix ? S.field : null; if (F && p.role === "cloth") { F.pushOut(a.array, Math.min(p.cloth.opts.gap, 0.0015 * S.unit), null, 0.005 * S.unit); p.pokes = F.lastDeep; if (resting && !S.noExactSkin) { const gg = Math.min(p.cloth.opts.gap, 0.0015 * S.unit); F.exactOut(a.array, gg); if (!S.noTips) for (let k = 0; k < 3 && F.tipsOut(a.array, gg, 0.012 * S.unit); k++); } } else p.pokes = undefined;
+    const F = S.field && !S.noSkinFix ? S.field : null; if (F && p.role === "cloth") { F.pushOut(a.array, Math.min(p.cloth.opts.gap, 0.0015 * S.unit), null, 0.005 * S.unit); p.pokes = F.lastDeep; if (resting && !S.noExactSkin) { const gg = Math.min(p.cloth.opts.gap, 0.0015 * S.unit); F.exactOut(a.array, gg); if (!S.noTips) for (let k = 0; k < 3 && F.tipsOut(a.array, gg, 0.012 * S.unit); k++);
+      // a made garment's faces kept off the hands (a thumb is thinner than the cloth's points are apart; Joel 4 Dec "thumbs are
+      // clipping through the sleeves"; flag noHandsOut)
+      if (p.garment && !S.noHandsOut && g.index && F.edgesOut) F.edgesOut(a.array, g.index.array, handEdgesOf(F), gg, 6); } } else p.pokes = undefined;
     // shading: while a big garment moves its light is worked out every second redraw (a moving fold looks the same);
     // in full whenever it rests
     a.needsUpdate = true; p._nrm = (p._nrm || 0) + 1;
@@ -1576,7 +1581,7 @@
     // Clothe's garment: its reference cut, read on the body it was made on and graded to this one (its belt line with it)
     if (p.refCut) { const R = p.refCut; return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: new Float32Array(R.cut), from: { P: new Float32Array(R.from.P), T: new Uint32Array(R.from.T) },
       extras: R.extras.map(e => new Float32Array(e)), covers: [], coverNames: [], shoulders: o.gType || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) }; }
-    return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: ptsOf(p),
+    return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: ptsOf(p), pattern: o.pattern && (window.MeshTailorPatterns || {})[o.pattern] ? Object.assign({ wearer: garmentWearer() }, window.MeshTailorPatterns[o.pattern]) : null,
       extras: S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && (!q.aside || !S.noAsDrawn) && pieceKind(q) === "belt").map(ptsOf),
       // every other worn piece (a pelt, a strap, a cape): a shoulder bare in the cut but under a wide one is read as covered, not sure
       ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && (!q.aside || !S.noAsDrawn) && q.name !== pn && pieceKind(q) !== "belt" && pieceKind(q) !== "none");
@@ -1688,6 +1693,8 @@
       // a labelled cut (its MeshShears label) picks its pattern with no card; a label with no pattern yet says so
       const lab = p.opts.gTypeConfirmed ? null : FitCore.garmentByName(p.name);
       if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses and togas), so nothing was made.", 4000); return null; }
+      // (a cut labelled Robe is made from the index's long robe, sleeves and all; flag noRobeLabel, break robelabel)
+      if (lab && /robe/.test(lab.label) && !p.opts.pattern && !S.noRobeLabel) { try { await loadPattern("long_robe"); p.opts.pattern = "long_robe"; } catch (e) {} }
       if (lab) { p.opts.gType = lab.shoulders; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "label"; inp.shoulders = lab.shoulders; if (S.sel === p) $("gType").value = lab.shoulders; markDirty(); }
       if (!p.opts.gTypeConfirmed && !S.noTypeCard) {
         makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
@@ -1740,16 +1747,16 @@
   // belts, boots and gear fitted onto it
   function clotheCard() {
     return new Promise(res => { const box = $("clotheCard"); box.hidden = false; S.clotheCardOpen = true;
-      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheTunic").onclick = $("clotheDress").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; res(v); };
-      $("clotheTunic").onclick = () => done("tunic"); $("clotheDress").onclick = () => done("dress"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
+      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheTunic").onclick = $("clotheDress").onclick = $("clotheRobe").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; res(v); };
+      $("clotheTunic").onclick = () => done("tunic"); $("clotheDress").onclick = () => done("dress"); $("clotheRobe").onclick = () => done("robe"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
       // (the pattern the figure's own garment is labelled with is offered first: a piece cut as Dress in MeshShears offers the
       // dress; flag noPatternByLabel, break patternlabel)
-      const want = S.noPatternByLabel ? "tunic" : clothePatternOf(); ["Tunic", "Dress", "Toga"].forEach(k => $("clothe" + k).classList.toggle("primary", k.toLowerCase() === want)); $("clothe" + want[0].toUpperCase() + want.slice(1)).focus(); });
+      const want = S.noPatternByLabel ? "tunic" : clothePatternOf(); ["Tunic", "Dress", "Robe", "Toga"].forEach(k => $("clothe" + k).classList.toggle("primary", k.toLowerCase() === want)); $("clothe" + want[0].toUpperCase() + want.slice(1)).focus(); });
   }
   // which built-in pattern the figure's own garment asks for, by its label: dress (dress, gown, frock), toga (one shoulder), else tunic
   function clothePatternOf() {
-    for (const q of S.pieces) { if (q.role === "body" || q.garment) continue; const g = FitCore.garmentByName(q.name); if (!g || g.missing) continue;
-      if (g.shoulders === "one") return "toga"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
+    for (const q of S.pieces) { if (q.role === "body" || q.role === "hidden" || q.garment) continue; const g = FitCore.garmentByName(q.name); if (!g || g.missing) continue;
+      if (g.shoulders === "one") return "toga"; if (/robe/.test(g.label) && !S.noRobeLabel) return "robe"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
     return "tunic";
   }
   const CLOTHE_REFS = {
@@ -1774,6 +1781,7 @@
     const body = S.pieces.find(q => q.role === "body"); if (!body) { toast("Open a body first, or start from a new body.", 3000); return null; }
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
     kind = kind || await clotheCard(); if (!kind) return null;
+    if (kind === "robe") return clotheFromPattern("long_robe");
     const name = kind === "toga" ? "Toga" : kind === "dress" ? "Dress" : "Tunic";
     showLoading("Putting the reference " + name.toLowerCase() + " on the body…"); await new Promise(r => setTimeout(r, 30));
     let ref, warped;
@@ -1796,6 +1804,18 @@
     const r = await newGarment(p);
     if (!r && S.pieces.includes(p) && !p.garment) { root.remove(p.mesh); S.pieces = S.pieces.filter(q => q !== p); afterPiecesChanged(false); }
     return r;
+  }
+  // Clothe from a pattern of the pattern index (the long robe; Joel 4 Dec): there is no reference cut, so the new garment is
+  // made in place of the figure's own garment cut (its paint, its belt), or of a plain stand-in when it has none, from the
+  // pattern drafted for the index body nearest this one and sized to it (in the background, like any new garment)
+  async function loadPattern(key) { if (!(window.MeshTailorPatterns || {})[key]) await testScript("patterns/" + key + ".js"); return window.MeshTailorPatterns[key]; }
+  async function clotheFromPattern(key) {
+    try { await loadPattern(key); } catch (e) { toast("The " + key.replace("_", " ") + " pattern could not be read: " + e.message, 4000); return null; }
+    let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && FitCore.garmentByName(q.name) && !FitCore.garmentByName(q.name).missing);
+    if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); m.name = "Robe";
+      const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], "Robe.glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
+    p.opts.pattern = key; p.opts.gType = "two"; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
+    return newGarment(p);
   }
   $("clothe").addEventListener("click", () => clothe());
   // Fit accessories (fitting plan step 5): the picked piece, or every worn accessory, fitted onto the body and the new garment
