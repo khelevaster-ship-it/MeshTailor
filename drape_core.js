@@ -610,6 +610,48 @@
     return moved;
   };
 
+  // small parts through the cloth's faces (Joel 4 Dec: "thumbs are clipping through the sleeves"): a thumb is thinner than the
+  // cloth's points are apart, so a face can pass through it though every point of the cloth is outside the skin. edges: pairs
+  // of skin points (a hand's triangle edges, see GarmentCore.handEdges) that must not cross the cloth; x, T: the cloth, its faces
+  // facing out of the garment. For each skin edge through a face, the face is moved out (its own facing) until the outer end
+  // of the edge is `gap` behind it, most at the crossing; a few rounds, as a thumb's tip lies further out than its middle.
+  // Returns how many skin edges still cross the cloth.
+  BodyField.prototype.edgesOut = function (x, T, edges, gap, rounds) {
+    if (BRK.includes("edgesout") || !edges || !edges.length) return 0;
+    const P = this.P; let lx = Infinity, ly = Infinity, lz = Infinity, hx = -Infinity, hy = -Infinity, hz = -Infinity;
+    for (let k = 0; k < edges.length; k++) { const i = edges[k] * 3; lx = Math.min(lx, P[i]); hx = Math.max(hx, P[i]); ly = Math.min(ly, P[i + 1]); hy = Math.max(hy, P[i + 1]); lz = Math.min(lz, P[i + 2]); hz = Math.max(hz, P[i + 2]); }
+    const pad = 0.05 / 0.01 * this.cs, cell = 2 * this.cs; lx -= pad; ly -= pad; lz -= pad; hx += pad; hy += pad; hz += pad;
+    let left = 0;
+    for (let r = 0; r < (rounds || 4); r++) {
+      const grid = new Map(), key = (i, j, k) => i + "," + j + "," + k;
+      for (let t = 0; t < T.length; t += 3) { const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
+        const x0 = Math.min(x[a], x[b], x[c]), x1 = Math.max(x[a], x[b], x[c]), y0 = Math.min(x[a + 1], x[b + 1], x[c + 1]), y1 = Math.max(x[a + 1], x[b + 1], x[c + 1]), z0 = Math.min(x[a + 2], x[b + 2], x[c + 2]), z1 = Math.max(x[a + 2], x[b + 2], x[c + 2]);
+        if (x1 < lx || x0 > hx || y1 < ly || y0 > hy || z1 < lz || z0 > hz) continue;
+        for (let i = Math.floor(x0 / cell); i <= Math.floor(x1 / cell); i++) for (let j = Math.floor(y0 / cell); j <= Math.floor(y1 / cell); j++) for (let k = Math.floor(z0 / cell); k <= Math.floor(z1 / cell); k++) { const q = key(i, j, k); let l = grid.get(q); if (!l) grid.set(q, l = []); l.push(t); } }
+      left = 0; const done = new Set();
+      for (let e = 0; e < edges.length; e += 2) { const p = edges[e] * 3, q = edges[e + 1] * 3, tried = new Set();
+        for (let i = Math.floor(Math.min(P[p], P[q]) / cell); i <= Math.floor(Math.max(P[p], P[q]) / cell); i++) for (let j = Math.floor(Math.min(P[p + 1], P[q + 1]) / cell); j <= Math.floor(Math.max(P[p + 1], P[q + 1]) / cell); j++) for (let k = Math.floor(Math.min(P[p + 2], P[q + 2]) / cell); k <= Math.floor(Math.max(P[p + 2], P[q + 2]) / cell); k++) {
+          const l = grid.get(key(i, j, k)); if (!l) continue;
+          for (const t of l) { if (tried.has(t)) continue; tried.add(t); const a = T[t] * 3, b = T[t + 1] * 3, c = T[t + 2] * 3;
+            const ex = x[b] - x[a], ey = x[b + 1] - x[a + 1], ez = x[b + 2] - x[a + 2], fx = x[c] - x[a], fy = x[c + 1] - x[a + 1], fz = x[c + 2] - x[a + 2];
+            let nx = ey * fz - ez * fy, ny = ez * fx - ex * fz, nz = ex * fy - ey * fx; const nl = Math.hypot(nx, ny, nz); if (nl < 1e-12) continue; nx /= nl; ny /= nl; nz /= nl;
+            const hp = (P[p] - x[a]) * nx + (P[p + 1] - x[a + 1]) * ny + (P[p + 2] - x[a + 2]) * nz, hq = (P[q] - x[a]) * nx + (P[q + 1] - x[a + 1]) * ny + (P[q + 2] - x[a + 2]) * nz;
+            if ((hp > 0) === (hq > 0)) continue;
+            const s0 = hp / (hp - hq), cx = P[p] + (P[q] - P[p]) * s0, cy = P[p + 1] + (P[q + 1] - P[p + 1]) * s0, cz = P[p + 2] + (P[q + 2] - P[p + 2]) * s0;
+            // where the edge passes the face's plane, in the face's own corners (barycentric); outside the face: no crossing
+            const d00 = ex * ex + ey * ey + ez * ez, d01 = ex * fx + ey * fy + ez * fz, d11 = fx * fx + fy * fy + fz * fz, wx = cx - x[a], wy = cy - x[a + 1], wz = cz - x[a + 2];
+            const d20 = wx * ex + wy * ey + wz * ez, d21 = wx * fx + wy * fy + wz * fz, den = d00 * d11 - d01 * d01; if (Math.abs(den) < 1e-18) continue;
+            const v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den, u0 = 1 - v - w; if (v < 0 || w < 0 || u0 < 0) continue;
+            left++; if (done.has(t)) continue; done.add(t);
+            // the face goes out past the edge's outer end (the one in front of it) by gap, weighted to its corners
+            const need = Math.max(hp, hq) + gap, ws = [u0, v, w], s2 = u0 * u0 + v * v + w * w;
+            [a, b, c].forEach((o, k) => { const m = need * ws[k] / s2; x[o] += nx * m; x[o + 1] += ny * m; x[o + 2] += nz * m; });
+          } } }
+      if (!left) break;
+    }
+    return left;
+  };
+
   // the other way round: a small sharp shape of skin (a nipple) can stand up between the drawn cloth's points and
   // show through the middle of a face though every point is outside. Each skin point that the cloth covers is checked
   // against the cloth's height over it (from the cloth points round it); where that is under `gap`, the cloth round it

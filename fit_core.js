@@ -761,7 +761,10 @@
     // (the show-through count on a belt wanders by a fifth between fits that look the same (Tobb's front half: 54, 52, 53 of
     // about 110 as drawn, ring fit and rigid seat, 1 Dec), so a ring is turned down only past that; ring === "rigid" is a belt
     // moved whole, judged by the points under the cloth as well, as a rigid seat can leave a belt sunk in the gathers)
-    if (ring && m.show > m0.show + Math.max(5, 0.2 * m0.show)) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
+    // (and only when the share of its footprint showing rises too: a belt drawn sunk in the body covers few cells, so its count is
+    // low however much of it shows: Mara's, 1,436 points in the body as drawn, 59 of 75 cells showing; ring fit clear of the body,
+    // 105 of 271; it was turned down for the rigid seat, 862 points in the body and hidden in the tunic, 4 Dec; break showcount)
+    if (ring && m.show > m0.show + Math.max(5, 0.2 * m0.show) && (BRK === "showcount" || (m.showShare || 0) > (m0.showShare || 0) + 0.05)) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
     if ((!ring || ring === "rigid") && m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
     // (a ring of a few thousand faces laid round the gathers may turn one or two at a seam: up to 3 more than drawn are let by)
     if (!whole && m.flipped > m0.flipped + (ring ? 3 : 0)) why.push(m.flipped + " faces turned over");

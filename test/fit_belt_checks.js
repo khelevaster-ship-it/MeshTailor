@@ -1,5 +1,5 @@
 // The belt drawn onto the garment as a ring (fitting plan step 6): node test/fit_belt_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: oldbelt belttight beltparts beltangle beltjoin nokeep rigidbelow)
+//   (BREAK=<name> makes one feature wrong on purpose: oldbelt belttight beltparts beltangle beltjoin nokeep rigidbelow showcount)
 // Synthetic only (test/fit_fixtures.js): a known tunic gathered at the waist (16 folds, valleys 12 mm), on the man and the
 // child; a two-wall belt drawn on the ungathered cut (so it cuts through the gathers), raised 10 mm, with two hanger blocks
 // under it; and the same belt floating 12 mm out. The ring must sit on the fold crests, keep its shape round, and the
@@ -85,6 +85,16 @@ for (const fig of ["man", "child"]) {
   const m0 = K.measureWorn({ P: bt.P, src: bt.P, T: bt.T, u, field: B.F, under: [B.BP, cloth.P], layers: [cloth.P] });
   ok("child: a ring fit turned down falls back to a rigid seat only if that sinks the belt no deeper than drawn, else stays as drawn (breaks nokeep, rigidbelow)",
     r.method !== "ring fit" && r.report.below <= m0.below + 10, r.method + (r.fellBack ? " (" + r.fellBack + ")" : "") + "; under the cloth as drawn " + m0.below + ", now " + r.report.below); }
+// a real figure: Mara (her painted Meshy pieces on her MakeHuman body, a tunic made by Clothe, 4 Dec; test/mara_belt_fit.json.gz is
+// the page's fit input with her belt alone). Her belt is drawn sunk in the body (1,436 points), so few of its cells read and
+// most of those show; the ring fit clear of the body must be kept, not turned down for its larger count (break showcount: the
+// rigid seat, 862 points in the body, hidden in the tunic)
+{ const zlib = require("zlib"), D = require("../drape_core.js");
+  const dec = v => { if (Array.isArray(v)) return v.map(dec); if (v && typeof v === "object") { if (v.__t) { const b = Buffer.from(v.b64, "base64"); return new global[v.__t](b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); } const o = {}; for (const k in v) o[k] = dec(v[k]); return o; } return v; };
+  const inp = dec(JSON.parse(zlib.gunzipSync(require("fs").readFileSync(require("path").join(__dirname, "mara_belt_fit.json.gz"))).toString())); inp.D = D;
+  const r = K.fitPieces(inp), rep = r.reports[0] || {};
+  ok("Mara: her belt, drawn sunk in her body, is fitted round her made tunic as a ring, clear of the body (break showcount: the rigid seat, in the body)",
+    rep.method === "ring fit" && rep.inside === 0, rep.method + (rep.fellBack ? " (" + rep.fellBack + ")" : "") + "; in the body " + rep.inside + ", showing " + rep.show + " of " + rep.cells); }
 console.log("time " + ((Date.now() - t0) / 1000).toFixed(1) + " s");
 console.log(fail ? fail + " belt check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all " + pass + " belt checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : ""));
 process.exit(fail ? 1 : 0);
