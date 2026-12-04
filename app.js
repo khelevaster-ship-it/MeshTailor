@@ -1740,13 +1740,26 @@
   // belts, boots and gear fitted onto it
   function clotheCard() {
     return new Promise(res => { const box = $("clotheCard"); box.hidden = false; S.clotheCardOpen = true;
-      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheTunic").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; res(v); };
-      $("clotheTunic").onclick = () => done("tunic"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null); $("clotheTunic").focus(); });
+      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheTunic").onclick = $("clotheDress").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; res(v); };
+      $("clotheTunic").onclick = () => done("tunic"); $("clotheDress").onclick = () => done("dress"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
+      // (the pattern the figure's own garment is labelled with is offered first: a piece cut as Dress in MeshShears offers the
+      // dress; flag noPatternByLabel, break patternlabel)
+      const want = S.noPatternByLabel ? "tunic" : clothePatternOf(); ["Tunic", "Dress", "Toga"].forEach(k => $("clothe" + k).classList.toggle("primary", k.toLowerCase() === want)); $("clothe" + want[0].toUpperCase() + want.slice(1)).focus(); });
+  }
+  // which built-in pattern the figure's own garment asks for, by its label: dress (dress, gown, frock), toga (one shoulder), else tunic
+  function clothePatternOf() {
+    for (const q of S.pieces) { if (q.role === "body" || q.garment) continue; const g = FitCore.garmentByName(q.name); if (!g || g.missing) continue;
+      if (g.shoulders === "one") return "toga"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
+    return "tunic";
   }
   const CLOTHE_REFS = {
     tunic: { files: [["test_model/tobb_body.js", "Tobb_body.glb"], ["test_model/tobb_pieces.js", "Tobb_hunter_test_model_all_pieces.glb"]], body: m => m.f === 0, cut: m => m.f === 1 && m.mesh.name === "Tunic", extras: m => m.f === 1 && m.mesh.name === "Belt",
       // (his other pieces lay over the tunic and left their colour on its picture: belt and strap lines, the pelt's shadow)
       over: m => m.f === 1 && !/^(Tunic|underwear|Boots)/.test(m.mesh.name) },
+    // (Mara's dress, cut in MeshShears from her painted Meshy figure, on her MakeHuman body; her belt marks the waist; her strap,
+    // bag, herbs and belt lay over it and left their colour on its picture)
+    dress: { files: [["test_model/mara_dress.js", "Mara_dress_reference.glb"]], body: m => m.mesh.name === "Mara_body", cut: m => m.mesh.name === "Dress", extras: m => m.mesh.name === "Belt",
+      over: m => /^(Strap|Bag|Herbs|Belt)$/.test(m.mesh.name) },
     toga: { files: [["test_model/boy_toga.js", "Boy_toga_reference.glb"]], body: m => m.k === 0, cut: m => m.k === 1, extras: () => false, over: () => false, pushOut: 0.004 } };
   async function clotheRef(kind) {
     const R = CLOTHE_REFS[kind], M = window.MeshTailorTestModel || {}, all = [];
@@ -1761,7 +1774,7 @@
     const body = S.pieces.find(q => q.role === "body"); if (!body) { toast("Open a body first, or start from a new body.", 3000); return null; }
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
     kind = kind || await clotheCard(); if (!kind) return null;
-    const name = kind === "toga" ? "Toga" : "Tunic";
+    const name = kind === "toga" ? "Toga" : kind === "dress" ? "Dress" : "Tunic";
     showLoading("Putting the reference " + name.toLowerCase() + " on the body…"); await new Promise(r => setTimeout(r, 30));
     let ref, warped;
     try { ref = await clotheRef(kind);
