@@ -62,8 +62,10 @@ Export gives you `dressed.glb`, or one file per piece, with every piece's points
 
 **Rigged export and pose check:** load a body with a skeleton and the export carries its bones, with weights copied
 onto every garment (smoothed where bones meet) and each solid piece on the one bone it sits on, so a posing tool opens
-it ready to move. The **pose check** shows the dressed figure in an A pose, T pose, arms up, a crouch or a stride, with
-any cloth pushed into the body marked in red. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
+it ready to move. Fitted belts, straps, boots and pelts follow the body's bones under them (a belt or strap only the
+trunk's, so it bends at the waist and not down the thighs); a knife or buckle stays on one bone. The **pose check**
+shows the dressed figure in an A pose, T pose, arms up, a crouch or a stride, with any cloth or fitted piece pushed into
+the body marked in red. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
 3ds Max skeletons by their bone names; for any other, click its twelve joints once. Clips made facing +X (as in Unreal with X forward) play one to one with **Export facing +X** on (Display card); off, the file keeps the standard glTF facing.
 
 **The game skeleton and New body:** a body on MakeHuman's points (a MakeHuman or MPFB body) gets a full game skeleton
@@ -127,7 +129,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Straps (taut over the crests of the folds under them, sagging a little between the crests they rest on, their own width and thickness kept, never in the cloth; a pelt fitted after a strap lies on it; strap halves whose ends face each other within 6 cm are drawn together; a strap drawn thin under another piece fitted at its full width; a strap with a pad fused in fitted as its band with the pad seated over it) | `node test/fit_strap_checks.js` | 14 pass; 9 breaks each fail |
 | Tobb's straps fitted in the page (they lie on his tunic, and the opening the cut left under them is closed with cloth from beside it; the tunic's own openings and the boots are left alone; one Ctrl+Z) | `node test/fit_fill_page_checks.js` | 6 pass; 3 breaks each fail |
 | Tobb's strap and shoulder pad fused into one piece by MeshShears, fitted on a tunic made by Clothe (the pad graded onto his shoulder and lying on the tunic, 25 mm or nearer at its middle; each band fitted, never riding the belt whole, 20 mm or nearer) | `node test/fused_strap_page_checks.js` | 3 pass; 4 breaks each fail |
-| Fitted pieces follow a made garment (Tobb in a tunic made by Clothe: his braided belt goes round it as a ring and is worn over it, so it shows; his straps lie on it; tighten the tunic and once it rests the fitted pieces are fitted again onto it, one Ctrl+Z takes back both; a piece that cannot fit the new shape keeps its fit; his front strap fitted at its full width under the pelt; his pelt sized onto his shoulder and laid on the tunic) | `node test/follow_fit_page_checks.js` | 10 pass; 7 breaks each fail |
+| Fitted pieces follow a made garment (Tobb in a tunic made by Clothe: his braided belt goes round it as a ring and is worn over it, so it shows; his straps lie on it; tighten the tunic and once it rests the fitted pieces are fitted again onto it, one Ctrl+Z takes back both; a piece that cannot fit the new shape keeps its fit; his front strap fitted at its full width under the pelt; his pelt sized onto his shoulder and laid on the tunic; the pose table: his belt bends with his waist and not his thighs, his pelt follows his shoulder, his knife stays rigid on one bone) | `node test/follow_fit_page_checks.js` | 13 pass; 10 breaks each fail |
 | Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 8 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |

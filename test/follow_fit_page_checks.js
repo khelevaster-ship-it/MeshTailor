@@ -7,6 +7,9 @@
 //   nowiden (Tobb's front strap is fitted as thin as Meshy drew it under the pelt: 22 mm, the rest 35 to 40)
 //   wholecross (Tobb's pelt, its smooth seat folded over, is judged moved whole by crossing counts the move cannot change, and
 //   falls back to the rigid seat 34 mm off the made tunic)
+//   fitfold (the fitted belt keeps the weights it read off the thighs: it stretched and its walls parted 71% in a crouch)
+//   onebone (every fitted piece on one bone: the pelt goes into the shoulder as the arm lifts, 854 points in T against 324 at rest)
+//   rideone (the knife riding the belt takes the body's weights like cloth and bends)
 //   nojoin (Tobb's two strap halves are fitted each on its own and stop 4 cm apart behind his shoulder)
 // Joel 1 Dec: "The fittings should be planned around fitting the made clothes not the cut clothes" and "What happens when i
 // make a made garment tighter? Di i then have to manually adjust edgy accessory?". The test model (Tobb) with his cut tunic and
@@ -22,6 +25,9 @@ const BREAKS = {
   beltbumps: ["fit_core.js", "if (BRK !== \"beltbumps\") { let rm0", "if (false) { let rm0"],
   fitunder: ["app.js", "if (S.noFitOver || !gp) return;", "return;"],
   wholecross: ["fit_core.js", "BRK === \"wholecross\" ? false : \"whole\"", "false"],
+  fitfold: ["app.js", "if (fold && !S.noFitFold)", "if (false)"],
+  onebone: ["app.js", "p.fit ? !!p.fit.rigid || !!S.noFitBend", "p.fit ? true"],
+  rideone: ["app.js", "p.fit ? !!p.fit.rigid || !!S.noFitBend", "p.fit ? false"],
   nojoin: ["fit_core.js", "if (BRK === \"nojoin\") return [];", "return [];"],
   nowiden: ["fit_core.js", "if (BRK !== \"nowiden\" && !o.noWiden && nS >= 10) {", "if (false) {"],
 };
@@ -64,6 +70,20 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     return { med: 1000 * d[Math.floor(d.length / 2)] / S.unit, m: pe.fit && pe.fit.method, inside: pe.fit && pe.fit.report && pe.fit.report.inside }; });
   check("pelt: Tobb's pelt is sized onto his shoulder and lies on the made tunic, its middle 25 mm or nearer, not left on the rigid seat or as drawn (break wholecross: the rigid seat, 34 mm)",
     pl.med <= 25 && !/rigid seat|as drawn/.test(pl.m || ""), "middle " + pl.med.toFixed(0) + " mm off the tunic; " + pl.m);
+
+  // 1q. The pose table (fitting plan step 10): every fitted piece in A, T, arms up, crouch and stride against itself at rest
+  const tab = await pg.evaluate(() => window.__clothpinApi.poseTable());
+  if (process.env.POSE_TABLE) fs.writeFileSync(process.env.POSE_TABLE, JSON.stringify(tab, null, 1));
+  const PO = ["a", "t", "armsup", "crouch", "stride"], pct = v => (100 * v).toFixed(1) + "%";
+  { const r = tab && tab.Belt, worst = r ? Math.max(...PO.map(p => Math.max(r[p].stretch, r[p].walls))) : 1, ins = r ? Math.max(...PO.map(p => r[p].inside)) : 1;
+    check("pose table: Tobb's fitted belt bends with his waist, not his thighs: in every pose it stretches and its walls part 2% or less and nothing of it goes into the body (break fitfold: 71% in a crouch)",
+      worst <= 0.02 && ins === 0, r ? PO.map(p => p + " " + pct(Math.max(r[p].stretch, r[p].walls)) + (r[p].inside ? " in " + r[p].inside : "")).join(", ") + "; " + r.bones : "no table"); }
+  { const r = tab && tab.Shoulder_pelt, add = r ? Math.max(r.a.inside, r.t.inside) - r.rest.inside : 999;
+    check("pose table: Tobb's pelt follows his shoulder as the arms go out: in A and T no more than 50 more of its points are in the body than at rest (break onebone: 530 more in T)",
+      add <= 50, r ? "rest " + r.rest.inside + ", A " + r.a.inside + ", T " + r.t.inside + " (crouch " + r.crouch.inside + ", arms up stretch " + pct(r.armsup.stretch) + ", reported)" : "no table"); }
+  { const r = tab && tab.Knife, worst = r ? Math.max(...PO.map(p => r[p].rigidErr)) : 1;
+    check("pose table: Tobb's knife stays rigid on one bone in every pose, its error under 0.1% of its size (break rideone: it bends)",
+      worst < 0.001 && r.bones === "one bone", r ? "worst " + (100 * worst).toFixed(3) + "%; " + r.bones + "; in the body: " + PO.map(p => p + " " + r[p].inside).join(", ") + " (reported)" : "no table"); }
 
   // 1a. Tobb's strap comes in two pieces (front over the shoulder, back): their ends meet behind the shoulder (Joel 1 Dec, his
   // pins: "strap dooesnt connect"; drawn 4 cm apart under the pelt)

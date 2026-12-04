@@ -3355,7 +3355,19 @@
       else if (p.rig && p.rig.skel !== sk && (p.rig.k || 4) === 4 && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
         const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(n * 4); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w }; how = "own"; }
       else if (p.rig && p.rig.skel === sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
-      else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid: p.role === "solid" && (p.guess !== "cloth" || !!S.noGarmentBend) && !S.noRigidSolids, smooth: S.noWeightSmooth ? 0 : 6, surf }); how = p.role === "solid" && !S.noRigidSolids ? "one bone" : "copied"; }
+      else {
+        // (a fitted piece follows the bones its own fit kind says: a belt, boots, a strap or a pelt take the body's weights
+        // under them so they bend at the waist, knee and ankle with it; a knife or buckle (a rigid fit) stays on one bone.
+        // Tobb's boots on one bone let the shin show past their tops in a crouch, 4 Dec; flag noFitBend: every fitted piece
+        // on one bone, break onebone)
+        const rigid = p.role === "solid" && !S.noRigidSolids && (p.fit ? !!p.fit.rigid || !!S.noFitBend : p.guess !== "cloth" || !!S.noGarmentBend);
+        wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : 6, surf }); how = rigid ? "one bone" : "copied";
+        // (a fitted soft piece: a belt or strap is worn on the trunk, so what it read off the thighs and upper arms goes to the
+        // bone above them (Tobb's belt pulled 71% out of shape down his thighs in a crouch, 4 Dec; flag noFitFold, break fitfold))
+        if (p.fit && !rigid) {
+          const fold = { belt: ["thigh", "upperarm"], strap: ["thigh", "upperarm"], pelt: ["thigh", "forearm"] }[p.fit.kind];
+          if (fold && !S.noFitFold) { const rm = boneRoles(sk).map; wt = RigCore.foldWeights(wt, sk.bones, fold.flatMap(r => [rm[r + "_L"], rm[r + "_R"]])); }
+        } }
       if (S.noWeightCopy && p !== body) { wt = { idx: new Uint16Array(n * 4), w: new Float32Array(n * 4) }; for (let i = 0; i < n; i++) wt.w[i * 4] = 1; }
       // four weights a point for drawing; a body with eight keeps all eight in the file (JOINTS_1 / WEIGHTS_1)
       const K = wt.k || 4, I0 = new Uint16Array(n * 4), W0 = new Float32Array(n * 4);
@@ -3417,7 +3429,7 @@
     const bodyPart = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bodyPart.rest, bodyPart.idx, bodyPart.w, Ms, bodyPart.k), surf = RigCore.surface(BP, rg.bodyT);
     const counts = [], dots = [];
     for (const q of rg.parts) {
-      if (q.p === rg.body || q.p.role !== "cloth") continue;
+      if (q.p === rg.body || q.p.role !== "cloth" && !q.p.fit) continue;
       const G = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), ins = RigCore.insidePoints(BP, rg.bodyT, G, 0.002 * S.unit, surf);
       counts.push({ name: q.p.name, inside: ins.length, of: G.length / 3 }); for (const i of ins) dots.push(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]);
     }
@@ -3425,8 +3437,27 @@
     scene.add(rg.group); root.visible = false; poseView = { name, group: rg.group, counts, rg };
     document.querySelectorAll("#poseList button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pose === name)));
     const bad = counts.filter(c => c.inside > 0);
-    setPoseStatus(RigCore.POSES[name].label + ": " + (counts.length ? (bad.length ? bad.map(c => c.name + " has " + c.inside + " spot" + (c.inside > 1 ? "s" : "") + " in the body (red)").join("; ") : "no cloth goes into the body") : "no cloth pieces to check") + ". Any edit brings the fitting back.");
+    setPoseStatus(RigCore.POSES[name].label + ": " + (counts.length ? (bad.length ? bad.map(c => c.name + " has " + c.inside + " spot" + (c.inside > 1 ? "s" : "") + " in the body (red)").join("; ") : "nothing worn goes into the body") : "no cloth or fitted pieces to check") + ". Any edit brings the fitting back.");
     kick(); return poseView;
+  }
+  // the pose table (fitting plan step 10): every fitted piece in every pose, against itself at rest: points in the body,
+  // footprint where what is under it shows past it (share, and at rest), how far it is from a rigid move of itself, stretch
+  // and how far its walls part (95th percentile). Nothing in the fitting changes
+  function poseTable(poses) {
+    poses = poses || ["a", "t", "armsup", "crouch", "stride"]; const rows = {}, u = S.unit;
+    const rg0 = riggedGroup(true); if (!rg0) return null;
+    const clothRest = rg0.parts.filter(q => q.p.role === "cloth").map(q => q.rest), bodyRest = rg0.parts.find(q => q.p === rg0.body).rest;
+    const cell = (G, q, under, BP, surf) => { const m = FitCore.measureWorn({ P: G, T: q.T, src: q.rest, u, under, noCross: true });
+      return { inside: BP ? RigCore.insidePoints(BP, rg0.bodyT, G, 0.002 * u, surf).length : 0, show: m.showShare, rigidErr: m.rigidErr, stretch: m.stretchP95, walls: m.thickP95 }; };
+    { const surf = RigCore.surface(bodyRest, rg0.bodyT); for (const q of rg0.parts) if (q.p.fit) rows[q.p.name] = { kind: q.p.fit.kind, bones: q.how, rest: cell(q.rest, q, [bodyRest].concat(clothRest), bodyRest, surf) }; }
+    for (const name of poses) {
+      const v = showPose(name); if (!v) { closePose(); return null; }
+      const rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements);
+      const bp = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), surf = RigCore.surface(BP, rg.bodyT);
+      const cloth = rg.parts.filter(q => q.p.role === "cloth").map(q => RigCore.skin(q.rest, q.idx, q.w, Ms, q.k));
+      for (const q of rg.parts) if (q.p.fit && rows[q.p.name]) rows[q.p.name][name] = cell(RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), q, [BP].concat(cloth), BP, surf);
+    }
+    closePose(); return rows;
   }
   function setPoseStatus(msg) {
     const el = $("poseStatus"); if (!el) return;
@@ -3732,6 +3763,6 @@
   requestAnimationFrame(frame);
 
   // hooks for the checks
-  window.__clothpinApi = { clothe, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { clothe, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();

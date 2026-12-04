@@ -17,9 +17,9 @@ const BREAKS = {
   // no smoothing: where two bones meet, a garment's weight jumps from one to the other and the cloth tears
   rigsmooth: ["rig_core.js", "const rounds = opts.smooth === undefined ? 6 : opts.smooth;", "const rounds = 0;"],
   // a solid piece gets mixed weights like cloth, so a bracelet bends
-  rigsolid: ["app.js", 'rigid: p.role === "solid" && (p.guess !== "cloth" || !!S.noGarmentBend) && !S.noRigidSolids', "rigid: false"],
+  rigsolid: ["app.js", 'const rigid = p.role === "solid" && !S.noRigidSolids && (p.fit', "const rigid = false && (p.fit"],
   // a garment still set to Solid (everything comes in Solid) goes out stiff on one bone, so a leg goes through a skirt
-  garmentbend: ["app.js", '(p.guess !== "cloth" || !!S.noGarmentBend)', "true"],
+  garmentbend: ["app.js", 'p.guess !== "cloth" || !!S.noGarmentBend);', "true);"],
   // Mixamo's "UpLeg" is not read as a thigh
   rignames: ["rig_core.js", '["thigh", /^(thigh|upleg|', '["thigh", /^(thigh|'],
   // forward is not checked against the toes, so a figure facing the other way crouches backwards

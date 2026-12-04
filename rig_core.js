@@ -231,6 +231,22 @@
     return out;
   }
 
+  // foldWeights: the weight a point has on a folded bone (or anything below it) goes to the nearest bone above that is not
+  // folded: a belt's weights on the thighs go to the hips, so a crouch does not drag its lower edge down the legs.
+  // wt: { idx, w, k }, bones: [{ parent }], roots: bone indices to fold. Returns a new { idx, w, k: 4 }
+  function foldWeights(wt, bones, roots) {
+    const K = wt.k || 4, n = wt.idx.length / K, R = new Set(roots.filter(r => r !== undefined && r >= 0));
+    const folded = b => { for (let i = b; i >= 0; i = bones[i].parent) if (R.has(i)) return true; return false; };
+    const to = bones.map((_, b) => { let i = b; while (i >= 0 && folded(i)) i = bones[i].parent; return i < 0 ? b : i; });
+    return topFour(n, i => { const m = new Map(); for (let k = 0; k < K; k++) { const x = wt.w[i * K + k]; if (x > 0) { const b = to[wt.idx[i * K + k]]; m.set(b, (m.get(b) || 0) + x); } } return m; });
+  }
+  function topFour(n, mapOf) {
+    const idx = new Uint16Array(n * 4), w = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { const top = [...mapOf(i)].sort((a, b) => b[1] - a[1]).slice(0, 4), s = top.reduce((a, t) => a + t[1], 0) || 1;
+      top.forEach(([b, x], k) => { idx[i * 4 + k] = b; w[i * 4 + k] = x / s; }); }
+    return { idx, w, k: 4 };
+  }
+
   /* ---------- poses ---------- */
   // each limb part's direction as [out to its own side, up the body, forward]; L and R may differ (a stride)
   const POSES = {
@@ -288,6 +304,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, skin, insidePoints, bodyFrame, applyPose };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
