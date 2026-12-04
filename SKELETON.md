@@ -65,11 +65,17 @@ hands have it, every time it fits the skeleton and whenever a body comes with th
   near the knuckles they are evened out over the skin's neighbours. Along the finger, the weights passed to the next
   bone about 1 cm before each joint (skin in front of the joint turned with the bone past it and folded into the
   crease); they now pass evenly across the joint.
-- A finger already within 2 mm of its place is left alone, so a file fixed once stays as it is.
+- **Depth:** the skeleton also ran the finger joints along the back of the fingers or up to 6 mm outside them, so a
+  finger bent about a pivot outside itself and its pad swung out into the other fingers. Each finger's three joints
+  now sit inside it, 40% of the way from the back skin to the pad (the bones lie nearer the back; MakeHuman's own rig
+  puts them at 44 to 55%), read where the line through the joint toward the palm meets the skin. The thumb's joints
+  were already inside the thumb and are not moved.
+- A knuckle within 3 mm of its place, or a joint within 1 mm of its depth, is left alone, so a file fixed once stays
+  as it is.
 
 `BodyCore.fixKnuckles` in `body_core.js` does this; `tools/fix_knuckles.js <in.glb> <out.glb>` does the same to a file
-exported before it (only the knuckle bones, the bone under each, their inverse bind matrices in every skin, and the
-body's weights change; the body at rest does not move). In an engine, take the bone places from an export made now.
+exported before it (only the finger bones, their inverse bind matrices in every skin, and the body's weights change;
+the body at rest does not move). In an engine, take the bone places from an export made now.
 
 ## Twist bones
 

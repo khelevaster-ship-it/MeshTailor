@@ -134,7 +134,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 8 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 35 pass; 19 breaks each fail |
-| New body and the game skeleton (finger knuckles where measured hands have them, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 23 pass; 12 breaks each fail |
+| New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 24 pass; 13 breaks each fail |
 | Twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 4 pass; 3 breaks each fail |
 
 The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
