@@ -3312,15 +3312,25 @@
   function autoSkeleton() {
     if (S.noAutoSkeleton || !window.BodyCore || !window.MeshTailorSkeleton) return;
     for (const p of S.pieces) {
-      if (p.role !== "body" || (p.rig && !p.rig.auto) || p.autoTried === p.mesh.geometry) continue;
+      if (p.role === "body" && p.rig && !p.rig.auto) { knuckles(p); continue; }
+      if (p.role !== "body" || p.autoTried === p.mesh.geometry) continue;
       p.autoTried = p.mesh.geometry; const g = p.mesh.geometry;
       if (!BodyCore.onMakeHumanPoints(g.attributes.position.count, g.index && g.index.array)) continue;
       p.mesh.updateMatrixWorld(); const P = new Float32Array(g.attributes.position.array); { const v = new THREE.Vector3(); for (let i = 0; i < P.length; i += 3) { v.set(P[i], P[i + 1], P[i + 2]).applyMatrix4(p.mesh.matrixWorld); P[i] = v.x; P[i + 1] = v.y; P[i + 2] = v.z; } }
       const f = BodyCore.fitSkeleton(P); if (!f) continue;
       // the fit is in the world as the body stands now; the rig keeps bones in the body's own frame
       const inv = p.mesh.matrixWorld.clone().invert(), used = new Uint8Array(f.bones.length); for (let i = 0; i < f.idx.length; i++) if (f.w[i] > 0.05) used[f.idx[i]] = 1;
-      p.rig = { skel: { bones: f.bones.map(b => ({ name: b.name, parent: b.parent, kind: b.kind, world: new THREE.Matrix4().fromArray(b.world).premultiply(inv).toArray() })), used, game: true }, idx: f.idx, w: f.w, k: f.k, auto: true };
+      p.rig = { skel: { bones: f.bones.map(b => ({ name: b.name, parent: b.parent, kind: b.kind, world: new THREE.Matrix4().fromArray(b.world).premultiply(inv).toArray() })), used, game: true }, idx: f.idx, w: f.w, k: f.k, auto: true, knuckles: f.knuckles };
     }
+  }
+  // a body that came with the game skeleton (by its bone names, as from the game or an earlier export): its finger
+  // knuckles moved to their measured place and its skin round them to match, once (BodyCore.fixKnuckles). The bones
+  // are shared with the pieces rigged with it, so they all follow
+  function knuckles(p) {
+    const r = p.rig; if (S.noKnuckleFix || !window.BodyCore || !r || r.knuckles || !r.skel || !r.skel.bones.some(b => b.name === "index_01_l" || b.name === "index_01_r")) return;
+    const g = p.mesh.geometry, n = g.attributes.position.count, K = r.k || 4; if (r.idx.length / K !== n) return;
+    const f = BodyCore.fixKnuckles(r.skel.bones, g.attributes.position.array, r.idx, r.w, K, g.index && g.index.array);
+    f.bones.forEach((b, i) => { r.skel.bones[i].world = b.world; }); r.idx = f.idx; r.w = f.w; r.knuckles = f.moved;
   }
   // a group holding the body's bones and every piece as a skinned mesh on them, in the world as it stands now.
   // The body keeps its own weights; a piece that came rigged with the body and was never moved (eyes, teeth) keeps

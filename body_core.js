@@ -126,9 +126,93 @@
       fix[i] = f; q.premultiply(f);
       out.push({ name: b.name, parent: b.parent, kind: b.kind, world: new T.Matrix4().compose(moved[i], q, sc).toArray() });
     });
-    return { bones: out, idx: K.idx, w: K.w, k: K.k, scale: sim.s };
+    // the finger knuckles to their measured place, and the skin round them to match (fixKnuckles)
+    const kn = fixKnuckles(out, P, K.idx, K.w, K.k, K.tri);
+    return { bones: kn.bones, idx: kn.idx, w: kn.w, k: K.k, scale: sim.s, knuckles: kn.moved };
   }
 
-  const api = { N, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  /* ---------- the finger knuckles ---------- */
+  // Where each finger's first joint (the knuckle, index_01 .. pinky_01) sits along the line from the wrist through the
+  // finger's joints to its tip, as a share of that line: measured on 50 people's hands in ContactPose (Brahmbhatt et
+  // al., ECCV 2020, MIT licence; 21 measured joints a hand, one hand a person, the median). The game skeleton had the
+  // knuckles 16 to 19 mm out toward the fingertips (where the fingers part, not where they bend: the index at 0.60 of
+  // the way, against the measured 0.51), so a finger bent from inside itself and its tip never reached the middle of
+  // the palm. The next two joints were where measured hands have them (within 2 mm).
+  const KNUCKLE = { index: 0.506, middle: 0.467, ring: 0.469, pinky: 0.529 };
+  // bones: [{ name, parent, world (16, column major) }], P: the body's points (flat xyz, the bones' frame), idx/w: k
+  // weights a point, T: the body's triangles. For each finger on each hand:
+  //  1. its knuckle bone goes back along the wrist-to-knuckle line to its measured place, turned to aim at the next
+  //     joint as before (a bone's world matrix holds its own place, so nothing else moves);
+  //  2. the skin round the knuckle: the weights shared by the hand and the four knuckle bones are evened out over the
+  //     skin's neighbours, near the knuckles only (they already changed from hand to finger round the real knuckle;
+  //     evening them stops single points being dragged across the bend);
+  //  3. the two finger joints beyond: the weights there changed to the next bone about 1 cm before its joint, so skin
+  //     in front of a joint turned with the bone past it and folded into the crease; they now change from one bone to
+  //     the next evenly across the joint (a third of the middle finger bone's length each way).
+  // A finger whose knuckle is already within 2 mm of its place is left as it is, so a second run changes nothing.
+  // Returns { bones (a new list), idx, w (new arrays), moved: [{ bone, mm }] }; a skeleton without these bones comes
+  // back unchanged.
+  function fixKnuckles(bones, P, idx, w, k, T) {
+    const V = root.THREE.Vector3, Q = root.THREE.Quaternion, M4 = root.THREE.Matrix4, at = new Map(bones.map((b, i) => [b.name, i]));
+    const out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })), moved = [], n = P.length / 3;
+    idx = Uint16Array.from(idx); w = Float32Array.from(w);
+    const pin = root.__clothpin || {}; if (pin.noKnuckles) return { bones: out, idx, w, moved };
+    const head = i => new V(out[i].world[12], out[i].world[13], out[i].world[14]), pt = i => new V(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+    const share = (i, b) => { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === b) x += w[i * k + j]; return x; };
+    let nb = null;   // the skin's neighbours, made when first needed
+    const neighbours = () => { if (nb) return nb; nb = Array.from({ length: n }, () => []); const add = (a, b) => { if (a !== b && !nb[a].includes(b)) nb[a].push(b); };
+      if (T) for (let t = 0; t + 2 < T.length; t += 3) { const a = T[t], b = T[t + 1], c = T[t + 2]; add(a, b); add(b, a); add(b, c); add(c, b); add(a, c); add(c, a); } return nb; };
+    // a point's weights rewritten: its share of the bones in grp replaced by the given amounts (the rest kept), the k
+    // biggest kept and summing to 1
+    const rewrite = (i, grp, amounts) => {
+      const m = new Map(); for (let j = 0; j < k; j++) { const b = idx[i * k + j], x = w[i * k + j]; if (x > 0 && !grp.includes(b)) m.set(b, (m.get(b) || 0) + x); }
+      grp.forEach((b, g) => { if (amounts[g] > 1e-6) m.set(b, (m.get(b) || 0) + amounts[g]); });
+      const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), s = top.reduce((a, e) => a + e[1], 0) || 1;
+      for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / s : 0; }
+    };
+    for (const s of ["l", "r"]) {
+      const hand = at.get("hand_" + s), done = [];
+      if (hand === undefined) continue;
+      for (const f in KNUCKLE) {
+        const a = at.get(f + "_01_" + s), b = at.get(f + "_02_" + s), c = at.get(f + "_03_" + s);
+        if ([a, b, c].some(x => x === undefined)) continue;
+        // the fingertip: the point on the last bone farthest from its joint
+        const C = head(c); let tip = null, far = -1;
+        for (let i = 0; i < n; i++) { if (share(i, c) < 0.5) continue; const d = pt(i).distanceToSquared(C); if (d > far) { far = d; tip = pt(i); } }
+        if (!tip) continue;
+        const H = head(hand), A = head(a), B = head(b), L1 = A.distanceTo(H), L = L1 + B.distanceTo(A) + C.distanceTo(B) + tip.distanceTo(C), want = KNUCKLE[f] * L;
+        if (!(L1 > 1e-6) || L1 - want < 0.002 * L / 0.19) continue;   // (2 mm on a hand 19 cm from wrist to fingertip)
+        const nA = H.clone().lerp(A, want / L1), M = new M4().fromArray(out[a].world), p = new V(), q = new Q(), sc = new V(); M.decompose(p, q, sc);
+        q.premultiply(new Q().setFromUnitVectors(B.clone().sub(A).normalize(), B.clone().sub(nA).normalize()));
+        out[a].world = new M4().compose(nA, q, sc).toArray();
+        moved.push({ bone: out[a].name, mm: +(A.distanceTo(nA) * 1000).toFixed(1) }); done.push({ f, a, b, c, nA, B, C });
+      }
+      if (!done.length || pin.noKnuckleWeights) continue;
+      // 2. round the knuckles: the hand and knuckle bones' weights evened out over the neighbours, four rounds, fully
+      // within reach of a moved knuckle and fading out to twice that (reach: 0.45 of that finger's first bone)
+      const grp = [hand].concat(["index", "middle", "ring", "pinky"].map(f => at.get(f + "_01_" + s)).filter(x => x !== undefined)), G = grp.length;
+      const near = new Float32Array(n); let any = false;
+      for (let i = 0; i < n; i++) { const x = pt(i); let v = 0; for (const d of done) { const R = 0.45 * d.B.distanceTo(d.nA), e = x.distanceTo(d.nA); v = Math.max(v, e < R ? 1 : e < 2 * R ? (2 * R - e) / R : 0); } near[i] = v; if (v) any = true; }
+      if (any && T) {
+        const NB = neighbours(), tot = new Float32Array(n); let sh = Array.from({ length: n }, (_, i) => { const m = grp.map(g => share(i, g)), t = m.reduce((x, y) => x + y, 0); tot[i] = t; return t > 0 ? m.map(x => x / t) : m; });
+        for (let r = 0; r < 4; r++) { const nx = sh.slice(); for (let i = 0; i < n; i++) { if (!near[i] || tot[i] < 0.5) continue; const avg = new Float64Array(G); let cnt = 0;
+            for (const j of NB[i]) { if (tot[j] < 0.5) continue; for (let g = 0; g < G; g++) avg[g] += sh[j][g]; cnt++; }
+            if (!cnt) continue; const al = 0.5 * near[i]; nx[i] = sh[i].map((x, g) => (1 - al) * x + al * avg[g] / cnt); } sh = nx; }
+        for (let i = 0; i < n; i++) if (near[i] && tot[i] >= 0.5) rewrite(i, grp, sh[i].map(x => x * tot[i]));
+      }
+      // 3. the finger's next two joints: the change from one bone to the next laid evenly across each joint
+      for (const d of done) {
+        const r = Math.max(1e-4, 0.32 * d.C.distanceTo(d.B));
+        for (const [par, ch, J, dir] of [[d.a, d.b, d.B, d.C.clone().sub(d.B).normalize().add(d.B.clone().sub(d.nA).normalize()).normalize()], [d.b, d.c, d.C, d.C.clone().sub(d.B).normalize()]]) {
+          for (let i = 0; i < n; i++) { const x0 = share(i, par), x1 = share(i, ch), t0 = x0 + x1; if (t0 < 0.05) continue;
+            const t = pt(i).sub(J).dot(dir); if (Math.abs(t) > 3 * r) continue;
+            const u = Math.min(1, Math.max(0, (t + r) / (2 * r))), e = u * u * (3 - 2 * u); rewrite(i, [par, ch], [t0 * (1 - e), t0 * e]); }
+        }
+      }
+    }
+    return { bones: out, idx, w, moved };
+  }
+
+  const api = { N, KNUCKLE, fixKnuckles, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
