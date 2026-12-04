@@ -172,7 +172,7 @@
     return { skel: rec, idx, w, k: 4 };
   }
 
-  const SOLID_WORDS = /knife|dagger|sword|blade|axe|hatchet|spear|arrow|bow\b|boot|shoe|sandal|clog|buckle|bead|bracelet|bangle|ring\b|necklace|amulet|pendant|helmet|helm\b|shield|horn|bone|stone|tooth|claw|club|staff|hammer|pick\b|sheath|scabbard|button|brooch|pin\b|crown|mask|glasses|earring/i;
+  const SOLID_WORDS = /knife|dagger|sword|blade|axe|hatchet|spear|arrow|bow\b|boot|shoe|sandal|clog|buckle|bead|bracelet|bangle|ring\b|necklace|amulet|pendant|helmet|helm\b|shield|horn|bone|stone|tooth|claw|club|staff|hammer|pick\b|sheath|scabbard|button|brooch|pin\b|crown|mask|glasses|earring|pistol|gun\b|mace|torch|bottle|cup\b|lantern|handle|hilt/i;
   const BODY_WORDS = /body|makehuman|skin|human|figure|character|mannequin|avatar/i;
   // a piece named as clothing is never taken for the body by its size alone (25 Nov: no body is needed, so a tunic
   // loaded on its own, or with small pieces, stays a garment)
@@ -331,7 +331,8 @@
   }
   // Get dressed: every piece laid aside goes on where it was drawn, all at once (one Ctrl+Z)
   function getDressed() {
-    const list = S.pieces.filter(p => p.aside && p.role !== "body" && p.role !== "hidden"); if (!list.length || S.noDress) { toast("Everything is already on.", 1800); return 0; }
+    // (a held item (labels.js: Sword, Cup, a Handle...) stays aside: it goes in a hand in MeshGrip, not on the body)
+    const list = S.pieces.filter(p => p.aside && p.role !== "body" && p.role !== "hidden" && pieceKind(p) !== "held"); if (!list.length || S.noDress) { toast("Everything is already on.", 1800); return 0; }
     pushUndo("Get dressed"); let n = 0;
     for (const p of list) { if (p.role !== "solid") continue; p.mesh.position.set(0, 0, 0); p.mesh.quaternion.identity(); p.mesh.scale.setScalar(1); p.mesh.updateMatrixWorld(); p.aside = false; p.solidVersion = (p.solidVersion || 0) + 1; solidMoved(p); n++; }
     S.colDirty = true; wake(); markDirty(); refreshPieceCard();
@@ -1372,7 +1373,7 @@
     if (!p) return;
     { const show = p.role !== "body" && !p.garment, ks = $("fitKind"); $("kindRow").hidden = !show;
       if (show) { ks.options[0].textContent = "Automatic: " + FitCore.KIND_TEXT[FitCore.kindByName(p.name) || pieceGuess(p).kind].toLowerCase(); ks.value = p.opts.kind || ""; $("kindHow").textContent = kindHow(p);
-        $("fitWorn").textContent = p.fit ? "Fit again (from as drawn)" : "Fit onto the body"; $("fitWorn").disabled = pieceKind(p) === "none"; $("fitNote").textContent = p.fit ? "Fitted: " + fitLine(p.fit.report) + "." : ""; } }
+        $("fitWorn").textContent = p.fit ? "Fit again (from as drawn)" : "Fit onto the body"; $("fitWorn").disabled = pieceKind(p) === "none" || pieceKind(p) === "held"; $("fitNote").textContent = pieceKind(p) === "held" ? "Held item. Put it in a hand in MeshGrip." : p.fit ? "Fitted: " + fitLine(p.fit.report) + "." : ""; } }
     const L = layered(), li = L.indexOf(p);
     $("layerNum").textContent = li >= 0 ? li + 1 : "–"; $("layerOf").textContent = L.length;
     $("layerIn").disabled = li <= 0; $("layerOut").disabled = li < 0 || li >= L.length - 1;
@@ -1634,9 +1635,9 @@
     };
   }
   function runGarment(inp, onStep) {
-    const viaWorker = !S.noGarmentWorker && typeof Worker !== "undefined" && DrapeCore.source && GarmentCore.source && FitCore.source;
+    const viaWorker = !S.noGarmentWorker && typeof Worker !== "undefined" && DrapeCore.source && GarmentCore.source && FitCore.source && window.MeshLabels && MeshLabels.source;
     if (viaWorker) return new Promise((res, rej) => { let w;
-      try { const url = URL.createObjectURL(new Blob([DrapeCore.source + "\n" + GarmentCore.source + "\n" + FitCore.source + "\n(" + garmentWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); }
+      try { const url = URL.createObjectURL(new Blob([MeshLabels.source + "\n" + DrapeCore.source + "\n" + GarmentCore.source + "\n" + FitCore.source + "\n(" + garmentWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); }
       catch (e) { w = null; }
       if (!w) { setTimeout(() => { try { res(coreRun(Object.assign({ D }, inp))); } catch (e) { rej(e); } }, 30); return; }
       S.garmentStop = () => { w.terminate(); S.garmentStop = null; rej(new Error("stopped")); };
@@ -3585,7 +3586,7 @@
   function trimmedOf(p) { if (S.noTrimSave) return null; const T = p.mesh.geometry.index ? p.mesh.geometry.index.array : null; if (!T) return null; const out = [];
     for (let f = 0; f < T.length / 3; f++) if (T[f * 3] === T[f * 3 + 1] && T[f * 3 + 1] === T[f * 3 + 2]) out.push(f); return out.length ? b64(new Uint8Array(Int32Array.from(out).buffer)) : null; }
   function stateJson() {
-    return { version: 1, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
+    return { version: 2, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
       files: S.files.map(f => f.name),
       pieces: S.pieces.map(p => ({ name: p.name, file: p.file, role: p.role, opts: p.opts, everLive: p.everLive, layer: p.layer, aside: !!p.aside,
         pos: p.mesh.position.toArray(), quat: p.mesh.quaternion.toArray(), scale: p.mesh.scale.toArray(),
@@ -3611,7 +3612,10 @@
     const order = st.pieces.map(q => { const p = match(q); if (p) used.add(p); return p; });
     st.pieces.forEach((q, i) => {
       const p = order[i]; if (!p) return;
-      p.role = q.role; Object.assign(p.opts, q.opts); p.everLive = !!q.everLive; p.aside = !!q.aside; if (q.layer !== undefined && q.layer !== null) p.layer = q.layer;
+      p.role = q.role; Object.assign(p.opts, q.opts);
+      // (a project kept before the shared labels (version 1) opens with every piece the kind it was: a piece whose kind by
+      // its name changed (a Dagger was rigid gear, now held) keeps its old kind, written in as set by you; break kindmigrate)
+      if (!(st.version >= 2) && !p.opts.kind && !S.noKindMigrate) { const was = FitCore.kindByName(p.name, true), now = FitCore.kindByName(p.name); if (was !== now) p.opts.kind = was || pieceGuess(p).kind; } p.everLive = !!q.everLive; p.aside = !!q.aside; if (q.layer !== undefined && q.layer !== null) p.layer = q.layer;
       p.mesh.position.fromArray(q.pos); p.mesh.quaternion.fromArray(q.quat); p.mesh.scale.fromArray(q.scale);
       if (q.oneLayer) setPieceGeometry(p, { P: new Float32Array(unb64(q.oneLayer.P).buffer), UV: q.oneLayer.UV ? new Float32Array(unb64(q.oneLayer.UV).buffer) : null, T: new Uint32Array(unb64(q.oneLayer.T).buffer), groups: q.oneLayer.groups, own: q.oneLayer.own || null });
       if (q.garment && !S.noGarmentSave) { p.garment = q.garment; garmentLook(p); }

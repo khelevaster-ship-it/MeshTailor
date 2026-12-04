@@ -115,7 +115,9 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Reading a cut under a pelt, a strap or with a standing collar | `node test/read_cover_checks.js` | 4 pass; 3 breaks each fail |
 | Labels, the type and kinds cards | `node test/type_card_checks.js` | 8 pass; 4 breaks each fail |
-| What each accessory is (kinds; a garment such as a tunic or underwear is known by its name and left alone) | `node test/fit_kind_checks.js` | 7 pass; 5 breaks each fail |
+| What each accessory is (kinds; a garment such as a tunic or underwear is known by its name and left alone; a held item such as a Sword, Dagger or Cup is for MeshGrip) | `node test/fit_kind_checks.js` | 9 pass; 7 breaks each fail |
+| Held items in the page: left aside on Get dressed, never fitted, the card says "for MeshGrip"; a project kept before the shared labels opens with every piece as it was | `node test/held_page_checks.js` | 7 pass; 4 breaks each fail |
+| The labels shared with MeshShears and MeshGrip (`labels.js`) are the pinned ones, byte for byte | `node test/shared_checks.js` | 1 pass (3 with the sister tools beside it); 1 break fails |
 | How well an accessory sits (the fit measures) | `node test/fit_measure_checks.js` | 6 pass; 4 breaks each fail |
 | A soft piece seated smoothly (pelt, strap: walls kept, floating pulled in, sunk pushed out, refit agrees, a worse fit falls back) | `node test/fit_seat_checks.js` | 6 pass; 5 breaks each fail |
 | A belt drawn onto the garment as a ring (on the gathers' crests, let out evenly, hangers riding it unbent, a belt cut in halves read and fitted as one, a turned-down ring fit falling back only to a seat no deeper than drawn; man and child) | `node test/fit_belt_checks.js` | 10 pass; 7 breaks each fail |

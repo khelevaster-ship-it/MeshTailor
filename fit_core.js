@@ -6,20 +6,28 @@
   "use strict";
   const BRK = (typeof process !== "undefined" && process.env && process.env.DRAPE_BREAK) || "";
   // the kinds, in the order the chooser shows them; "none" is Leave alone
-  const KINDS = ["belt", "footwear", "strap", "pelt", "gear", "soft", "none"];
-  const KIND_TEXT = { belt: "Belt, sash", footwear: "Boots, shoes, wraps", strap: "Strap, baldric", pelt: "Pelt, cape", gear: "Rigid gear (knife, pouch, bag)", soft: "Other soft piece", none: "Leave alone" };
+  const KINDS = ["belt", "footwear", "strap", "pelt", "gear", "soft", "held", "none"];
+  const KIND_TEXT = { belt: "Belt, sash", footwear: "Boots, shoes, wraps", strap: "Strap, baldric", pelt: "Pelt, cape", gear: "Rigid gear (knife, pouch, bag)", soft: "Other soft piece", held: "Held item: for MeshGrip", none: "Leave alone" };
+  // the labels the three tools share (labels.js): a held item (Sword, Dagger, Axe, Cup...) or its Handle is for MeshGrip, so
+  // it waits beside the body; a name with a worn word ("Dagger sheath") stays worn. Knife stays rigid gear, as before.
+  const LB = (root && root.MeshLabels) || (typeof require === "function" ? (() => { try { return require("./labels.js"); } catch (e) { return null; } })() : null);
   // rigid gear is tested before belts ("Belt pouch" is a pouch, "knife belt hanger" a hanger) and footwear covers Meshy's
   // own "Footwear" and leg wraps (both fell into the gear path on 30 Nov; break kindname: the old belt/boot test only)
   const NAME_RULES = [
-    ["gear", /bag|pouch|purse|knife|dagger|sheath|scabbard|tool|axe|hammer|horn|cup|flask|bead|buckle|herb|amulet|pendant|hanger|quiver/i],
+    ["gear", /bag|pouch|purse|knife|sheath|scabbard|tool|horn|flask|bead|buckle|herb|amulet|pendant|hanger|quiver/i],
     ["belt", /belt|sash|girdle|cinch/i],
     ["footwear", /boot|shoe|sandal|footwear|foot ?wrap|leg ?wrap|puttee|slipper|moccasin|^wraps?\b/i],
     ["strap", /strap|baldric|sling|bandolier/i],
     ["pelt", /pelt|cape|mantle|cloak|shawl|stole|fur\b|hide/i],
   ];
-  function kindByName(name) {
+  // (old: the rule before the shared labels, kept so a project saved before them opens with every piece as it was)
+  function kindByName(name, old) {
     const s = String(name || "").replace(/[_\-.]+/g, " ");
     if (BRK === "kindname") return /belt|sash|girdle|cinch/i.test(s) ? "belt" : /boot|shoe|sandal/i.test(s) ? "footwear" : null;
+    // held first (break kindheld: no held rule, so dagger, axe, hammer and cup fall back to rigid gear, as before)
+    if (!old && BRK !== "kindheld" && LB && (LB.heldByName(name) || LB.isHandle(name))) return "held";
+    if ((old || BRK === "kindheld") && /dagger|axe|hammer|cup/i.test(s)) return "gear";
+    if (BRK === "heldworn" && LB && LB.held.some(h => new RegExp("\\b" + h[0], "i").test(s))) return "held";   // (break heldworn: "Dagger sheath" taken off the belt)
     for (const [k, re] of NAME_RULES) if (re.test(s)) return k;
     // (a garment by its name is not an accessory: it is left alone and is what straps lie on. Tobb's Tunic was guessed a strap
     // and his underwear rigid gear on 1 Dec, so a strap fitted in the page lay on neither; break kindgarment: guessed)

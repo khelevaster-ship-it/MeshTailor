@@ -1,0 +1,2 @@
+# sha256  file  home repo (the labels the three tools share; re-pin in all three when labels.js changes in MeshTailor)
+ec5dee0d02b313bca41f805650e9aff7dcfc8f3a6c20cf9937a12f6871c92547  labels.js  MeshTailor

@@ -1,5 +1,5 @@
 // What each accessory is (its kind): node test/fit_kind_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: kindname kindguess partweld labelindex kindgarment)
+//   (BREAK=<name> makes one feature wrong on purpose: kindname kindguess partweld labelindex kindgarment kindheld heldworn)
 // Synthetic only: a belt, two boots, a strap, a pelt, a knife and an apron built round the test body (garment_body.json)
 // and round a child made from it (70% as tall, 55% as wide), then named, guessed and split into parts.
 "use strict";
@@ -35,6 +35,20 @@ const t0 = Date.now();
   const bad = Object.entries(MS).filter(([n, w]) => { const g = K.garmentByName(n), k = K.kindByName(n); return w === "two" || w === "one" ? !(g && g.shoulders === w) : w === "missing" ? !(g && g.missing) : k !== w; });
   ok("labels: every name MeshShears suggests is read as its pattern or kind (Tunic two shoulders, Toga one, Pants no pattern yet, Belt a belt...; break labelindex)", bad.length === 0,
     bad.length ? "wrong: " + bad.map(b => b[0]).join(", ") : Object.keys(MS).length + " names"); }
+
+// 1c. held items (the shared labels.js): a Sword, Dagger, Axe, Cup, Hammer or a Handle is for MeshGrip, so it is held, not
+//     fitted; a name that also says where it is worn stays worn ("Dagger sheath" on the belt), and Knife stays rigid gear
+//     (break kindheld: no held rule; break heldworn: the worn words ignored). The rule before the labels is kept for
+//     projects kept before them (kindByName(name, true)): a Dagger was rigid gear there, a Sword had no kind by name
+{ const want = { Sword: "held", Dagger: "held", Axe_1: "held", Cup: "held", Handle: "held", Hammer: "held", "Spear": "held", "Sword hilt": "held",
+    "Dagger sheath": "gear", Knife: "gear", "Belt pouch": "gear", "Sword_belt": "belt" };
+  const bad = Object.entries(want).filter(([n, w]) => K.kindByName(n) !== w);
+  ok("held: a sword, dagger, axe, cup, hammer, spear or handle is a held item for MeshGrip; a dagger sheath, a knife and a belt pouch stay worn (breaks kindheld, heldworn)", bad.length === 0,
+    bad.length ? bad.map(([n, w]) => n + " -> " + K.kindByName(n) + " (want " + w + ")").join(", ") : Object.keys(want).length + " names");
+  const old = { Dagger: "gear", Axe_1: "gear", Cup: "gear", Hammer: "gear", Sword: null, Knife: "gear", Belt_1: "belt" };
+  const badOld = Object.entries(old).filter(([n, w]) => K.kindByName(n, true) !== w);
+  ok("held: the rule before the labels still answers as it did (a Dagger rigid gear, a Sword no kind by name), for projects kept before them", badOld.length === 0,
+    badOld.length ? badOld.map(([n, w]) => n + " -> " + K.kindByName(n, true) + " (want " + w + ")").join(", ") : Object.keys(old).length + " names"); }
 
 // the fixtures, round a body
 function fixtures(BP) {
