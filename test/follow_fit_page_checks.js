@@ -5,6 +5,11 @@
 //   beltbumps (a braided belt's bumpy inside read as it is: Tobb's belt stretched 32% and stayed as drawn)
 //   fitunder (the fitted belt stays under the made tunic in the layer order: the cloth is pushed out over it and hides it)
 //   nowiden (Tobb's front strap is fitted as thin as Meshy drew it under the pelt: 22 mm, the rest 35 to 40)
+//   wholecross (Tobb's pelt, its smooth seat folded over, is judged moved whole by crossing counts the move cannot change, and
+//   falls back to the rigid seat 34 mm off the made tunic)
+//   fitfold (the fitted belt keeps the weights it read off the thighs: it stretched and its walls parted 71% in a crouch)
+//   onebone (every fitted piece on one bone: the pelt goes into the shoulder as the arm lifts, 854 points in T against 324 at rest)
+//   rideone (the knife riding the belt takes the body's weights like cloth and bends)
 //   nojoin (Tobb's two strap halves are fitted each on its own and stop 4 cm apart behind his shoulder)
 // Joel 1 Dec: "The fittings should be planned around fitting the made clothes not the cut clothes" and "What happens when i
 // make a made garment tighter? Di i then have to manually adjust edgy accessory?". The test model (Tobb) with his cut tunic and
@@ -19,6 +24,10 @@ const BREAKS = {
   keepfit: ["app.js", "&& q.fit.method !== \"as drawn\" && !S.noKeepFit)", "&& false)"],
   beltbumps: ["fit_core.js", "if (BRK !== \"beltbumps\") { let rm0", "if (false) { let rm0"],
   fitunder: ["app.js", "if (S.noFitOver || !gp) return;", "return;"],
+  wholecross: ["fit_core.js", "BRK === \"wholecross\" ? false : \"whole\"", "false"],
+  fitfold: ["app.js", "if (fold && !S.noFitFold)", "if (false)"],
+  onebone: ["app.js", "p.fit ? !!p.fit.rigid || !!S.noFitBend", "p.fit ? true"],
+  rideone: ["app.js", "p.fit ? !!p.fit.rigid || !!S.noFitBend", "p.fit ? false"],
   nojoin: ["fit_core.js", "if (BRK === \"nojoin\") return [];", "return [];"],
   nowiden: ["fit_core.js", "if (BRK !== \"nowiden\" && !o.noWiden && nS >= 10) {", "if (false) {"],
 };
@@ -51,6 +60,30 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("made tunic: Tobb's braided belt goes round it as a ring and his straps lie on it (break beltbumps: the belt stays as drawn)",
     f1.Belt && f1.Belt.m === "ring fit" && f1.Belt.inside === 0 && ["Strap_1", "Strap_2"].every(n => f1[n] && f1[n].m === "strap: taut over the crests"),
     Object.entries(f1).map(([n, r]) => n + ": " + r.m + (r.st !== undefined ? " " + (100 * r.st).toFixed(0) + "%" : "")).join(", "));
+
+  // 1p. Tobb's pelt on the made tunic: sized onto his shoulder and lying on the tunic (Joel 1 Dec: the pelt floated about 3 cm)
+  const pl = await pg.evaluate(() => { const S = window.__clothpin, W = q => { q.mesh.updateMatrixWorld(); const P = q.mesh.geometry.attributes.position.array, o = new Float32Array(P.length), v = new THREE.Vector3(); for (let i = 0; i < P.length; i += 3) { v.fromArray(P, i).applyMatrix4(q.mesh.matrixWorld); o[i] = v.x; o[i + 1] = v.y; o[i + 2] = v.z; } return o; };
+    const gar = S.pieces.find(q => q.garment), pe = S.pieces.find(q => q.name === "Shoulder_pelt"), G = W(gar), P = W(pe), cs = 0.02 * S.unit, g = new Map();
+    for (let i = 0; i < G.length; i += 3) { const k = Math.floor(G[i] / cs) + "," + Math.floor(G[i + 1] / cs) + "," + Math.floor(G[i + 2] / cs); (g.get(k) || g.set(k, []).get(k)).push(i); }
+    const near = (x, y, z) => { let m = Infinity; const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); for (let r = 1; r <= 4 && m === Infinity; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (G[i] - x) ** 2 + (G[i + 1] - y) ** 2 + (G[i + 2] - z) ** 2; if (d < m) m = d; } return Math.sqrt(m); };
+    const d = []; for (let i = 0; i < P.length; i += 21) d.push(near(P[i], P[i + 1], P[i + 2])); d.sort((a, b) => a - b);
+    return { med: 1000 * d[Math.floor(d.length / 2)] / S.unit, m: pe.fit && pe.fit.method, inside: pe.fit && pe.fit.report && pe.fit.report.inside }; });
+  check("pelt: Tobb's pelt is sized onto his shoulder and lies on the made tunic, its middle 25 mm or nearer, not left on the rigid seat or as drawn (break wholecross: the rigid seat, 34 mm)",
+    pl.med <= 25 && !/rigid seat|as drawn/.test(pl.m || ""), "middle " + pl.med.toFixed(0) + " mm off the tunic; " + pl.m);
+
+  // 1q. The pose table (fitting plan step 10): every fitted piece in A, T, arms up, crouch and stride against itself at rest
+  const tab = await pg.evaluate(() => window.__clothpinApi.poseTable());
+  if (process.env.POSE_TABLE) fs.writeFileSync(process.env.POSE_TABLE, JSON.stringify(tab, null, 1));
+  const PO = ["a", "t", "armsup", "crouch", "stride"], pct = v => (100 * v).toFixed(1) + "%";
+  { const r = tab && tab.Belt, worst = r ? Math.max(...PO.map(p => Math.max(r[p].stretch, r[p].walls))) : 1, ins = r ? Math.max(...PO.map(p => r[p].inside)) : 1;
+    check("pose table: Tobb's fitted belt bends with his waist, not his thighs: in every pose it stretches and its walls part 2% or less and nothing of it goes into the body (break fitfold: 71% in a crouch)",
+      worst <= 0.02 && ins === 0, r ? PO.map(p => p + " " + pct(Math.max(r[p].stretch, r[p].walls)) + (r[p].inside ? " in " + r[p].inside : "")).join(", ") + "; " + r.bones : "no table"); }
+  { const r = tab && tab.Shoulder_pelt, add = r ? Math.max(r.a.inside, r.t.inside) - r.rest.inside : 999;
+    check("pose table: Tobb's pelt follows his shoulder as the arms go out: in A and T no more than 50 more of its points are in the body than at rest (break onebone: 530 more in T)",
+      add <= 50, r ? "rest " + r.rest.inside + ", A " + r.a.inside + ", T " + r.t.inside + " (crouch " + r.crouch.inside + ", arms up stretch " + pct(r.armsup.stretch) + ", reported)" : "no table"); }
+  { const r = tab && tab.Knife, worst = r ? Math.max(...PO.map(p => r[p].rigidErr)) : 1;
+    check("pose table: Tobb's knife stays rigid on one bone in every pose, its error under 0.1% of its size (break rideone: it bends)",
+      worst < 0.001 && r.bones === "one bone", r ? "worst " + (100 * worst).toFixed(3) + "%; " + r.bones + "; in the body: " + PO.map(p => p + " " + r[p].inside).join(", ") + " (reported)" : "no table"); }
 
   // 1a. Tobb's strap comes in two pieces (front over the shoulder, back): their ends meet behind the shoulder (Joel 1 Dec, his
   // pins: "strap dooesnt connect"; drawn 4 cm apart under the pelt)

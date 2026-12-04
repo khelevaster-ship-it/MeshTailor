@@ -751,7 +751,10 @@
   // what a fit must never do (the chain falls back when it does): more points inside the body or under the layers than as drawn,
   // a face turned over, stretch past the cap (30% by default), more self-crossings (10 spare), a part split off
   function worse(m, m0, cap, ring) {
-    const why = [];
+    // (ring === "whole": a piece moved whole (turned, shifted, one scale) cannot turn a face over or cross itself, so the
+    // counts of those, which wander as the measure's grid moves (Tobb's pelt: 8 drawn, 29 moved whole), are not held against
+    // it: his pelt fell back to the rigid seat 34 mm off the made tunic, 4 Dec; break wholecross)
+    const why = [], whole = ring === "whole"; if (whole) ring = false;
     if (m.inside > m0.inside) why.push(m.inside + " points inside the body (as drawn " + m0.inside + ")");
     // (a ring is judged by what shows through it, not by points under the cloth: the skirt flaring out under a belt's lower
     // edge reads as under the cloth there, as it does on a real belt)
@@ -761,10 +764,10 @@
     if (ring && m.show > m0.show + Math.max(5, 0.2 * m0.show)) why.push(m.show + " spots showing through (as drawn " + m0.show + ")");
     if ((!ring || ring === "rigid") && m.below !== undefined && m.below > Math.max(m0.below || 0, 0) + 10) why.push(m.below + " points under the cloth (as drawn " + m0.below + ")");
     // (a ring of a few thousand faces laid round the gathers may turn one or two at a seam: up to 3 more than drawn are let by)
-    if (m.flipped > m0.flipped + (ring ? 3 : 0)) why.push(m.flipped + " faces turned over");
+    if (!whole && m.flipped > m0.flipped + (ring ? 3 : 0)) why.push(m.flipped + " faces turned over");
     if (m.stretchP95 > cap) why.push("stretch " + (100 * m.stretchP95).toFixed(0) + "%");
     // (a belt's two walls drawn close cross here and there wherever it is laid: a ring is allowed up to twice as many as drawn)
-    if (m.crossings !== undefined && m.crossings > (m0.crossings || 0) + (ring ? Math.max(10, m0.crossings || 0) : 10)) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
+    if (!whole && m.crossings !== undefined && m.crossings > (m0.crossings || 0) + (ring ? Math.max(10, m0.crossings || 0) : 10)) why.push(m.crossings + " self-crossings (as drawn " + m0.crossings + ")");
     if (m.parts !== undefined && m.parts !== m0.parts) why.push(m.parts + " parts (as drawn " + m0.parts + ")");
     return why;
   }
@@ -826,7 +829,7 @@
         if (why.length) { fellBack = "smooth seat: " + why.join(", ");
           const gr = BRK === "nograde" ? null : gradedSeat(from, so);
           if (gr) { P = seatSoft(gr.P, so).P; method = "graded seat"; gradedSrc = gr.src; why = worse(measure(P, gr.src), m0, cap);
-            if (why.length) { fellBack += "; graded seat: " + why.join(", "); P = new Float32Array(gr.P); method = "graded, moved whole"; why = worse(measure(P, gr.src), m0, cap); } }
+            if (why.length) { fellBack += "; graded seat: " + why.join(", "); P = new Float32Array(gr.P); method = "graded, moved whole"; why = worse(measure(P, gr.src), m0, cap, BRK === "wholecross" ? false : "whole"); } }
           if (why.length) { if (gr) fellBack += "; moved whole: " + why.join(", "); P = rigidSeat(inp.P, so).P; method = "rigid seat"; gradedSrc = null; why = worse(measure(P), m0, cap);
             if (why.length) { fellBack += "; rigid seat: " + why.join(", "); P = new Float32Array(inp.P); method = "as drawn"; } } } }
     }
