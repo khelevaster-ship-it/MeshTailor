@@ -731,15 +731,12 @@
   // pf: { pattern (the index's JSON for one body), body: { chest, hpsToWaistBack, waistToFloor } in mm }. Returns { m, notes, size }
   // a hand's skin edges (for BodyField.edgesOut): the body's triangle edges further out along each arm than 70% of its reach
   // (the hand and the wrist), the small parts a sleeve's faces can pass through between its points
-  function handEdges(L, P, T) { const hand = handMask(L, P); if (!hand) return new Int32Array(0);
-    const seen = new Set(), out = []; for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const i = T[t + k], j = T[t + (k + 1) % 3]; if (!hand[i] || !hand[j]) continue; const key = Math.min(i, j) * 4294967296 + Math.max(i, j); if (seen.has(key)) continue; seen.add(key); out.push(i, j); }
-    return Int32Array.from(out); }
-  // the hand and wrist points of the body (further out along each arm than 70% of its reach), or null with no arms
-  function handMask(L, P) { const A = armLines(L, P); if (!A) return null; const hand = new Uint8Array(P.length / 3);
+  function handEdges(L, P, T) { const A = armLines(L, P); if (!A) return new Int32Array(0); const hand = new Uint8Array(P.length / 3);
     for (const sd of [1, -1]) { const a = A[sd], pr = i => (P[i * 3] - a.o[0]) * a.a[0] + (P[i * 3 + 1] - a.o[1]) * a.a[1] + (P[i * 3 + 2] - a.o[2]) * a.a[2]; let mx = 0;
       for (let i = 0; i < P.length / 3; i++) if (sd * (P[i * 3] - a.o[0]) > 0 && P[i * 3 + 1] > L.crotch) mx = Math.max(mx, pr(i));
       for (let i = 0; i < P.length / 3; i++) if (sd * (P[i * 3] - a.o[0]) > 0 && P[i * 3 + 1] > L.crotch && pr(i) > 0.7 * mx) hand[i] = 1; }
-    return hand; }
+    const seen = new Set(), out = []; for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const i = T[t + k], j = T[t + (k + 1) % 3]; if (!hand[i] || !hand[j]) continue; const key = Math.min(i, j) * 4294967296 + Math.max(i, j); if (seen.has(key)) continue; seen.add(key); out.push(i, j); }
+    return Int32Array.from(out); }
   // the body's high shoulder point: the top of the shoulder just out from the neck
   function shoulderTop(L, P, u) { const mA = L.mid(L.armpit), x0 = 1.1 * L.neckHalf; let y0 = -Infinity;
     for (let i = 0; i < P.length; i += 3) if (Math.abs(Math.abs(P[i] - mA[0]) - x0) < 0.01 * u && P[i + 1] < L.neck && P[i + 1] > L.armpit) y0 = Math.max(y0, P[i + 1]);
@@ -867,7 +864,7 @@
   }
   function dress(field, u, m, opts) {
     const D = opts.D, o = tunicOutline(m), mesh = tunicMesh(o, (opts.h || 0.015) * u);
-    const tab = sectionTable(opts.tabField || field, m.hemY - 0.05 * u, opts.yRef + 0.02 * u, 0.0075 * u, o.W, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
+    const tab = sectionTable(field, m.hemY - 0.05 * u, opts.yRef + 0.02 * u, 0.0075 * u, o.W, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
     // (a sleeve: the arms' lines, read from the body, opts.arms)
     const sleeve = m.sleeve && opts.arms ? { half: m.sides[0][1], armholeY: m.armholeY, tip: m.top[m.top.length - 1][0], underY: m.top[m.top.length - 1][1] - m.sleeve.width, arms: opts.arms } : null;
     const P0 = place(mesh, o, tab, { top: m.top, yRef: opts.yRef, lift: 0.03 * u, u, field, clear: 0.01 * u, ridgeZ: tab.rows[tab.rows.length - 1].cz, sleeve });
@@ -885,7 +882,7 @@
     const s0 = new Float32Array(cl.L.length); for (let e = 0; e < cl.L.length; e++) { const a = cl.E[e * 2], b = cl.E[e * 2 + 1]; s0[e] = Math.hypot(P0[a * 3] - P0[b * 3], P0[a * 3 + 1] - P0[b * 3 + 1], P0[a * 3 + 2] - P0[b * 3 + 2]) / cl.L[e]; }
     const belt = opts.belt ? beltRing(field, opts.belt[0], opts.belt[1], { grid: 0.0065 * u, near: 0.15 * u }) : null;
     let band = belt ? beltBand(cl, belt.band[0], belt.band[1]) : null;
-    const legs = opts.skirtColumn === false ? null : legHull(opts.tabField || field, m.hemY - 0.15 * u, opts.belt ? opts.belt[0] : opts.yRef - 0.15 * u, 0.0075 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
+    const legs = opts.skirtColumn === false ? null : legHull(field, m.hemY - 0.15 * u, opts.belt ? opts.belt[0] : opts.yRef - 0.15 * u, 0.0075 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
     const g = BRK === "nogravity" ? 0 : -9.8 * u, sub = opts.substeps || SOLVER.substeps;
     // opts.fine: seconds more at the fine level (every triangle split in four) after opts.secs at the coarse one
     const frames = Math.round((opts.secs || 4) * 60), fineFrames = Math.round((opts.fine || 0) * 60);
@@ -947,29 +944,12 @@
     const say = inp.onStep || null, fr = 150, fF = Math.round(fine * 60), Wt = 2 * fr + fr * 2.25 + fF * 9, top = inp.finish ? 0.88 : 0.98;
     const progress = say ? (ph, rnd, f) => { if (ph === "fit") say("Hanging a trial to set the length (round " + (rnd + 1) + " of 2)", 0.02 + (top - 0.02) * (rnd * fr + f) / Wt);
       else say(f < fr ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (2 * fr + Math.min(f, fr) * 2.25 + Math.max(0, f - fr) * 9) / Wt); } : null;
-    // the wear pose (inp.wear, a sleeved garment on a rigged body): the garment is hung on the body with its arms down (the
-    // smallest lean of the arms in the pose list), then carried back to the body's rest pose through its own bone weights, so
-    // a pose closes no joint past where the cloth was hung. Made with the arms out, the bell sleeves swung into the hips when
-    // the arm hung down in a stride (Hesk's robe 348 points in the body, 4 Dec; flag noWearPose, break wearpose)
-    const W = inp.wear && m.sleeve && BRK !== "wearpose" ? inp.wear : null;
-    const F2 = W ? new D.BodyField(W.P, B.T, 0.01 * u, 0.15 * u) : B.F, arms0 = m.sleeve ? armLines(L, B.P) : null;
-    const r = dressFitted(F2, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress, arms: W && arms0 ? wearArms(arms0, W) : arms0, handEdges: handEdges(L, B.P, B.T), tabField: W ? B.F : null }, inp.extra || {}));
-    let wear = null;
-    if (W) { const M0 = r.mesh, side = new Int8Array(M0.n), nb = r.cloth.noBelt; for (let i = 0; i < M0.n; i++) if (nb && nb[i]) side[i] = M0.uv[i * 2] > 0 ? 1 : -1;
-      wear = wearWeights(r.cloth.x, M0.T, side, Object.assign({ BT: B.T, capY: L.armpit, hand: handMask(L, B.P) }, W), u); wear.made = new Float32Array(r.cloth.x); r.cloth.x.set(carryBack(r.cloth.x, wear, W.M));
-      // (for the checks: how far the carried-back cloth, skinned to the wear pose again, lands from where it was hung; and how
-      // many sleeve points more than 8 cm out from the armhole hang mostly on a bone that is not their own arm's)
-      { const back = skinPts(r.cloth.x, wear, W.M); let e = 0; for (let i = 0; i < back.length; i++) e = Math.max(e, Math.abs(back[i] - wear.made[i])); wear.carryErr = e; }
-      { const bs = new Int8Array(W.M.length / 16), K = W.bw.k || 4; for (let v = 0; v < W.armSide.length; v++) if (W.armSide[v]) { let bb = 0, bw = -1; for (let k = 0; k < K; k++) if (W.bw.w[v * K + k] > bw) { bw = W.bw.w[v * K + k]; bb = W.bw.idx[v * K + k]; } bs[bb] = W.armSide[v]; }
-        let off = 0, of = 0; const half = m.sides[0][1]; for (let i = 0; i < M0.n; i++) if (side[i] && Math.abs(M0.uv[i * 2]) - half > 0.08 * u) { of++; let own = 0; for (let k = 0; k < 4; k++) if (bs[wear.idx[i * 4 + k]] === side[i]) own += wear.w[i * 4 + k]; if (own < 0.5) off++; }
-        wear.sleeveOff = off; wear.sleevePts = of; }
-      // (carried back, the cloth under the arm can fold through itself where the arm rises: those creases smoothed out at rest)
-      if (BRK !== "carrycrumple") wear.crumple = smoothCrumples(B.F, u, r.cloth.x, M0.T); }
+    const r = dressFitted(B.F, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress, arms: m.sleeve ? armLines(L, B.P) : null, handEdges: handEdges(L, B.P, B.T) }, inp.extra || {}));
     if (say) say("Smoothing and measuring the new garment", top);
     const x = r.cloth.x, M = r.mesh, ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(x[i * 3 + 1]); ys.sort((a, b) => a - b);
     const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
     return { x: new Float32Array(x), T: new Uint32Array(M.T), uv: new Float32Array(M.uv), side: new Int8Array(M.side), kind: M.kind, inBand: r.band ? new Uint8Array(r.band.inBand) : null,
-      pattern: r.pattern, belt: rd.belt, type: rd.type, wear: wear ? { idx: wear.idx, w: wear.w, made: wear.made, carryErr: wear.carryErr, sleeveOff: wear.sleeveOff, sleevePts: wear.sleevePts, crumple: wear.crumple } : null,
+      pattern: r.pattern, belt: rd.belt, type: rd.type,
       report: { fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
   }
 
@@ -1417,66 +1397,6 @@
   }
 
   // the page's step: the new garment made, then finished (Stage 6) when inp.finish is given: { paint, belts, boots, gear, sz }
-  // ---------- the wear pose: hang on the posed body, carry back through the bones ----------
-  // W: { P (the body posed, same points as at rest), M (a 4x4 per bone, column major, rest to the wear pose), bw: { idx, w, k }
-  // (the body's weights), armSide: Int8Array per body point (1: the arm on +x, -1: the arm on -x, 0: not an arm), upper: { 1, -1 }
-  // (each upper arm's bone) }
-  const mApply = (e, x, y, z, o, k) => { o[k] = e[0] * x + e[4] * y + e[8] * z + e[12]; o[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; o[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]; };
-  const mRot = (e, v) => [e[0] * v[0] + e[4] * v[1] + e[8] * v[2], e[1] * v[0] + e[5] * v[1] + e[9] * v[2], e[2] * v[0] + e[6] * v[1] + e[10] * v[2]];
-  const boneM = (W, b) => W.M.subarray(b * 16, b * 16 + 16);
-  // each arm's line carried by its upper arm's bone (its own "up" turned with it: from world up, an arm hanging nearly straight
-  // down has no clear up)
-  function wearArms(A, W) { const out = {}; for (const sd of [1, -1]) { const a = A[sd]; if (!a) return null; const e = boneM(W, W.upper[sd]), o = [0, 0, 0]; mApply(e, a.o[0], a.o[1], a.o[2], o, 0);
-      const nz = v => { const l = Math.hypot(...v) || 1; return v.map(q => q / l); }; out[sd] = { o, a: nz(mRot(e, a.a)), up: nz(mRot(e, a.up)), fw: nz(mRot(e, a.fw)) }; }
-    return out; }
-  // weights by region: a sleeve's point (side[i] = 1 / -1) takes them from its own arm's skin only, every other point from
-  // the skin that is not an arm (by the nearest spot, where an arm and the chest touch, plain nearest mixed them); then smoothed
-  // over the garment a few rounds (across the armhole seam too). Returns { idx, w } (4 a point; break regionweights: one region)
-  function wearWeights(x, T, side, W, u) {
-    const n = x.length / 3, P = W.P, K = W.bw.k || 4, regionOf = t => { let s = 0; for (let k = 0; k < 3; k++) s = s || W.armSide[W.BT[t * 3 + k]]; return s; };
-    const groups = { 0: [], 1: [], "-1": [] }; for (let t = 0; t < W.BT.length / 3; t++) { const r = BRK === "regionweights" ? 0 : regionOf(t); groups[r].push(W.BT[t * 3], W.BT[t * 3 + 1], W.BT[t * 3 + 2]); }
-    const grids = {}; for (const r in groups) if (groups[r].length) grids[r] = { T: Uint32Array.from(groups[r]), g: triGrid(P, Uint32Array.from(groups[r]), 0.03 * u) };
-    // (over the shoulder, above the armpit, the body panel lies on the arm's cap and takes from the whole skin: held on the chest
-    // alone, it stayed while the upper arm rose into it; break capweights)
-    if (W.capY !== undefined && BRK !== "capweights") grids.all = { T: W.BT, g: triGrid(P, W.BT, 0.03 * u) };
-    // (cloth within 1.5 cm of a hand or wrist takes that hand's own weights, from whichever region it was given, unsmoothed, so the
-    // cuff goes back exactly with the hand: hung by the hip in the wear pose, a cuff on the trunk's or the leg's weights came
-    // off the hand carried back and the thumb passed through it, 90 edges on a child's robe; break handweights)
-    let maps = new Array(n); const hit = W.hand && BRK !== "handweights" ? new Uint8Array(n) : null;
-    if (hit) { const ht = []; for (let t = 0; t < W.BT.length; t += 3) if (W.hand[W.BT[t]] || W.hand[W.BT[t + 1]] || W.hand[W.BT[t + 2]]) ht.push(W.BT[t], W.BT[t + 1], W.BT[t + 2]); if (ht.length) grids.hand = { T: Uint32Array.from(ht), g: triGrid(P, Uint32Array.from(ht), 0.03 * u) }; }
-    for (let i = 0; i < n; i++) { const r = BRK === "regionweights" ? 0 : side[i], hh = hit && grids.hand ? grids.hand.g.nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2], 2) : null, onHand = hh && hh[3] < 0.015 * u;
-      const G = onHand ? grids.hand : r === 0 && W.capY !== undefined && x[i * 3 + 1] > W.capY && grids.all ? grids.all : grids[r] || grids[0], h = onHand ? hh : G.g.nearest(x[i * 3], x[i * 3 + 1], x[i * 3 + 2], 12), m = new Map(); if (onHand) hit[i] = 1;
-      if (h) { const t = h[0], bc = [1 - h[1] - h[2], h[1], h[2]]; for (let c = 0; c < 3; c++) { const v = G.T[t * 3 + c]; for (let k = 0; k < K; k++) { const wt = W.bw.w[v * K + k] * bc[c]; if (wt > 0) m.set(W.bw.idx[v * K + k], (m.get(W.bw.idx[v * K + k]) || 0) + wt); } } }
-      maps[i] = m; }
-    const nb = Array.from({ length: n }, () => new Set()); for (let t = 0; t < T.length; t += 3) for (let k = 0; k < 3; k++) { const a = T[t + k], b = T[t + (k + 1) % 3]; nb[a].add(b); nb[b].add(a); }
-    for (let r = 0; r < 6; r++) { const next = new Array(n);
-      for (let i = 0; i < n; i++) { const o = new Map(); for (const [b, v] of maps[i]) o.set(b, 0.5 * v); const f = 0.5 / (nb[i].size || 1); for (const j of nb[i]) for (const [b, v] of maps[j]) o.set(b, (o.get(b) || 0) + f * v); next[i] = nb[i].size && !(hit && hit[i]) ? o : maps[i]; }
-      maps = next; }
-    const idx = new Uint16Array(n * 4), w = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) { const e = [...maps[i]].filter(a => a[1] > 1e-6).sort((a, b) => b[1] - a[1]).slice(0, 4), s = e.reduce((a, q) => a + q[1], 0);
-      e.forEach(([b, v], k) => { idx[i * 4 + k] = b; w[i * 4 + k] = s > 0 ? v / s : 0; }); if (!e.length) w[i * 4] = 1; }
-    return { idx, w };
-  }
-  // the inverse of skinning: each point taken back through its own blend of bone matrices (a near-flat blend, |det| < 0.2:
-  // its heaviest bone alone). Break carryback: the points left where they were hung
-  function carryBack(x, wt, M) {
-    const n = x.length / 3, out = new Float32Array(x.length); if (BRK === "carryback") { out.set(x); return out; }
-    for (let i = 0; i < n; i++) { let e = new Float64Array(16); for (let k = 0; k < 4; k++) { const v = wt.w[i * 4 + k]; if (!v) continue; const b = wt.idx[i * 4 + k]; for (let c = 0; c < 16; c++) e[c] += v * M[b * 16 + c]; }
-      let a = e[0], b = e[4], c = e[8], d = e[1], f = e[5], g = e[9], h = e[2], k2 = e[6], l = e[10], det = a * (f * l - g * k2) - b * (d * l - g * h) + c * (d * k2 - f * h);
-      if (Math.abs(det) < 0.2) { let bk = 0; for (let k = 1; k < 4; k++) if (wt.w[i * 4 + k] > wt.w[i * 4 + bk]) bk = k; e = Float64Array.from(M.subarray(wt.idx[i * 4 + bk] * 16, wt.idx[i * 4 + bk] * 16 + 16));
-        a = e[0]; b = e[4]; c = e[8]; d = e[1]; f = e[5]; g = e[9]; h = e[2]; k2 = e[6]; l = e[10]; det = a * (f * l - g * k2) - b * (d * l - g * h) + c * (d * k2 - f * h); }
-      const px = x[i * 3] - e[12], py = x[i * 3 + 1] - e[13], pz = x[i * 3 + 2] - e[14], id = 1 / det;
-      out[i * 3] = id * ((f * l - g * k2) * px - (b * l - c * k2) * py + (b * g - c * f) * pz);
-      out[i * 3 + 1] = id * (-(d * l - g * h) * px + (a * l - c * h) * py - (a * g - c * d) * pz);
-      out[i * 3 + 2] = id * ((d * k2 - f * h) * px - (a * k2 - b * h) * py + (a * f - b * d) * pz); }
-    return out;
-  }
-  // skinning (for the checks): points through their blends of the bone matrices
-  function skinPts(x, wt, M) { const n = x.length / 3, out = new Float32Array(x.length);
-    for (let i = 0; i < n; i++) { let ox = 0, oy = 0, oz = 0; for (let k = 0; k < 4; k++) { const v = wt.w[i * 4 + k]; if (!v) continue; const e = M.subarray(wt.idx[i * 4 + k] * 16, wt.idx[i * 4 + k] * 16 + 16);
-        ox += v * (e[0] * x[i * 3] + e[4] * x[i * 3 + 1] + e[8] * x[i * 3 + 2] + e[12]); oy += v * (e[1] * x[i * 3] + e[5] * x[i * 3 + 1] + e[9] * x[i * 3 + 2] + e[13]); oz += v * (e[2] * x[i * 3] + e[6] * x[i * 3 + 1] + e[10] * x[i * 3 + 2] + e[14]); }
-      out[i * 3] = ox; out[i * 3 + 1] = oy; out[i * 3 + 2] = oz; }
-    return out; }
   function makeAndFinish(inp) {
     const g = makeGarment(inp); if (inp.readOnly) return { read: g }; if (!inp.finish) return { g };
     const fin = finishGarment(Object.assign({ D: inp.D, u: inp.u, g, body: inp.body, onStep: inp.onStep }, inp.finish));
@@ -1506,7 +1426,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { indexPatternM, armLines, handEdges, wearArms, wearWeights, carryBack, skinPts, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
+  const api = { indexPatternM, armLines, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);

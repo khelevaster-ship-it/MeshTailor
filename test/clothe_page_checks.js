@@ -9,7 +9,7 @@
 //   clothedress: picking a dress makes nothing   patternlabel: a figure whose garment is labelled Dress is offered the tunic first
 //   clotherobe: picking a long robe makes nothing   robelabel: a figure whose garment is labelled Robe is offered the tunic first
 //   robelabelmake: a cut labelled Robe is made as a plain tunic, not from the robe pattern
-//   handweights: the cloth by the hands weighted by its region (the cuff by the hip on the trunk's or leg's weights), so carried back from the wear pose it comes off the hand
+//   handsout: the drawn robe's faces not kept off the hands (thumbs through the sleeves, Joel 4 Dec)
 //   paintplace: the paint carried by nearest point, not by place   paintmirror: holes filled with the nearest spot's colour (flat)
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
@@ -28,7 +28,7 @@ const BREAKS = {
   placeband: ["garment_core.js", 'if (pk.placed && BRK !== "placeband")', "if (false)"],
   clotherobe: ["app.js", '$("clotheRobe").onclick = () => done("robe");', '$("clotheRobe").onclick = () => done(null);'],
   robelabel: ["app.js", "/robe/.test(g.label) && !S.noRobeLabel", "false"],
-  handweights: ["garment_core.js", 'W.hand && BRK !== "handweights" ? new Uint8Array(n)', "false ? new Uint8Array(n)"],
+  handsout: ["drape_core.js", 'if (BRK.includes("edgesout") || !edges', "if (true || !edges"],
   robelabelmake: ["app.js", "!p.opts.pattern && !S.noRobeLabel)", "!p.opts.pattern && false)"],
   paintmirror: ["garment_core.js", 'h[3] > 0.003 * u && BRK !== "paintmirror"', "false"],
 };
@@ -107,7 +107,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   // (the body is set as a child's in its Who-is-this list, as a user would: by height alone this generated child passes for a man)
   await pg.evaluate(() => { window.__clothpin.pieces.find(q => q.role === "body").opts.wearer = "child"; });
   let robe = null; if (card) { await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheRobe"); robe = await made("Robe"); }
-  check("robe: picking a long robe makes the index's long robe from a child's size: to the floor (hem under 6% of the height over it), sleeves to the wrists (as wide as the body with its arms, 90% or more), nothing inside or folded through, no thumb or finger through the sleeves (breaks clotherobe, handweights; the faces kept off the hands are proven in pattern_checks (break edgesout): made in the wear pose the robe here needs none)",
+  check("robe: picking a long robe makes the index's long robe from a child's size: to the floor (hem under 6% of the height over it), sleeves to the wrists (as wide as the body with its arms, 90% or more), nothing inside or folded through, no thumb or finger through the sleeves (breaks clotherobe, handsout)",
     !!robe && robe.pattern === "long_robe" && /^(child|teen|toddler|infant)/.test(robe.size || "") && robe.hem < 0.06 && robe.w > 0.9 && robe.inside === 0 && robe.cross <= 5 && robe.hands === 0, JSON.stringify(robe));
   await pg.screenshot({ path: path.join(tmp, "clothe.png") }); if (process.env.SHOT) fs.copyFileSync(path.join(tmp, "clothe.png"), process.env.SHOT);
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
