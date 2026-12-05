@@ -259,6 +259,29 @@
       L: { upperarm: [0.18, -1, -0.38], forearm: [0.14, -1, -0.1], thigh: [0.04, -1, 0.5], shin: [0.04, -1, 0.08] },
       R: { upperarm: [0.18, -1, 0.42], forearm: [0.12, -0.75, 0.75], thigh: [0.04, -1, -0.32], shin: [0.04, -1, -0.62] } },
   };
+  // the wear pose (not in the pose list): each arm part at the smallest lean out from the body that any pose with that part
+  // hanging down asks for, straight down otherwise (no swing forward or back). A sleeved garment is hung on the body in it and
+  // carried back, so no pose closes the arm past where the cloth was hung; a pose added to the list tightens it by itself
+  function wearPose() { const all = {};
+    for (const part of ["upperarm", "forearm"]) { let lean = Infinity;
+      for (const k in POSES) { const p = POSES[k]; if (k === "wear") continue; for (const s of ["all", "L", "R"]) { const d = p[s] && p[s][part]; if (d && d[1] < 0) lean = Math.min(lean, Math.max(0, d[0]) / -d[1]); } }
+      if (isFinite(lean)) all[part] = [lean, -1, 0]; }
+    return { label: "Wear (arms down, for making sleeves)", all, internal: true }; }
+  POSES.wear = wearPose();
+  // how far a pose folds each knee (degrees between the thigh's and the shin's directions in the pose; a part the pose leaves
+  // alone counts as straight): { L, R }
+  function kneeFold(name) { const p = POSES[name] || {}, out = {};
+    for (const s of SIDES) { const sp = Object.assign({}, p.all || {}, p[s] || {}), a = sp.thigh || [0, -1, 0], b = sp.shin || a, la = Math.hypot(...a), lb = Math.hypot(...b);
+      out[s] = Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb)))) * 180 / Math.PI; }
+    return out; }
+  // the knee-fold rule (Joel 5 Dec, for every garment): cloth hanging free behind a knee (standing off the skin there by more
+  // than 2 cm) rules out a pose that folds that knee past 60 degrees; skinning carries that cloth into the thigh or the calf and
+  // no weights avoid it. standoff: { L, R } in metres (null: no cloth there). Returns null or { why, knee, fold }
+  const KNEE_FOLD_MAX = 60, KNEE_STANDOFF = 0.02;
+  function ruledOut(name, standoff, unit) { const f = kneeFold(name);
+    for (const s of SIDES) if (f[s] > KNEE_FOLD_MAX && standoff && standoff[s] !== null && standoff[s] > KNEE_STANDOFF * (unit || 1))
+      return { why: "cloth hangs free behind the " + (s === "L" ? "left" : "right") + " knee and this pose folds it " + Math.round(f[s]) + " degrees (over " + KNEE_FOLD_MAX + ")", knee: s, fold: f[s] };
+    return null; }
   const AIM = [["upperarm", "forearm"], ["forearm", "hand"], ["thigh", "shin"], ["shin", "foot"]];
 
   // the body's own frame from its bones: up (hips to chest), side (right shoulder to left shoulder, across the body),
@@ -304,6 +327,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, wearPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
