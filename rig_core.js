@@ -302,7 +302,7 @@
   // and pushed out of capsules round the thighs, shins, hips and trunk (each the body's skin round that bone, its
   // SWINGSET.capPct percentile distance, plus SWINGSET.margin), SWINGSET.iters steps. The game does the same with a spring
   // (the export carries these settings and capsules: swingExport).
-  const SWINGSET = { free: [0.01, 0.03], hipFade: 0.08, sleeveFrom: [0.3, 0.5], sleeveAt: [0.5, 1.25, 1.65], stiff: 0.15, grav: 0, iters: 60, capPct: 0.95, margin: 0.012, damping: 0.1, acrossBand: 0.03, keepGap: 0.08, skirtFree: [0.02, 0.06], shareSmooth: 30, extra: 0.015 };
+  const SWINGSET = { free: [0.01, 0.03], hipFade: 0.08, sleeveFrom: [0.3, 0.5], sleeveAt: [0.5, 1.25, 1.65], stiff: 0.15, grav: 0, iters: 60, capPct: 0.95, margin: 0.012, damping: 0.1, acrossBand: 0.03, keepGap: 0.08, skirtFree: [0.02, 0.06], shareSmooth: 100, extra: 0.015, legSide: 0.04, sleeveExtra: 0.08 };
   const SWING_DIRS = ["f", "fl", "l", "bl", "b", "br", "r", "fr"];
   // the swing chains of a skeleton (bones: [{ name, parent, kind, swing? }], heads: Vector3 a bone at rest), the capsules
   // round the body (body: { P, idx, w, k }, map: bone roles), and the frame. Returns null when there are none.
@@ -366,7 +366,11 @@
     // the skirt's swing share a point (cloth off the legs, below the hips), evened out over the cloth (SWINGSET.shareSmooth
     // rounds; points at one spot welded) so the cloth passes gently from following the legs to swinging and never tears there
     const share = new Float64Array(n);
-    if (skirt) { for (let i = 0; i < n; i++) { p.set(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]); const hgt = p.clone().sub(rig.hc).dot(F.up), h2 = nearest(surf, p.x, p.y, p.z), fr = h2 ? sm((Math.sqrt(h2.d2) / u - o.skirtFree[0]) / (o.skirtFree[1] - o.skirtFree[0])) : 1; share[i] = fr * sm(-hgt / (o.hipFade * u)); }
+    if (skirt) { for (let i = 0; i < n; i++) { p.set(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]); const hgt = p.clone().sub(rig.hc).dot(F.up), h2 = nearest(surf, p.x, p.y, p.z), fr = h2 ? sm((Math.sqrt(h2.d2) / u - o.skirtFree[0]) / (o.skirtFree[1] - o.skirtFree[0])) : 1; // (cloth in front of or behind a leg follows that leg: in a stride the leg carries it forward and back, which the swing
+        // bones, hanging round the hips, cannot; only the cloth beside and between the legs swings; SWINGSET.legSide)
+        let lg = 1; for (const c of rig.caps) { if (!/^(thigh|shin)_/.test(c.name)) continue; const A = H[c.a], B = H[c.b], ab = B.clone().sub(A), t = p.clone().sub(A).dot(ab) / ab.lengthSq(); if (t < -0.1 || t > 1.1) continue;
+          const lat = Math.abs(p.clone().sub(A.clone().addScaledVector(ab, Math.min(1, Math.max(0, t)))).dot(F.side)); lg = Math.min(lg, sm((lat - c.r) / (o.legSide * u))); }
+        share[i] = fr * lg * sm(-hgt / (o.hipFade * u)); }
       if (GT && GT.length && o.shareSmooth > 0) { const tol = 1e-6 * u + 1e-9, weld = new Int32Array(n), first = new Map(); for (let i = 0; i < n; i++) { const key = Math.round(G[i * 3] / tol) + "," + Math.round(G[i * 3 + 1] / tol) + "," + Math.round(G[i * 3 + 2] / tol); if (!first.has(key)) first.set(key, i); weld[i] = first.get(key); }
         const sum = new Float64Array(n), cnt = new Float64Array(n), E = []; for (let t = 0; t + 2 < GT.length; t += 3) for (const [a, b] of [[GT[t], GT[t + 1]], [GT[t + 1], GT[t + 2]], [GT[t + 2], GT[t]]]) { const A = weld[a], B = weld[b]; if (A !== B) { E.push(A, B); cnt[A]++; cnt[B]++; } }
         for (let i = 0; i < n; i++) if (weld[i] !== i) share[i] = share[weld[i]];
@@ -404,7 +408,7 @@
     const T = root.THREE, o = Object.assign({}, SWINGSET, opts || {}), wp = i => bones[i].getWorldPosition(new T.Vector3()), down = rig.F.up.clone().negate();
     // the capsules where the body is now; the body's up is taken from the rest frame turned with the hips (a crouch or stride keeps the hips upright)
     const caps = rig.caps.map(c => ({ A: wp(c.a), B: wp(c.b), r: c.r, name: c.name }));
-    const push = (x, ch, k) => { caps.forEach((c, ci) => { const keep = ch.keep ? ch.keep[k][ci] : (ch.skirt ? c.name === "trunk" : /^(shin|foot)/.test(c.name)) ? null : c.r + o.margin * u; if (keep === null) return; const R = keep + (ch.keep ? o.extra * u : 0), ab = c.B.clone().sub(c.A), t = Math.min(1, Math.max(0, x.clone().sub(c.A).dot(ab) / (ab.lengthSq() || 1))), q = c.A.clone().addScaledVector(ab, t), d = x.clone().sub(q), l = d.length();
+    const push = (x, ch, k) => { caps.forEach((c, ci) => { const keep = ch.keep ? ch.keep[k][ci] : (ch.skirt ? c.name === "trunk" : /^(shin|foot)/.test(c.name)) ? null : c.r + o.margin * u; if (keep === null) return; const R = keep + (ch.keep ? (ch.skirt ? o.extra : o.sleeveExtra) * u : 0), ab = c.B.clone().sub(c.A), t = Math.min(1, Math.max(0, x.clone().sub(c.A).dot(ab) / (ab.lengthSq() || 1))), q = c.A.clone().addScaledVector(ab, t), d = x.clone().sub(q), l = d.length();
       if (l < R) { if (l < 1e-9) d.copy(rig.F.fwd); x.copy(q).addScaledVector(d.normalize(), R); } }); };
     let moved = 0; const wq = new T.Quaternion(), pq = new T.Quaternion(), qd = new T.Quaternion();
     for (const ch of rig.chains) {
@@ -423,6 +427,13 @@
         b.quaternion.copy(pq.invert().multiply(qd).multiply(wq)); b.updateMatrixWorld(true); prev = wp(ch.ids[k]).addScaledVector(want, ch.lens[k]); }
     }
     return { moved };
+  }
+  // the swing settings for the export's extras (names, not numbers, so the game's own bone order never matters); lengths in metres
+  // (u: the unit, a metre on a body of the usual size)
+  function swingExport(rig, names, u) {
+    return { version: 1, spring: { stiffness: SWINGSET.stiff, damping: SWINGSET.damping, gravity: SWINGSET.grav },
+      chains: rig.chains.map(c => ({ name: c.name, bones: c.ids.map(i => names[i]), skirt: c.skirt, clearance: c.keep ? c.keep.map(r => r.map(v => v === null ? null : +(v / u).toFixed(4))) : null })),
+      capsules: rig.caps.map(c => ({ name: c.name, from: names[c.a], to: names[c.b], radius: +(c.r / u).toFixed(4) })) };
   }
   /* ---------- poses ---------- */
   // each limb part's direction as [out to its own side, up the body, forward]; L and R may differ (a stride)
@@ -540,6 +551,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift, SWINGSET, swingRig, swingWeights, swingSettle };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift, SWINGSET, swingRig, swingWeights, swingSettle, swingExport };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

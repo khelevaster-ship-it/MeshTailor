@@ -3450,6 +3450,10 @@
     if (exact && !S.noRuleOut) { const roles = boneRoles(sk); if (roles.ok) { const kr = kneeRules(out, roles.map);
       for (const q of parts) { if (q.p === body) continue; const so = kr.standoff(q), outP = {}; for (const nm of ["a", "t", "armsup", "crouch", "stride"]) { const ro = RigCore.ruledOut(nm, so, S.unit); if (ro) outP[nm] = ro.why; }
         if (Object.keys(outP).length) q.mesh.userData.ruledOutPoses = outP; } } }
+    // (the swing bones' settings go in the file's extras, so the game reads them instead of guessing: each chain's bones by name,
+    // the spring (stiffness, damping, gravity) and the capsules round the body (bone names and radius in metres); flag noSwingExport,
+    // break swingexport)
+    if (exact && swRig && !S.noSwingExport) g.userData.swing = RigCore.swingExport(swRig, sk.bones.map(b => b.name), S.unit);
     return out;
   }
   // a key for a piece's copied weights: its points where they are now, the body and its bones
