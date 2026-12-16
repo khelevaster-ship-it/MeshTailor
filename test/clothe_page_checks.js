@@ -2,7 +2,7 @@
 // made on, so the grading is tested), Clothe asks "a tunic or a toga" and makes it from our reference: the toga from the
 // boy's Marvelous Designer toga, the tunic from Tobb's, each graded to the body and wearing the reference's paint.
 //   node test/clothe_page_checks.js   BREAK=<name>: each must fail.
-//   clothebutton: the button does nothing   clothecard: the card's choice is ignored (no garment is made)
+//   clothebutton: the button does nothing   fitdefault: Clothe makes everything as loose as its reference   clothecard: the card's choice is ignored (no garment is made)
 //   clotheref: the reference cut is read as it lies on this body (not read on its own body and graded)
 //   clothepaint: the reference's paint is dropped
 //   paintover: paint taken from under Tobb's other pieces   placeband: paint through the edge bands
@@ -18,6 +18,7 @@ const glb = require("./glb_read.js");
 const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
 const BREAKS = {
   clothebutton: ["app.js", '$("clothe").addEventListener("click", () => clothe());', ""],
+  fitdefault: ["app.js", "const CLOTHE_FIT = { tunic: 50, toga: 25, dress: 25, long_robe: 75 };", "const CLOTHE_FIT = {};"],
   clothecard: ["app.js", '$("clotheToga").onclick = () => done("toga");', '$("clotheToga").onclick = () => done(null);'],
   clotheref: ["app.js", "if (!S.noClotheRef) p.refCut =", "if (false) p.refCut ="],
   clothepaint: ["app.js", "const m = ref.cutMesh;", "const m = ref.cutMesh; m.material = new THREE.MeshStandardMaterial();"],
@@ -67,7 +68,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
           const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let k = 0; k < E.length; k++) for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], BP[E[k] * 3 + c]); hi[c] = Math.max(hi[c], BP[E[k] * 3 + c]); }
           const near = []; for (let t = 0; t < T.length; t += 3) { let o = true; for (let c = 0; c < 3 && o; c++) { const a = X[T[t] * 3 + c], b = X[T[t + 1] * 3 + c], d = X[T[t + 2] * 3 + c]; if (Math.max(a, b, d) < lo[c] || Math.min(a, b, d) > hi[c]) o = false; } if (o) near.push(t); }
           let thr = 0; for (let e = 0; e < E.length; e += 2) { const p = P(BP, E[e]), q = P(BP, E[e + 1]); for (const t of near) if (st(p, q, P(X, T[t]), P(X, T[t + 1]), P(X, T[t + 2]))) { thr++; break; } } return thr; })(),
-        painted: !!g.garment.painted, spread: +(k ? Math.sqrt(s2 / k - (s1 / k) * (s1 / k)) : 0).toFixed(1), inside: g.garment.report.inside, cross: g.garment.report.cross, strain95: +(100 * g.garment.report.strain95).toFixed(1) }; }, name); };
+        painted: !!g.garment.painted, fit: g.garment.report.fit, spread: +(k ? Math.sqrt(s2 / k - (s1 / k) * (s1 / k)) : 0).toFixed(1), inside: g.garment.report.inside, cross: g.garment.report.cross, strain95: +(100 * g.garment.report.strain95).toFixed(1) }; }, name); };
   const good = (r, name, sh) => !!r && r.shoulders === sh && Math.abs(r.hem - HEM[name]) < 0.05 && r.y1 > 0.75 && Math.abs(r.cx) < 0.1 && r.inside === 0 && r.cross === 0 && r.strain95 < (name === "Tunic" ? 3 : 5);
   // 2. a toga: one shoulder, its hem where the boy's toga hangs, on the body, the reference's paint
   let toga = null; if (card) { await pg.click("#clotheToga"); toga = await made("Toga"); }
@@ -89,6 +90,9 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   let dress = null; if (card) { await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheDress"); dress = await made("Dress"); }
   check("dress: picking a dress makes Mara's dress graded to this body: two shoulders, hem as on the reference, nothing inside or folded through, with her paint (break clothedress)",
     good(dress, "Dress", "two") && dress.painted && dress.spread > 3, JSON.stringify(dress) + " reference hem " + HEM.Dress.toFixed(3));
+  // How close by default (16 Dec, Joel: "fitting clothes tighter all around"): each comes out fitted, not as loose as its reference
+  check("fitdefault: Clothe makes the tunic at How close 50, the toga and the dress at 25 (the tightest that keeps the cloth unstretched; break fitdefault)",
+    !!tun && !!toga && !!dress && tun.fit === 0.5 && toga.fit === 0.25 && dress.fit === 0.25, [tun, toga, dress].map(r => r && r.fit).join(", "));
   // 5. the pattern by the figure's own label: a piece cut as Dress in MeshShears, and Clothe offers the dress first
   const offer = await pg.evaluate(async () => { const A = window.__clothpinApi, m = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), new THREE.MeshStandardMaterial()); m.name = "Dress";
     await A.openFiles([new File([await A.glbOf(m)], "Dress.glb")], { quiet: true }); document.getElementById("clothe").click(); await new Promise(r => setTimeout(r, 300));

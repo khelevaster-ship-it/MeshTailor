@@ -952,6 +952,12 @@
     // (a pattern from the index has no cut to take its tape from: its own widths are read at the body's chest, waist, hip and
     // hem, so How close works on it too; it threw before, 16 Dec, Joel: "how does it look if it's actually fitted"; break patfit)
     if (inp.fit && inp.pattern && !(rd.readings && rd.readings.tapes && rd.readings.tapes.length) && BRK !== "patfit") { const pr = patternTapes(m, B.F, u, B.P); m = pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
+    // (a reference graded to this body has its rows at the reference's heights carried over, not at this body's tape heights, so
+    // How close found no tape to fit to and moved only the hem: Clothe's tunic, dress and toga kept 14-20 cm of room at full fit,
+    // 16 Dec, Joel: "fitting clothes tighter all around". Its widths are read again at this body's chest, waist, hip and hem; under
+    // a belt the waist keeps no row (the belt draws it in); break gradefit)
+    else if (inp.fit && own && rdRef && BRK !== "gradefit") { const pr = patternTapes(m, B.F, u, B.P), wt = pr.tapes.find(t => t[3] === "waist");
+      m = rd.belt && wt ? Object.assign({}, pr.m, { sides: pr.m.sides.filter(q => Math.abs(q[0] - wt[0]) > 1e-6) }) : pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
     if (inp.fit) m = fitPattern(m, rd.readings || {}, +inp.fit, { belted: !!rd.belt });
     const fine = inp.fine === undefined ? 1 : inp.fine;
     // progress for the page's bar (inp.onStep(text, share done)): each hanging frame weighed by its cost (a trial

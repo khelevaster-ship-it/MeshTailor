@@ -1,6 +1,6 @@
 // Clothe: a tunic or a toga on any body from our own references, never a made-up shape (Joel 1 Dec: "how are we just making
 // things up when we hhave references"): node test/clothe_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: clothegrade shouldertip bodyhit; the page's button: test/clothe_page_checks.js)
+//   (BREAK=<name> makes one feature wrong on purpose: clothegrade shouldertip bodyhit gradefit; the page's button: test/clothe_page_checks.js)
 // The references: Tobb's tunic and belt on his body (test_model/tobb_*.js) and the one-cloth toga cut in Marvelous Designer
 // from the developer's sketch on the boy (test_model/boy_toga.js). Each is brought to the test man's and the test child's
 // height (test/fit_fixtures.js) and graded to them the way the Clothe button does it, quick (no full-detail pass).
@@ -38,6 +38,17 @@ ok("fit: each goes round the chest and hip with room, nothing inside the body or
 // 3. its length is the reference's: the hem at the same share of the height as on the body it was made on (within 5%)
 ok("length: each hem hangs where the reference's does, as a share of the height (within 0.05 H) (break bodyhit)",
   ks.every(k => R[k].r && Math.abs(R[k].hem - refHem[k.split(" ")[1]]) < 0.05), "");
+// 4. How close works on a reference (16 Dec, Joel: "fitting clothes tighter all around"): the man's tunic at full fit comes in
+// round the chest and hip (by 6% or more, to within 1.25 times the body), still on with nothing inside or folded through, stretch
+// under 8% (graded rows sat at the reference's heights, so the fit found no tape and moved only the hem; break gradefit)
+{ const B = X.body("man"), ref = REF.tunic, s = hOf(B.BP)[1] / hOf(ref.body.P)[1], u = B.u, L = B.L;
+  const from = { P: sc(ref.body.P, s), T: ref.body.T }, cut = sc(ref.cut.P, s), extras = ref.extras.map(e => sc(e.P, s));
+  let r = null, err = null; try { r = G.makeGarment({ D, u, body: { P: B.BP, T: B.BT }, cut, from, extras, shoulders: "two", fine: 0, fit: 1 }); } catch (e) { err = e.message; }
+  const a = R["man tunic"], yC = L.armpit - 0.06 * B.H, yH = L.crotch + 0.12 * (L.armpit - L.crotch), gi = y => G.hungGirth(r.x, y, u) / G.trunkGirth(L, y);
+  const c = r && gi(yC), h = r && gi(yH);
+  ok("fitted: How close at full brings the man's tunic in round the chest and hip (6% or more, to within 1.25 times the body), nothing inside or folded through, stretch under 8% (break gradefit)",
+    !!r && !!a && a.r && c <= 0.94 * a.chest && h <= 0.94 * a.hip && c < 1.25 && h < 1.25 && r.report.inside === 0 && r.report.cross === 0 && r.report.strain95 < 0.08,
+    r ? "chest " + a.chest.toFixed(2) + " -> " + c.toFixed(2) + ", hip " + a.hip.toFixed(2) + " -> " + h.toFixed(2) + " times the body; inside " + r.report.inside + ", folded " + r.report.cross + ", stretch 95% " + (100 * r.report.strain95).toFixed(1) + "%" : "not made: " + err); }
 console.log("time " + ((Date.now() - t0) / 1000).toFixed(0) + " s");
 console.log(fail ? fail + " clothe check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all " + pass + " clothe checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : ""));
 process.exit(fail ? 1 : 0);
