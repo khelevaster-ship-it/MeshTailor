@@ -138,8 +138,12 @@ button off to go back to the hand tools. Pins are saved with your work and with 
 Export (`dressed.glb`, or one file per piece) then carries them, so the next tool opens a figure that is ready to pose:
 
 - The body keeps its own weights.
-- Each garment gets the weights of the nearest spot on the body, then smoothed a little across the cloth, so it bends
-  gently where two bones meet (the elbow, the knee) instead of tearing.
+- Each garment gets the weights of the nearest spot on the body where it lies on the skin (within about 5 cm, facing the
+  same way), then smoothed a little across the cloth, so it bends gently where two bones meet (the elbow, the knee)
+  instead of tearing. Above the hips, cloth that hangs away from the skin (a wide sleeve's underside, which is nearest the
+  chest) is filled in smoothly from the cloth around it, so the sleeve follows its own arm as it rises (weight
+  inpainting). Below the hips the weights stay those of the nearest spot: a long skirt between the legs waits for its own
+  way of moving.
 - A **Solid** piece (boots, a knife, a bracelet) goes whole onto the one bone it sits on, so it never bends. A garment
   still set to Solid (everything comes in Solid) bends with the body like cloth all the same.
 - Parts that came rigged with the body and were never moved (eyes, teeth) keep their own weights.
@@ -158,7 +162,11 @@ elbow and wrist, hip, knee and ankle, on each side); they are saved with your wo
 **Pose check.** The buttons in the card (Rest, A pose, T pose, Arms up, Crouch, Stride) show a copy of the dressed figure in
 that pose. Poses are written as directions (arms out to the side, knees forward), not as bone turns, so they work on any
 skeleton and from any rest pose: each bone is turned from where it points now. Cloth that the pose pushes more than
-2 mm into the body is marked in red and counted in the card. Nothing in the fitting changes: a left drag turns the view,
+2 mm into the body is marked in red and counted in the card. **Knee rule** (every garment): cloth that hangs free behind a
+knee (more than 2 cm off the skin there, as a robe or long skirt does) rules out a pose that folds that knee past 60
+degrees; no weights can keep it out of the leg. The Crouch (97 degrees) is then ruled out for that garment, and the card
+says why and counts only what goes in above the hips; the Stride (22 degrees) is still checked. The export names the
+ruled-out poses in the piece's extras (`ruledOutPoses`). Nothing in the fitting changes: a left drag turns the view,
 and any edit, a tool key, Esc or **Rest** brings the fitting back.
 
 **The game skeleton.** A body on MakeHuman's 13,380 skin points (a MakeHuman or MPFB body, with or without clothes in
@@ -179,7 +187,8 @@ hidden, not deleted). It is a plain body without face or detail shapes, meant fo
 
 Limits: a body without a skeleton that is not on MakeHuman's points can't be rigged or posed here (add bones in a rigging tool first). The pose check
 counts cloth points inside the body; a body part passing between two cloth points is not counted. The weights come from
-the nearest spot on the body, so a sleeve that hangs against the side can pick up some of the chest: try Arms up.
+the skin the cloth lies on: a wide sleeve with the arms down (the Stride) still goes into the hip, because there is no
+room between the arm and the side for it to go; a long skirt stretches between the legs in the Stride.
 
 ## Saving
 

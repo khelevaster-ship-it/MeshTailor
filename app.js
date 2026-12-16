@@ -3386,6 +3386,10 @@
     const skeleton = new THREE.Skeleton(bones), byName = new Map(sk.bones.map((b, i) => [b.name, i]));
     const bg = body.mesh.geometry.clone(); bg.applyMatrix4(M);
     const BP = bg.attributes.position.array, BT = bg.index.array, surf = RigCore.surface(BP, BT), bodyW = { P: BP, T: BT, idx: body.rig.idx, w: body.rig.w, k: body.rig.k || 4 };
+    // (cloth below the hip joints keeps the weights copied from the skin under it: the fill is for sleeves; a long skirt between
+    // the legs is left as it was until it has its own way of moving)
+    let belowHips = null; { const r0 = boneRoles(sk); if (r0.ok) { const hd = W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), F = RigCore.bodyFrame(r0.map, hd), hj = hd[r0.map.thigh_L].clone().add(hd[r0.map.thigh_R]).multiplyScalar(0.5);
+      belowHips = (i, P) => (P[i * 3] - hj.x) * F.up.x + (P[i * 3 + 1] - hj.y) * F.up.y + (P[i * 3 + 2] - hj.z) * F.up.z < 0; } }
     const parts = [];
     for (const p of S.pieces) {
       if (p.role === "hidden" || (p.aside && !S.noAsideExport) || (p.role === "body" && p !== body)) continue;
@@ -3404,7 +3408,14 @@
         // Tobb's boots on one bone let the shin show past their tops in a crouch, 4 Dec; flag noFitBend: every fitted piece
         // on one bone, break onebone)
         const rigid = p.role === "solid" && !S.noRigidSolids && (p.fit ? !!p.fit.rigid || !!S.noFitBend : p.guess !== "cloth" || !!S.noGarmentBend);
-        wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : 6, surf }); how = rigid ? "one bone" : "copied";
+        // (loose cloth: copied only where it lies on the skin and filled smoothly over the rest, so a sleeve's underside follows its arm
+        // and a skirt does not tear between the legs; flag noInpaint)
+        const inpaint = p.role === "cloth" && !rigid && !S.noInpaint ? { keep: belowHips } : null;
+        // (the filled weights are kept with the piece until it, the body or its bones change: the fill takes some seconds)
+        const ck = inpaint ? wtKey(p, body) : null;
+        if (ck && p.wtCache && p.wtCache.key === ck) wt = p.wtCache.wt;
+        else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : 6, surf, inpaint }); if (ck) p.wtCache = { key: ck, wt }; }
+        how = rigid ? "one bone" : inpaint ? "copied, filled" : "copied";
         // (a fitted soft piece: a belt or strap is worn on the trunk, so what it read off the thighs and upper arms goes to the
         // bone above them (Tobb's belt pulled 71% out of shape down his thighs in a crouch, 4 Dec; flag noFitFold, break fitfold))
         if (p.fit && !rigid) {
@@ -3422,7 +3433,18 @@
       const m = new THREE.SkinnedMesh(geo, mat); m.name = p.name; g.add(m); m.bind(skeleton, new THREE.Matrix4());
       parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: wt.idx, w: wt.w, k: K });
     }
-    return { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)) };
+    const out = { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)) };
+    // (the export names the poses each piece rules out by the knee-fold rule, in its extras: ruledOutPoses)
+    if (exact && !S.noRuleOut) { const roles = boneRoles(sk); if (roles.ok) { const kr = kneeRules(out, roles.map);
+      for (const q of parts) { if (q.p === body) continue; const so = kr.standoff(q), outP = {}; for (const nm of ["a", "t", "armsup", "crouch", "stride"]) { const ro = RigCore.ruledOut(nm, so, S.unit); if (ro) outP[nm] = ro.why; }
+        if (Object.keys(outP).length) q.mesh.userData.ruledOutPoses = outP; } } }
+    return out;
+  }
+  // a key for a piece's copied weights: its points where they are now, the body and its bones
+  function wtKey(p, body) {
+    const A = p.mesh.geometry.attributes.position; let h = 0; for (let i = 0; i < A.array.length; i++) h = (h * 31 + Math.round(A.array[i] * 1e5)) | 0;
+    body.mesh.updateMatrixWorld(); let hb = 0; for (const b of body.rig.skel.bones) for (const x of b.world) hb = (hb * 31 + Math.round(x * 1e5)) | 0;
+    return [A.count, h, p.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), body.mesh.uuid, body.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), hb, S.unit].join("|");
   }
   // which bone is which: from the names, then whatever the user clicked (by bone name, saved with the work)
   function boneRoles(sk) {
@@ -3458,6 +3480,20 @@
     scene.remove(poseView.group); poseView = null; root.visible = true; poseDots.visible = false;
     document.querySelectorAll("#poseList button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pose === "rest"))); kick();
   }
+  // the knee-fold rule's measures at rest: how far each piece's cloth behind each knee stands off the skin (the 90th percentile of
+  // its points within 12 cm of the knee joint, behind it: a skirt spans the gap behind the knee, a trouser leg hugs it; null when it has fewer than 10 there), and whether a point is above the hip joints
+  function kneeRules(rg, map) {
+    const F = RigCore.bodyFrame(map, rg.heads, toesOf(rg, map)), surf0 = RigCore.surface(rg.bodyRest, rg.bodyT), u = S.unit, cache = new Map();
+    const standoff = q => { if (cache.has(q)) return cache.get(q); const out = {};
+      for (const s of ["L", "R"]) { const k = rg.heads[map["shin_" + s]], d = []; if (!k) { out[s] = null; continue; }
+        for (let i = 0; i < q.rest.length / 3; i++) { const x = q.rest[i * 3] - k.x, y = q.rest[i * 3 + 1] - k.y, z = q.rest[i * 3 + 2] - k.z;
+          if (x * x + y * y + z * z > (0.12 * u) ** 2 || x * F.fwd.x + y * F.fwd.y + z * F.fwd.z > 0) continue;
+          const h = RigCore.nearest(surf0, q.rest[i * 3], q.rest[i * 3 + 1], q.rest[i * 3 + 2]); if (h) d.push(Math.sqrt(h.d2)); }
+        d.sort((a, b) => a - b); out[s] = d.length >= 10 ? d[Math.floor(0.9 * (d.length - 1))] : null; }
+      cache.set(q, out); return out; };
+    const aboveHips = (P, i) => (P[i * 3] - F.hips.x) * F.up.x + (P[i * 3 + 1] - F.hips.y) * F.up.y + (P[i * 3 + 2] - F.hips.z) * F.up.z > 0;
+    return { standoff, aboveHips, frame: F };
+  }
   // shows the figure in a pose with what it wears, and counts the garment spots the pose pushes into the body.
   // Nothing in the fitting changes; any edit (or Rest) brings the fitting back
   function showPose(name) {
@@ -3470,17 +3506,21 @@
     rg.group.updateMatrixWorld(true); rg.skeleton.update();
     const Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements);
     const bodyPart = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bodyPart.rest, bodyPart.idx, bodyPart.w, Ms, bodyPart.k), surf = RigCore.surface(BP, rg.bodyT);
-    const counts = [], dots = [];
+    const counts = [], dots = [], kr = kneeRules(rg, roles.map);
     for (const q of rg.parts) {
       if (q.p === rg.body || q.p.role !== "cloth" && !q.p.fit) continue;
-      const G = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), ins = RigCore.insidePoints(BP, rg.bodyT, G, 0.002 * S.unit, surf);
-      counts.push({ name: q.p.name, inside: ins.length, of: G.length / 3 }); for (const i of ins) dots.push(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]);
+      const G = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k); let ins = RigCore.insidePoints(BP, rg.bodyT, G, 0.002 * S.unit, surf);
+      // (the knee-fold rule: a piece with cloth hanging free behind a knee rules this pose out when it folds that knee past
+      // 60 degrees; what is above the hip joints is still counted; flag noRuleOut, break ruleout)
+      const ro = S.noRuleOut ? null : RigCore.ruledOut(name, kr.standoff(q), S.unit);
+      if (ro) ins = ins.filter(i => kr.aboveHips(q.rest, i));
+      counts.push({ name: q.p.name, inside: ins.length, of: G.length / 3, ruledOut: ro ? ro.why : null }); for (const i of ins) dots.push(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]);
     }
     poseDots.geometry.setAttribute("position", new THREE.Float32BufferAttribute(dots, 3)); poseDots.geometry.computeBoundingSphere(); poseDots.visible = dots.length > 0;
     scene.add(rg.group); root.visible = false; poseView = { name, group: rg.group, counts, rg };
     document.querySelectorAll("#poseList button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pose === name)));
-    const bad = counts.filter(c => c.inside > 0);
-    setPoseStatus(RigCore.POSES[name].label + ": " + (counts.length ? (bad.length ? bad.map(c => c.name + " has " + c.inside + " spot" + (c.inside > 1 ? "s" : "") + " in the body (red)").join("; ") : "nothing worn goes into the body") : "no cloth or fitted pieces to check") + ". Any edit brings the fitting back.");
+    const bad = counts.filter(c => c.inside > 0), outs = counts.filter(c => c.ruledOut);
+    setPoseStatus(RigCore.POSES[name].label + ": " + (outs.length ? "ruled out for " + outs.map(c => c.name + " (" + c.ruledOut + ")").join(", ") + "; " : "") + (counts.length ? (bad.length ? bad.map(c => c.name + " has " + c.inside + " spot" + (c.inside > 1 ? "s" : "") + " in the body (red)").join("; ") : "nothing worn goes into the body") : "no cloth or fitted pieces to check") + ". Any edit brings the fitting back.");
     kick(); return poseView;
   }
   // the pose table (fitting plan step 10): every fitted piece in every pose, against itself at rest: points in the body,
@@ -3495,6 +3535,7 @@
     { const surf = RigCore.surface(bodyRest, rg0.bodyT); for (const q of rg0.parts) if (q.p.fit) rows[q.p.name] = { kind: q.p.fit.kind, bones: q.how, rest: cell(q.rest, q, [bodyRest].concat(clothRest), bodyRest, surf) }; }
     for (const name of poses) {
       const v = showPose(name); if (!v) { closePose(); return null; }
+      for (const c of v.counts) if (c.ruledOut && rows[c.name]) rows[c.name][name + "_ruledOut"] = c.ruledOut;
       const rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements);
       const bp = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), surf = RigCore.surface(BP, rg.bodyT);
       const cloth = rg.parts.filter(q => q.p.role === "cloth").map(q => RigCore.skin(q.rest, q.idx, q.w, Ms, q.k));

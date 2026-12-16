@@ -1,0 +1,70 @@
+// A long robe in poses (Chromium, opened from disk): node test/robe_pose_page_checks.js
+//   BREAK=<name> copies the tool with one part broken on purpose; each must fail its check:
+//   noinpaint (the robe's weights copied from the nearest skin everywhere: a bell sleeve's underside takes the trunk's weights and
+//   tears into wings as the arms rise)   fillskirt (the fill reaches below the hips too: the skirt is changed)
+//   nocache (the filled weights are worked out again at every pose)   ruleout (the knee-fold rule does nothing)
+// Joel 16 Dec 2026: "lets just focus on getting clothes great". A generated elder in Clothe's long robe (the pattern index), nothing
+// else worn. The robe is made at rest and never moved: only its weights (which bones each point follows) are set.
+// - Sleeves: copied only where the cloth lies on the skin (within 3% of the body's size, facing the same way), the rest filled
+//   smoothly over the cloth (weight inpainting), so the sleeve follows its own arm in T and arms up.
+// - Below the hip joints the weights stay copied from the skin (the skirt waits for its own way of moving).
+// - The knee-fold rule (Joel 5 Dec, every garment): the robe hangs free behind the knee, so the crouch is ruled out and says why.
+"use strict";
+const fs = require("fs"), path = require("path"), os = require("os");
+const { chromium } = require("playwright");
+const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
+const BREAKS = {
+  noinpaint: ["app.js", "!S.noInpaint ? { keep: belowHips } : null", "false ? { keep: belowHips } : null"],
+  fillskirt: ["app.js", "!S.noInpaint ? { keep: belowHips } : null", "!S.noInpaint ? { keep: null } : null"],
+  nocache: ["app.js", "if (ck && p.wtCache && p.wtCache.key === ck)", "if (false)"],
+  ruleout: ["app.js", "const ro = S.noRuleOut ? null : RigCore.ruledOut(name, kr.standoff(q), S.unit);", "const ro = null;"],
+};
+let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
+
+(async () => {
+  const t0 = Date.now(), tmp = fs.mkdtempSync(path.join(os.tmpdir(), "meshtailor-robe-"));
+  fs.cpSync(DIR, tmp, { recursive: true, filter: f => !/[\\/](\.git)([\\/]|$)/.test(f) && !/[\\/]test[\\/].*\.(glb|f32)$/.test(f) });
+  if (B) { const br = BREAKS[B]; if (!br) throw new Error("unknown BREAK " + B); const f = path.join(tmp, br[0]), s = fs.readFileSync(f, "utf8"); if (!s.includes(br[1])) throw new Error("BREAK " + B + " no longer matches"); fs.writeFileSync(f, s.replace(br[1], br[2])); }
+  const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--allow-file-access-from-files"] }), pg = await (await browser.newContext({ viewport: { width: 900, height: 900 } })).newPage();
+  const errs = []; pg.on("pageerror", e => errs.push(e.message));
+  await pg.goto("file://" + path.join(tmp, "index.html")); await pg.evaluate(() => { try { localStorage.clear(); localStorage.setItem("clothpin:guide", "1"); } catch (e) {} });
+  await pg.waitForTimeout(1500);
+  await pg.evaluate(() => window.__clothpinApi.newBody({ gender: 1, age: 0.85, muscle: 0.35, weight: 0.5, height: 0.5 }, "elder"));
+  await pg.waitForFunction(() => window.__clothpin.pieces.some(p => p.role === "body") && document.getElementById("loading").hidden, null, { timeout: 120000 });
+  await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheRobe");
+  await pg.waitForFunction(() => window.__clothpin.pieces.find(q => q.garment) && !window.__clothpin.garmentBusy, null, { timeout: 600000, polling: 1000 });
+  const r = await pg.evaluate(() => {
+    const S = window.__clothpin, A = window.__clothpinApi, out = {}, g = S.pieces.find(q => q.garment);
+    // the sleeves: edges of the robe out past the shoulders (beyond the upper arms' heads, sideways), stretched against rest
+    const sleeve = (name) => { const t1 = performance.now(), v = A.showPose(name), secs = (performance.now() - t1) / 1000, rg = v.rg, map = A.boneRoles(rg.body.rig.skel).map;
+      const F = RigCore.bodyFrame(map, rg.heads), hL = rg.heads[map.upperarm_L], hR = rg.heads[map.upperarm_R], mid = hL.clone().add(hR).multiplyScalar(0.5), half = hL.distanceTo(hR) / 2;
+      const Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements), q = rg.parts.find(x => x.p === g), X = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), P = q.rest, T = q.T;
+      const out = (i) => Math.abs((P[i * 3] - mid.x) * F.side.x + (P[i * 3 + 1] - mid.y) * F.side.y + (P[i * 3 + 2] - mid.z) * F.side.z) > half;
+      let n = 0, over = 0; for (let t = 0; t < T.length; t += 3) for (const [a, b] of [[T[t], T[t + 1]], [T[t + 1], T[t + 2]], [T[t], T[t + 2]]]) { if (!out(a) || !out(b)) continue;
+        const l0 = Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]); if (l0 < 0.003 * S.unit) continue; n++;
+        if (Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / l0 > 3) over++; }
+      return { share: over / n, over, n, secs, how: q.how, counts: v.counts }; };
+    out.t = sleeve("t"); out.armsup = sleeve("armsup"); out.crouch = sleeve("crouch"); out.stride = sleeve("stride"); A.closePose();
+    // below the hip joints: the weights as the plain copy would give them
+    const rg = A.riggedGroup(true), q = rg.parts.find(x => x.p === g), map = A.boneRoles(rg.body.rig.skel).map, F = RigCore.bodyFrame(map, rg.heads), hj = rg.heads[map.thigh_L].clone().add(rg.heads[map.thigh_R]).multiplyScalar(0.5);
+    const bp = rg.parts.find(x => x.p === rg.body), plain = RigCore.transferWeights({ P: rg.bodyRest, T: rg.bodyT, idx: bp.idx, w: bp.w, k: bp.k }, q.rest, q.T, { smooth: 6 });
+    let below = 0, diff = 0; for (let i = 0; i < q.rest.length / 3; i++) { if ((q.rest[i * 3] - hj.x) * F.up.x + (q.rest[i * 3 + 1] - hj.y) * F.up.y + (q.rest[i * 3 + 2] - hj.z) * F.up.z >= -0.05 * S.unit) continue; below++;
+      let d = 0; for (let k = 0; k < 4; k++) { const b = plain.idx[i * 4 + k]; let w2 = 0; for (let k2 = 0; k2 < 4; k2++) if (q.idx[i * 4 + k2] === b) w2 = q.w[i * 4 + k2]; d += Math.abs(plain.w[i * 4 + k] - w2); } if (d > 0.05) diff++; }
+    out.skirt = { below, diff };
+    // the export names the ruled-out pose
+    const ex = A.riggedGroup(true, null, true), em = ex.parts.find(x => x.p === g); out.exportRuled = em && em.mesh.userData.ruledOutPoses || null;
+    return out; });
+  const pc = v => (100 * v).toFixed(1) + "%";
+  check("sleeves: the robe's sleeves follow their own arms: sleeve edges pulled past three times their length, 1.2% or fewer in T, 2.2% with the arms up, 0.5% in the stride (break noinpaint: 2.2%, 3.1%, 1.3%, the underside left on the trunk)",
+    r.t.share <= 0.012 && r.armsup.share <= 0.022 && r.stride.share <= 0.005, "T " + pc(r.t.share) + ", arms up " + pc(r.armsup.share) + ", stride " + pc(r.stride.share) + "; weights " + r.t.how);
+  check("skirt: below the hip joints the robe keeps the weights copied from the skin under it (fewer than 1% of its points changed; break fillskirt)",
+    r.skirt.below > 1000 && r.skirt.diff <= 0.01 * r.skirt.below, r.skirt.diff + " of " + r.skirt.below + " points changed");
+  check("kept: the filled weights are worked out once and kept with the robe: the next pose takes under 2.5 s (break nocache)", r.armsup.secs < 2.5 && r.stride.secs < 2.5,
+    "T " + r.t.secs.toFixed(1) + " s, arms up " + r.armsup.secs.toFixed(1) + " s, stride " + r.stride.secs.toFixed(1) + " s");
+  const cr = r.crouch.counts.find(c => c.ruledOut), st = r.stride.counts.find(c => c.ruledOut);
+  check("knee-fold rule: the long robe hangs free behind the knee, so the crouch (97 degrees) is ruled out and says why; the stride (22) is not; the export names it (break ruleout)",
+    !!cr && /knee/.test(cr.ruledOut) && !st && !!r.exportRuled && !!r.exportRuled.crouch && !r.exportRuled.stride, cr ? cr.ruledOut + "; export " + JSON.stringify(r.exportRuled) : "crouch not ruled out");
+  check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
+  console.log("reported: in the body in the stride: " + r.stride.counts.map(c => c.name + " " + c.inside).join(", ") + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");
+  await browser.close(); process.exit(fails ? 1 : 0);
+})();
