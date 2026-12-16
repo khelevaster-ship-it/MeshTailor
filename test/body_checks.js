@@ -38,6 +38,8 @@ const BREAKS = {
   // tools/fix_knuckles.js leaves the shoulders of an old file as they were
   fixshoulders: ["tools/fix_knuckles.js", "const f2 = BC.fixShoulders(f.bones, P);", "const f2 = { bones: f.bones, moved: [] };"],
   // the palm bones are added but carry no skin (the palm stays flat when they turn)
+  // the fingers' own skin is not evened out (the fist folds its skin at the little finger's middle joint)
+  fingersmooth: ["body_core.js", "if (!pin.noFingerSmooth && T) smoothFingers(", "if (false) smoothFingers("],
   palmweights: ["body_core.js", "      if (pin.noPalmWeights) continue;", "      continue;"],
   // the palm bones are added but the ring and little fingers stay under the hand (they do not follow the cup)
   palmparent: ["body_core.js", "if (!pin.noPalmParent) NEW.forEach", "if (false) NEW.forEach"],
@@ -166,6 +168,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     const k90 = ["l", "r"].map(s => bend(f, [90, 0, 0], s)), fist = ["l", "r"].map(s => bend(f, [90, 100, 70], s)), half = ["l", "r"].map(s => bend(f, [45, 45, 30], s));
     const b0 = Math.max(...k90.map(r => r.worst)), oF = Math.max(...fist.map(r => r.over)), oH = Math.max(...half.map(r => r.over)), wF = Math.max(...fist.map(r => r.worst));
     check("knucklesmooth: with the knuckles bent 90 degrees, no skin edge on the hand is stretched or squashed more than 7.5 times (the game skeleton's old knuckles: about 8; the joints moved without evening the skin: see the break)", b0 < 7.5, "worst " + b0.toFixed(2));
+    check("fingersmooth: the fingers' own skin is evened out (BodyCore.addPalmBones step 3), so the same full fist turns over under 35 skin triangles a hand and the half fist none (before: 70 and 4; the little finger's middle joint folded into a ridge, MeshGrip's sword, 16 Dec 2026)", oF < 35 && oH === 0, "fist " + oF + ", half fist " + oH);
     check("fingerjoints: a full fist (90, 100, 70 degrees) and a half fist (45, 45, 30) turn over far fewer skin triangles on the hand than the game skeleton did (fist about 490, half about 110; with the knuckles moved but the joints not sunk, 373 and 72: now under 150 and under 20), and no skin edge in the fist is squashed more than 12 times (old: about 27)", oF < 150 && oH < 20 && wF < 12, "fist " + oF + " turned over, worst " + wF.toFixed(2) + "; half fist " + oH);
     const again = BC.fixKnuckles(f.bones, man, f.idx, f.w, f.k, K.tri); let same = true; for (let i = 0; i < f.w.length; i++) if (again.w[i] !== f.w[i] || again.idx[i] !== f.idx[i]) { same = false; break; }
     check("knuckles: a second run on a skeleton already fixed changes nothing (an earlier export opened again keeps its knuckles)", !again.moved.length && same, again.moved.length + " moved"); }

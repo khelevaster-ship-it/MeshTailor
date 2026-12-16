@@ -386,7 +386,13 @@
   // little finger's bone from its line out to the palm's edge, sharing with the ring finger's bone toward the ring line,
   // fading out by the middle finger's line; ramping in over PALM.ramp of the way past the pivot; then evened out over the
   // skin's neighbours PALM.smooth rounds. The same step makes the game's own bodies (palm_fix, 16 Dec 2026).
-  const PALM = { base: 0.2, ramp: 0.45, smooth: 8 };
+  // Then (step 3) the fingers' and thumbs' own skin: every bone's weight evened out over the skin's neighbours
+  // PALM.fingerSmooth rounds, on points led by a finger or thumb bone of that hand (their neighbours outside stay as they
+  // are). The game skeleton's finger weights changed unevenly along a finger (a row of points near the little finger's
+  // middle joint with a fifth of its weight on the next bone, the row past it with none), so a closed fist folded the
+  // skin over the middle joint into a sharp ridge (30 skin triangles turned over at the little finger alone; 66 on a
+  // hand). Evened, the same fist turns 12 (MeshGrip, sword try 1, 16 Dec 2026).
+  const PALM = { base: 0.2, ramp: 0.45, smooth: 8, fingerSmooth: 16, fingerFrom: 0.5 };
   // bones: [{ name, parent, kind, world (16, column major) }], P: points (flat xyz), idx/w: k weights a point, T: triangles.
   // Returns { bones, idx, w, added }; a skeleton that has the bones already comes back unchanged.
   function addPalmBones(bones, P, idx, w, k, T) {
@@ -433,8 +439,31 @@
         for (const [b, x] of [[hand, wh[i] * (1 - fr[i] - fp[i])], [rm, wh[i] * fr[i]], [pm, wh[i] * fp[i]]]) if (x > 1e-6) m.set(b, (m.get(b) || 0) + x);
         const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), tot = top.reduce((a, e) => a + e[1], 0) || 1;
         for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / tot : 0; } }
+      // 3. the fingers' own skin, evened out (see PALM.fingerSmooth)
+      if (!pin.noFingerSmooth && T) smoothFingers(out, P, idx, w, k, T, s, n);
     }
     return { bones: out, idx, w, added };
+  }
+  function smoothFingers(bones, P_, idx, w, k, T, s, n) {
+    const fb = new Set(); bones.forEach((b, i) => { if (new RegExp("^(thumb|index|middle|ring|pinky)_0[123]_" + s + "$").test(b.name)) fb.add(i); });
+    // the knuckles keep their own weights (fixKnuckles set them): only skin past the middle of a finger's first bone
+    const hd = i => [bones[i].world[12], bones[i].world[13], bones[i].world[14]], nextOf = new Map();
+    bones.forEach((b, i) => { const m = b.name.match(/^(thumb|index|middle|ring|pinky)_01_/); if (m) { const c = bones.findIndex(x => x.name === m[1] + "_02_" + s); if (c >= 0) nextOf.set(i, c); } });
+    const on = new Uint8Array(n); for (let i = 0; i < n; i++) { let bw = -1, lb = -1; for (let j = 0; j < k; j++) if (w[i * k + j] > bw) { bw = w[i * k + j]; lb = idx[i * k + j]; } if (!fb.has(lb)) continue;
+      if (nextOf.has(lb)) { const a = hd(lb), b = hd(nextOf.get(lb)), d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], q = [P_[i * 3] - a[0], P_[i * 3 + 1] - a[1], P_[i * 3 + 2] - a[2]];
+        if ((q[0] * d[0] + q[1] * d[1] + q[2] * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) < PALM.fingerFrom) continue; }
+      on[i] = 1; }
+    const nb = new Map(); const link = (a, b) => { if (!on[a]) return; if (!nb.has(a)) nb.set(a, new Set()); nb.get(a).add(b); };
+    for (let t = 0; t + 2 < T.length; t += 3) { const a = T[t], b = T[t + 1], c = T[t + 2]; link(a, b); link(a, c); link(b, a); link(b, c); link(c, a); link(c, b); }
+    let cur = new Map(); const of = i => { if (cur.has(i)) return cur.get(i); const m = new Map(); for (let j = 0; j < k; j++) { const x = w[i * k + j]; if (x > 0) m.set(idx[i * k + j], (m.get(idx[i * k + j]) || 0) + x); } return m; };
+    const pts = [...nb.keys()].sort((a, b) => a - b);
+    // each round every point goes halfway to its neighbours' mean, all points at once (the order never matters)
+    for (let r = 0; r < PALM.fingerSmooth; r++) { const next = new Map();
+      for (const i of pts) { const m = new Map(), own = of(i), L = nb.get(i); for (const [b, x] of own) m.set(b, 0.5 * x);
+        for (const u of L) for (const [b, x] of of(u)) m.set(b, (m.get(b) || 0) + 0.5 * x / L.size); next.set(i, m); }
+      cur = next; }
+    for (const i of pts) { const top = [...of(i)].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), tot = top.reduce((a, e) => a + e[1], 0) || 1;
+      for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / tot : 0; } }
   }
 
   /* ---------- the shoulders ---------- */
