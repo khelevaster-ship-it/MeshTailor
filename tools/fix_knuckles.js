@@ -3,7 +3,9 @@
 // with the skin round them, exactly as the page now does (BodyCore.fixKnuckles). Everything else in the file is kept
 // byte for byte: the points, the pictures, the other pieces, the other bones. Only the four knuckle bones a hand, the
 // next bone under each (its place relative to the knuckle changes, its place in the world does not), their inverse bind
-// matrices, and the body's weights are written again.
+// matrices, and the body's weights are written again; the thumbs are fixed the same way (BodyCore.fixThumbs) and the palm's
+// two bones a hand added (BodyCore.addPalmBones: new nodes, the ring and little fingers moved under them, the body's skin
+// given their inverse bind matrices).
 //   node tools/fix_knuckles.js <in.glb> <out.glb>
 "use strict";
 const fs = require("fs"), path = require("path"), DIR = path.join(__dirname, "..");
@@ -11,7 +13,7 @@ global.window = global; global.THREE = require(path.join(DIR, "vendor/three.min.
 const BC = require(path.join(DIR, "body_core.js"));
 
 function fixFile(buf) {
-  const jl = buf.readUInt32LE(12), J = JSON.parse(buf.slice(20, 20 + jl).toString()), binLen = buf.readUInt32LE(20 + jl), bin = Buffer.from(buf.slice(28 + jl, 28 + jl + binLen));
+  const jl = buf.readUInt32LE(12), J = JSON.parse(buf.slice(20, 20 + jl).toString()), binLen = buf.readUInt32LE(20 + jl); let bin = Buffer.from(buf.slice(28 + jl, 28 + jl + binLen));
   const M4 = THREE.Matrix4, local = n => n.matrix ? new M4().fromArray(n.matrix) : new M4().compose(new THREE.Vector3(...(n.translation || [0, 0, 0])), new THREE.Quaternion(...(n.rotation || [0, 0, 0, 1])), new THREE.Vector3(...(n.scale || [1, 1, 1])));
   const parent = new Map(); J.nodes.forEach((n, i) => (n.children || []).forEach(c => parent.set(c, i)));
   const world = i => { const m = local(J.nodes[i]); for (let p = parent.get(i); p !== undefined; p = parent.get(p)) m.premultiply(local(J.nodes[p])); return m; };
@@ -35,10 +37,11 @@ function fixFile(buf) {
     const sets = [["JOINTS_0", "WEIGHTS_0"], ["JOINTS_1", "WEIGHTS_1"]].filter(([a, b]) => at[a] !== undefined && at[b] !== undefined), k = sets.length * 4, idx = new Uint16Array(n * k), w = new Float32Array(n * k);
     for (let i = 0; i < n; i++) sets.forEach(([ja, wa], s) => { for (let c = 0; c < 4; c++) { idx[i * k + s * 4 + c] = get(at[ja], i, c); w[i * k + s * 4 + c] = get(at[wa], i, c); } });
     let T = null; if (prim.indices !== undefined) { const m = J.accessors[prim.indices].count; T = new Uint32Array(m); for (let i = 0; i < m; i++) T[i] = get(prim.indices, i, 0); }
-    const f = BC.fixKnuckles(bones, P, idx, w, k, T); if (!f.moved.length) return;
+    const f0 = BC.fixKnuckles(bones, P, idx, w, k, T), f1 = BC.fixThumbs(f0.bones, P, f0.idx, f0.w, k, T), f = BC.addPalmBones(f1.bones, P, f1.idx, f1.w, k, T);
+    f.moved = f0.moved.concat(f1.moved); if (!f.moved.length && !f.added.length) return;
     for (let i = 0; i < n; i++) sets.forEach(([ja, wa], s) => { for (let c = 0; c < 4; c++) { set(at[ja], i, c, f.idx[i * k + s * 4 + c]); set(at[wa], i, c, f.w[i * k + s * 4 + c]); } });
     const Wn = f.bones.map(b => new M4().fromArray(b.world)), changed = new Set();
-    f.bones.forEach((b, j) => { if (b.world.some((x, c) => Math.abs(x - bones[j].world[c]) > 1e-9)) changed.add(j); });
+    f.bones.forEach((b, j) => { if (j < nj && b.world.some((x, c) => Math.abs(x - bones[j].world[c]) > 1e-9)) changed.add(j); });
     const write = (j, m) => { const node = J.nodes[sk.joints[j]], p = parent.get(sk.joints[j]), pw = p === undefined ? new M4() : (sk.joints.includes(p) ? Wn[sk.joints.indexOf(p)] : world(p)), l = pw.clone().invert().multiply(m);
       if (node.matrix || !(node.translation || node.rotation || node.scale)) node.matrix = l.toArray(); else { const t = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(); l.decompose(t, q, s); node.translation = t.toArray(); node.rotation = q.toArray(); node.scale = s.toArray(); } };
     for (const j of changed) {
@@ -50,7 +53,22 @@ function fixFile(buf) {
         const old = new M4().fromArray(Array.from({ length: 16 }, (_, c) => get(s2.inverseBindMatrices, j2, c))), ib = Wn[j].clone().invert().multiply(W[j]).multiply(old).toArray();
         for (let c = 0; c < 16; c++) set(s2.inverseBindMatrices, j2, c, ib[c]); });
     }
-    report.push((node.name || "body") + ": " + f.moved.map(m => m.bone + " " + m.mm + " mm").join(", "));
+    // the palm's bones (BodyCore.addPalmBones): new nodes under the hands, the ring and little fingers moved under them
+    // (each keeps its place in the world), and the body's skin given their inverse bind matrices
+    if (f.added.length) {
+      const B0 = W[0].clone().multiply(IBM[0]), ibm = [];
+      for (let j = 0; j < nj; j++) ibm.push(...Array.from({ length: 16 }, (_, c) => get(sk.inverseBindMatrices, j, c)));
+      const nodeOf = j => sk.joints[j], localTo = (pj, m) => Wn[pj].clone().invert().multiply(m).toArray();
+      for (let j = nj; j < f.bones.length; j++) { const b = f.bones[j], ni2 = J.nodes.length; J.nodes.push({ name: b.name, matrix: localTo(b.parent, Wn[j]) });
+        const pn = J.nodes[nodeOf(b.parent)]; (pn.children = pn.children || []).push(ni2); sk.joints.push(ni2); ibm.push(...Wn[j].clone().invert().multiply(B0).toArray()); }
+      f.bones.forEach((b, j) => { if (j >= nj || b.parent === bones[j].parent) return;
+        const cn = nodeOf(j), old = J.nodes[nodeOf(bones[j].parent)], nw = J.nodes[nodeOf(b.parent)]; old.children = old.children.filter(c => c !== cn); if (!old.children.length) delete old.children;
+        (nw.children = nw.children || []).push(cn); const node = J.nodes[cn]; delete node.translation; delete node.rotation; delete node.scale; node.matrix = localTo(b.parent, Wn[j]); });
+      while (bin.length % 4) bin = Buffer.concat([bin, Buffer.alloc(1)]);
+      const data = Buffer.from(new Float32Array(ibm).buffer); J.bufferViews.push({ buffer: 0, byteOffset: bin.length, byteLength: data.length }); bin = Buffer.concat([bin, data]);
+      J.accessors.push({ bufferView: J.bufferViews.length - 1, componentType: 5126, count: ibm.length / 16, type: "MAT4" }); sk.inverseBindMatrices = J.accessors.length - 1; J.buffers[0].byteLength = bin.length;
+    }
+    report.push((node.name || "body") + ": " + f.moved.map(m => m.bone + " " + m.mm + " mm").concat(f.added.map(a => a + " added")).join(", "));
   });
   J.asset.generator = (J.asset.generator || "") + " (knuckles moved by MeshTailor tools/fix_knuckles.js)";
   let js = Buffer.from(JSON.stringify(J)); js = Buffer.concat([js, Buffer.alloc((4 - js.length % 4) % 4, 0x20)]);
