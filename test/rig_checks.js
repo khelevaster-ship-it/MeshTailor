@@ -44,6 +44,12 @@ const BREAKS = {
   posedraw: ["app.js", "c.skinning = true;", ""],
   // the pose check never finds cloth in the body
   posecount: ["rig_core.js", "if (d < -tol) out.push(i);", ""],
+  // the shoulder girdle never follows the arm (the old behaviour: the arm turns alone)
+  girdleoff: ["rig_core.js", "const GIRDLE = { on: true,", "const GIRDLE = { on: false,"],
+  // the girdle measured from a T rest instead of the arm's loaded rest, so a body loaded in an A pose moves its shoulders
+  girdlerest: ["rig_core.js", "[e0, p0] = armAngles(rest0, F, out)", "[e0, p0] = [90, 0]"],
+  // no limits on the collar
+  girdlelimit: ["rig_core.js", "du = Math.min(Math.max(r1[0] - r0[0], GIRDLE.up[0]), GIRDLE.up[1]), df = Math.min(Math.max(r1[1] - r0[1], GIRDLE.fwd[0]), GIRDLE.fwd[1])", "du = r1[0] - r0[0], df = r1[1] - r0[1]"],
   // a tool key in the pose check leaves the posed copy up while the key edits the hidden fitting
   poseclose: ["app.js", "    if (poseView && !/^(Arrow|Page|Home|End|Shift|Control|Alt|Meta)/.test(k) && k !== \" \") closePose();\n", ""],
 };
@@ -170,6 +176,9 @@ function buildFigure(THREE, opt) {
       out[k] = [v.dot(left), v.dot(Fr.up), v.dot(fwd)]; }
     return out;
   };
+  // (the aim of each limb is checked with the girdle off: the test figures share one skeleton whether loaded in T or A, so
+  // with it on an A-loaded figure rightly carries its shoulders differently; the girdle has its own checks below)
+  const girdleWas = RC.GIRDLE.on; RC.GIRDLE.on = false;
   for (const pose of ["t", "a", "armsup", "crouch", "stride"]) {
     const ref = posed("makehuman", "T", 1, pose); let worst = 0, who = "";
     for (const fam of FAM) for (const rest of ["T", "A"]) for (const facing of [1, -1]) for (const swap of [false, true]) {
@@ -178,6 +187,49 @@ function buildFigure(THREE, opt) {
     }
     check("rigrestpose/rigfacing: " + RC.POSES[pose].label + " puts hands, knees and feet in the same places on all 9 families, from T or A rest, facing either way, left and right named either way (within 1 cm)", worst <= 0.01, "worst " + (worst * 100).toFixed(2) + " cm" + (worst > 0.01 ? " at " + who : ""));
   }
+  RC.GIRDLE.on = girdleWas;
+  // the shoulder girdle follows the arm (villager shoulders, stage 2): measured where the upper arm starts
+  { const shoulder = (fam, rest, facing, pose, swap) => {
+      const f = buildFigure(THREE, { names: fam, rest, facing, swapLR: swap }), g = new THREE.Group(); g.add(f.bones[0]); g.updateMatrixWorld(true);
+      const r = RC.mapBones(f.bones.map(b => ({ name: b.name, parent: f.bones.indexOf(b.parent) })));
+      const heads = () => f.bones.map(b => b.getWorldPosition(new THREE.Vector3())), H0 = heads(), Fr = RC.bodyFrame(r.map, H0, f.toes);
+      const left = H0[r.map.upperarm_L].clone().sub(H0[r.map.upperarm_R]).normalize(), fwd = new THREE.Vector3().crossVectors(left, Fr.up);
+      if (f.toes.L.clone().sub(H0[r.map.foot_L]).dot(fwd) < 0) fwd.negate();
+      const res = RC.applyPose(pose, f.bones, r.map, f.toes), H = heads(), out = {};
+      for (const s of ["L", "R"]) { const i = r.map["upperarm_" + s], d = H[i].clone().sub(H0[i]), side = s === "L" ? left : left.clone().negate(), cl = f.bones[i].parent;
+        const L = H0[i].distanceTo(cl.getWorldPosition(new THREE.Vector3()));
+        const aim = H[r.map["forearm_" + s]].clone().sub(H[i]).normalize(); out[s] = { d: [d.dot(fwd) / L, d.dot(side) / L, d.dot(Fr.up) / L], aim: [aim.dot(side), aim.dot(Fr.up), aim.dot(fwd)] }; }
+      return out; };
+    const want = (el, pl, el0, pl0) => { const a = RC.girdleShift(el, pl), b = RC.girdleShift(el0, pl0); return a.map((v, i) => v - b[i]); };
+    // arms up from a T rest: elevation of [0.32, 1, 0.05] is acos(-up)
+    const dU = [0.32, 1, 0.05], nU = Math.hypot(...dU), elU = Math.acos(-dU[1] / nU) * 180 / Math.PI, plU = Math.atan2(dU[2], dU[0]) * 180 / Math.PI;
+    const up = shoulder("makehuman", "T", 1, "armsup"), w = want(elU, plU, 90, 0);
+    check("girdleoff: arms up lifts the shoulder joint as the measured path says (Sensors 2020; within 15%)", Math.abs(up.L.d[2] - w[2]) <= 0.15 * Math.abs(w[2]) && up.L.d[2] > 0.1,
+      "up " + up.L.d[2].toFixed(3) + " of the collar length (rule " + w[2].toFixed(3) + "), back " + up.L.d[0].toFixed(3) + " (" + w[0].toFixed(3) + ")");
+    check("girdleoff: the arm still points where the pose says after the girdle moves it", Math.hypot(...up.L.aim.map((x, i) => x - [dU[0] / nU, dU[1] / nU, dU[2] / nU][i])) < 1e-3, up.L.aim.map(x => x.toFixed(3)).join(", "));
+    // a body loaded in an A pose and posed into its own A pose keeps its shoulders where they are
+    const aa = shoulder("makehuman", "A", 1, "a"); const mv = Math.max(...["L", "R"].map(s => Math.hypot(...aa[s].d)));
+    check("girdlerest: a body posed into the pose it was loaded in keeps its shoulders (the rule is measured from the arm's loaded rest)", mv < 0.02, "moved " + mv.toFixed(3) + " of the collar length");
+    // the same on all 9 families, left and right, facing either way
+    let worst = 0, who = "";
+    for (const fam of FAM) for (const facing of [1, -1]) for (const swap of [false, true]) { const p = shoulder(fam, "T", facing, "armsup", swap);
+      for (const s of ["L", "R"]) { const e = Math.hypot(...p[s].d.map((x, i) => x - up.L.d[i])); if (e > worst) { worst = e; who = fam + " " + s; } } }
+    check("girdleoff: arms up moves both shoulders the same on all 9 families, facing either way, named either way", worst < 0.01, "worst " + worst.toFixed(4) + (who ? " at " + who : ""));
+    // limits: 2000 random arm directions on a T-loaded figure never turn the collar past its limits
+    let over = 0, f = buildFigure(THREE, { names: "unreal", rest: "T" }); const g = new THREE.Group(); g.add(f.bones[0]); g.updateMatrixWorld(true);
+    const r = RC.mapBones(f.bones.map(b => ({ name: b.name, parent: f.bones.indexOf(b.parent) }))); let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    // the rule is pushed six times harder so its shifts reach past the limits; the limits must still hold
+    const save = f.bones.map(b => b.quaternion.clone()), G0 = Object.assign({}, RC.GIRDLE); Object.assign(RC.GIRDLE, { planeBack: 6, acrossFwd: 1.5, behindBack: 0.6 });
+    const cdir = s => { const ua = f.bones[r.map["upperarm_" + s]], c = ua.parent.getWorldPosition(new THREE.Vector3()); return ua.getWorldPosition(new THREE.Vector3()).sub(c).normalize(); };
+    const angs = (u, s) => { const sd = s === "L" ? 1 : -1; return [Math.asin(Math.max(-1, Math.min(1, u.y))) * 180 / Math.PI, Math.atan2(u.z, u.x * sd) * 180 / Math.PI]; };
+    const rest = { L: angs(cdir("L"), "L"), R: angs(cdir("R"), "R") }; let hit = 0;
+    for (let k = 0; k < 2000; k++) { f.bones.forEach((b, i) => b.quaternion.copy(save[i])); g.updateMatrixWorld(true);
+      RC.POSES.__rand = { label: "random", all: { upperarm: [rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1] } }; RC.applyPose("__rand", f.bones, r.map, f.toes);
+      for (const s of ["L", "R"]) { const a = angs(cdir(s), s), du = a[0] - rest[s][0], df = a[1] - rest[s][1];
+        if (du > 35.5 || du < -10.5 || df > 30.5 || df < -25.5) over++; if (du > 34.5 || df > 29.5 || df < -24.5) hit++; } }
+    Object.assign(RC.GIRDLE, G0); delete RC.POSES.__rand;
+    if (hit === 0) over = -1;  // the harder rule never reached a limit: the check proves nothing
+    check("girdlelimit: 2000 random arms never turn a collar past its limits (35 up, 30 forward or 25 back)", over === 0, over + " over (" + hit + " reached a limit)"); }
   { const c = posed("makehuman", "T", 1, "crouch"), t = posed("makehuman", "T", 1, "t");
     check("poses: crouch bends the knees forward and keeps the feet on the floor; T pose has the hands out level with the shoulders",
       c.shin_L[2] > 0.25 && Math.abs(c.foot_L[1] - t.foot_L[1]) < 0.12 && Math.abs(t.hand_L[1] - (1.45 - 1.0)) < 0.02 && t.hand_L[0] > 0.6,
@@ -290,7 +342,8 @@ function buildFigure(THREE, opt) {
   const rest = await pg.evaluate(() => ({ pose: !!window.__clothpinApi.poseView(), shown: window.__clothpin.pieces[0].mesh.parent.visible }));
   check("pose check: every pose button works and Rest brings the fitting back", allp === "stride" && !rest.pose && rest.shown, allp + " " + JSON.stringify(rest));
   // where each pose puts the joints here (MakeHuman names, T rest, facing +Z), to compare with the clicked figure
-  const jointsIn = async (p, pose) => p.evaluate(pose => { const A = window.__clothpinApi, v = A.showPose(pose); if (!v) return null; const F = window.__fig, out = {};
+  // (the girdle off here: the figures compared share one skeleton whether loaded in T or A, see part 1)
+  const jointsIn = async (p, pose) => p.evaluate(pose => { const A = window.__clothpinApi, g0 = RigCore.GIRDLE.on; RigCore.GIRDLE.on = false; const v = A.showPose(pose); RigCore.GIRDLE.on = g0; if (!v) return null; const F = window.__fig, out = {};
     const sk = v.rg.body.rig.skel, r = A.boneRoles(sk).map, H0 = v.rg.heads, hips = H0[r.thigh_L].clone().add(H0[r.thigh_R]).multiplyScalar(0.5);
     const left = H0[r.upperarm_L].clone().sub(H0[r.upperarm_R]).normalize(), up = H0[r.upperarm_L].clone().add(H0[r.upperarm_R]).multiplyScalar(0.5).sub(hips); up.addScaledVector(left, -up.dot(left)).normalize();
     const fwd = new THREE.Vector3().crossVectors(left, up), tj = F.joints.toe_L, fj = F.joints.foot_L; if ((tj[0] - fj[0]) * fwd.x + (tj[1] - fj[1]) * fwd.y + (tj[2] - fj[2]) * fwd.z < 0) fwd.negate();

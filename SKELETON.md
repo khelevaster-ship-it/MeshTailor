@@ -9,7 +9,7 @@ Everything here is free to use (MIT, like the rest of MeshTailor).
 
 | File | What it is |
 |---|---|
-| `skeleton_rules.json` | Every bone (name, parent, kind, rest matrix) and the rules for the twist and helper bones |
+| `skeleton_rules.json` | Every bone (name, parent, kind, rest matrix) and the rules for the shoulders, the twist and the helper bones |
 | `tools/skeleton_rules.py` | The rules as short reference code (Python and numpy only), to read or port |
 | `game_skeleton.js` | What the page loads: the same bones, their weights on the 13,380 points, the body they were made on |
 | `test/skeleton_rules_check.py` | The check that guards the reference code (see "Checks") |
@@ -109,6 +109,42 @@ two palm bones for this, `ring_metacarpal` and `pinky_metacarpal`:
 - They have no twist or helper rule; `skeleton_rules.json` lists the 121 bones the rules work on, and these four are
   added to them when the skeleton is fitted (`BodyCore.addPalmBones`). A file exported before them has 121 bones.
 
+## Shoulders
+
+A real arm gets about a third of its lift from the collarbone and shoulder blade: the shoulder joint rides up and back
+as the arm rises, and slides forward round the ribs when the arm reaches across the chest. Animations often move the
+arm alone, which folds the shoulder. So before the twist and helper bones, each **clavicle** is turned from its arm
+(`girdle_rule` in `skeleton_rules.json`, `fill_girdle()` in the reference code):
+
+1. **Read the arm** in the chest's frame (`spine_04`'s turn from rest): its elevation from hanging, and its plane
+   (0 out to the side, 90 forward, over 90 across the chest, under 0 behind).
+2. **Where the shoulder joint goes**, as shares of the rest length from the clavicle's start to the joint:
+   - up, in and back from `path_fit`: the joint's path measured on 12 people with motion capture (Sensors 2020,
+     20(13):3713, Eq. 12, arm 0 to 150 degrees; straight on past 150);
+   - the back swing is full out to the side and half straight forward (`plane_back`; Ludewig et al. 2009);
+     reaching across, the joint slides forward (`across_fwd`, 0.25 at 45 degrees past forward); reaching behind, a little
+     more back (`behind_back`). These three are design values: the studies give no millimetres for them.
+   - The same is worked out for the body's **own rest arm** and taken off, so the rest pose (T or A) never moves.
+3. **Turn the clavicle** about its start (the shortest turn) to carry the joint there, within `limits_deg`
+   (up -10 to 35, forward -25 to 30, from rest). A clip's own clavicle turn past the rule's, the same way, is kept as a
+   small shrug (`voluntary_deg`).
+4. **The arm keeps its world turn.** The upper arm and every bone below it only move with the joint, so the arm still
+   points exactly where the clip says.
+
+### Where the shoulder joints sit
+
+When MeshTailor fits the skeleton (and `tools/fix_knuckles.js` on an older file), two joints a side are moved, nothing else
+(`BodyCore.fixShoulders`; weights and bone turns are kept):
+
+- the shoulder joint (`upperarm_<s>`, with `upperarm_twist_01_<s>` on it) moves **forward only**, to the front-back
+  centre of the shoulder's round cap (a sphere fitted to the skin round the joint). The joint really lies 0 to 8 mm in
+  front of the AC joint; the skeleton had it 9 to 13 mm behind the cap's centre on most bodies. With the rule above,
+  this loses 11 to 22% less volume over seven arm poses;
+- the collarbone's start (`clavicle_<s>`) moves back until it is at least 8 mm inside the front skin.
+
+Moving the joint inward or up and down, and reweighting the skin round it, was measured too and did worse, so it is not
+done. Lengths scale with the body (pelvis to neck 0.52 m is the reference). A second run changes nothing.
+
 ## Twist bones
 
 Each of the eight limb bones (upper arm, forearm, thigh, calf on each side) has two twist bones on it. Their rule:
@@ -155,6 +191,12 @@ p_helper = D_parent · (c + t - R · c) + p_parent
 G_helper = [R_helper | p_helper] @ rest_helper
 ```
 
+The shoulder helpers' shift rows (`h_deltoid`, `h_deltfront`, `h_deltrear`, `h_armtop`, `h_armpit`, `h_pec`, `h_lat`,
+`h_scap`, `h_trap`, both sides) were taught again on 16 Dec 2026 with the shoulder rule running (villager shoulder plan,
+stage 4): for 192 arm poses the skin was aimed at a blend of plain and dual-quaternion skinning that keeps the body's
+volume, without stretching skin edges past 1.8 times, and each helper's table fitted to the shifts that do it. On the
+reference body this cuts the volume lost over nine arm poses from 5.2 to 2.1 litres (overhead 1.27 to 0.37).
+
 `tscale` is for the body's size. The shifts were measured on a reference body 1.7267 m tall; for a body of height `h`
 metres use `tscale = 0.99862 × h / 1.7267` (`tscale_for()` in the reference code).
 
@@ -163,12 +205,13 @@ metres use `tscale = 0.99862 × h / 1.7267` (`tscale_for()` in the reference cod
 ```python
 import numpy as np, skeleton_rules as sr      # tools/skeleton_rules.py
 rules = sr.load("skeleton_rules.json")
-G = ...                                        # (frames, 121, 4, 4) world matrices, rules' frame; main bones set
+G = ...                                        # (frames, bones, 4, 4) world matrices, rules' frame; main bones set
+G = sr.fill_girdle(G, rules)                   # the shoulders first
 G = sr.fill_twist(G, rules)
 G = sr.fill_helpers(G, rules, tscale=sr.tscale_for(rules, body_height_m))
 ```
 
-Work the twist bones out first, then the helpers. Bones are numbered in the order of `skeleton_rules.json`. That order
+Work the shoulders out first, then the twist bones, then the helpers. Bones are numbered in the order of `skeleton_rules.json`. That order
 does **not** always list a parent first (`spine_04` is last, after the clavicles and neck that hang from it), so when
 you build world matrices down the chain, go by the `parent` names, not the list order.
 
@@ -183,12 +226,17 @@ are a close guess, not exact.
   scaled and turned onto the body, each joint is moved with the skin around it, and each bone is re-aimed down its own
   length. The weights belong to the points, so they carry over unchanged.
 - Garments get their weights copied from the body as with any skeleton (see the guide, "Bones and pose check").
-- The **pose check** turns the main bones only. The twist and helper bones ride along with their parents there, so
-  the preview is a little stiffer at the shoulders, hips and wrists than your engine will be with the rules running.
+- The **pose check** turns the main bones and runs the shoulder rule (the clavicle follows the arm, on any skeleton
+  whose upper arm hangs from a collarbone bone). The twist and helper bones ride along with their parents there, so the
+  preview is a little stiffer at the hips and wrists than your engine will be with the rules running.
 
 ## Checks
 
-`python3 -I test/skeleton_rules_check.py` checks that the rest pose leaves every twist and helper bone exactly at
-rest, and that twenty seeded random poses give the pinned results (`test/skeleton_rules_pins.txt`). The rules were
+`python3 -I test/skeleton_rules_check.py` checks that the rest pose leaves every clavicle, twist and helper bone exactly
+at rest, and that twenty seeded random poses give the pinned results (`test/skeleton_rules_pins.txt`). For the
+shoulders it also checks that an arm raised 150 degrees lifts the joint as the measured path says (within a fifth), that
+the arm keeps its world turn, that reaching across slides the joint forward, and that 2000 wild clips never turn a
+clavicle past its limits. The shoulder rule in the reference code matches the game bodies' own tool to 1e-15. The rules were
 first checked against the code they were written in (twist bones within 0.000002, helpers within 0.000005). Each check
-is proven by breaking the code on purpose: `BREAK=restmove`, `BREAK=shares` and `BREAK=helperoff` each make it fail.
+is proven by breaking the code on purpose: `BREAK=restmove`, `BREAK=shares`, `BREAK=helperoff`, `BREAK=girdleoff`, `BREAK=girdlerest` and
+`BREAK=girdlelimit` each make it fail.

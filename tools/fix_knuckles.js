@@ -5,7 +5,7 @@
 // next bone under each (its place relative to the knuckle changes, its place in the world does not), their inverse bind
 // matrices, and the body's weights are written again; the thumbs are fixed the same way (BodyCore.fixThumbs) and the palm's
 // two bones a hand added (BodyCore.addPalmBones: new nodes, the ring and little fingers moved under them, the body's skin
-// given their inverse bind matrices).
+// given their inverse bind matrices); and the shoulder joints and collarbone starts moved (BodyCore.fixShoulders).
 //   node tools/fix_knuckles.js <in.glb> <out.glb>
 "use strict";
 const fs = require("fs"), path = require("path"), DIR = path.join(__dirname, "..");
@@ -38,7 +38,8 @@ function fixFile(buf) {
     for (let i = 0; i < n; i++) sets.forEach(([ja, wa], s) => { for (let c = 0; c < 4; c++) { idx[i * k + s * 4 + c] = get(at[ja], i, c); w[i * k + s * 4 + c] = get(at[wa], i, c); } });
     let T = null; if (prim.indices !== undefined) { const m = J.accessors[prim.indices].count; T = new Uint32Array(m); for (let i = 0; i < m; i++) T[i] = get(prim.indices, i, 0); }
     const f0 = BC.fixKnuckles(bones, P, idx, w, k, T), f1 = BC.fixThumbs(f0.bones, P, f0.idx, f0.w, k, T), f = BC.addPalmBones(f1.bones, P, f1.idx, f1.w, k, T);
-    f.moved = f0.moved.concat(f1.moved); if (!f.moved.length && !f.added.length) return;
+    const f2 = BC.fixShoulders(f.bones, P); f.bones = f2.bones;
+    f.moved = f0.moved.concat(f1.moved, f2.moved); if (!f.moved.length && !f.added.length) return;
     for (let i = 0; i < n; i++) sets.forEach(([ja, wa], s) => { for (let c = 0; c < 4; c++) { set(at[ja], i, c, f.idx[i * k + s * 4 + c]); set(at[wa], i, c, f.w[i * k + s * 4 + c]); } });
     const Wn = f.bones.map(b => new M4().fromArray(b.world)), changed = new Set();
     f.bones.forEach((b, j) => { if (j < nj && b.world.some((x, c) => Math.abs(x - bones[j].world[c]) > 1e-9)) changed.add(j); });

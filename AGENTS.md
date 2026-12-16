@@ -5,13 +5,14 @@ You are working in MeshTailor, a browser tool (three.js r128, no build step) tha
 ## If the task touches bones, rigging or animation
 
 Read **[SKELETON.md](SKELETON.md)** first. It is the full description of the game skeleton that MeshTailor fits onto
-bodies: 125 bones (58 main with the four palm bones, 16 twist, 51 helper), eight weights a point, its frame, and the rules that work out the
-twist and helper bones from the main ones.
+bodies: 125 bones (58 main with the four palm bones, 16 twist, 51 helper), eight weights a point, its frame, and the rules that turn the
+collarbones from the arms and work out the twist and helper bones from the main ones.
 
 - `skeleton_rules.json` holds the bones and the rules as data.
 - `tools/skeleton_rules.py` is the reference code for the rules (numpy only). When you port the rules to an engine
   (Unreal, Unity, Godot, Blender), port this file and compare your results with it on a few poses.
-- Only the 54 main bones are animated. Never key the twist or helper bones; work them out each frame, twist first.
+- Only the main bones are animated. Never key the twist or helper bones; work them out each frame: the shoulders
+  (`fill_girdle`, which turns the clavicles) first, then twist, then helpers.
 - Mind the frame: the rules use metres, front +x, left +y, up +z, with a 0.01 scale on each bone's matrix. glTF is
   Y up; `Mr = C4.T @ Mg` (see SKELETON.md, "Frames").
 - Read all eight weights (`JOINTS_0`/`WEIGHTS_0` and `JOINTS_1`/`WEIGHTS_1`).
