@@ -191,6 +191,12 @@ p_helper = D_parent · (c + t - R · c) + p_parent
 G_helper = [R_helper | p_helper] @ rest_helper
 ```
 
+The shoulder helpers' shift rows (`h_deltoid`, `h_deltfront`, `h_deltrear`, `h_armtop`, `h_armpit`, `h_pec`, `h_lat`,
+`h_scap`, `h_trap`, both sides) were taught again on 16 Dec 2026 with the shoulder rule running (villager shoulder plan,
+stage 4): for 192 arm poses the skin was aimed at a blend of plain and dual-quaternion skinning that keeps the body's
+volume, without stretching skin edges past 1.8 times, and each helper's table fitted to the shifts that do it. On the
+reference body this cuts the volume lost over nine arm poses from 5.2 to 2.1 litres (overhead 1.27 to 0.37).
+
 `tscale` is for the body's size. The shifts were measured on a reference body 1.7267 m tall; for a body of height `h`
 metres use `tscale = 0.99862 × h / 1.7267` (`tscale_for()` in the reference code).
 
