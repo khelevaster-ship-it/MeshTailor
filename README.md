@@ -135,10 +135,10 @@ watching that check fail. The results are AI-made and checked by their author.
 | Rigid gear riding what it hangs from (a knife on its belt hanger, a knife in a sheath on the belt, unbent, resting on the cloth (pressing it at most 3 mm, swung at most 15 degrees); a bag touching nothing left as drawn; man and child) | `node test/fit_rider_checks.js` | 6 pass; 4 breaks each fail |
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 8 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
-| Bones, weights and pose check | `node test/rig_checks.js` | 35 pass; 19 breaks each fail |
+| Bones, weights and pose check (the collarbone follows the arm) | `node test/rig_checks.js` | 40 pass; 22 breaks each fail |
 | A long robe in poses (a generated elder in Clothe's long robe: the sleeves follow their own arms in T, arms up and the stride; below the hips the weights stay copied; the filled weights kept, not worked out at every pose; the knee rule rules out the crouch and the export names it) | `node test/robe_pose_page_checks.js` | 5 pass; 4 breaks each fail |
 | New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the thumbs' joints where measured thumbs have them, the two palm bones a hand that let the palm cup, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 28 pass; 18 breaks each fail |
-| Twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 4 pass; 3 breaks each fail |
+| Shoulder, twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 9 pass; 6 breaks each fail |
 
 The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
 and generated bodies (`hang_checks.js`, `garment_bodies_checks.js`, `garment_finish_checks.js`, `garment_page_checks.js`,
@@ -150,7 +150,7 @@ is public.
 - Fit on a standing body. The pose check shows the fitting in a pose; the cloth is not refitted for it.
 - Rigging needs a body that already has a skeleton, or one on MakeHuman's points (it gets the game skeleton).
 - New body uses MakeHuman's main shapes (sex, age, muscle, weight, height), not its face and detail shapes.
-- The pose check turns the 54 main bones; the twist and helper bones ride along there instead of following their rules.
+- The pose check turns the main bones and lets the collarbone follow the arm; the twist and helper bones ride along there instead of following their rules.
 - A belt bigger than the hips slides down, as a real one would. Tighten it first.
 - Thick garments (an inside and an outside skin, as AI-made models often have) are treated as one sheet.
 - Chrome and Edge are fastest. Firefox works.
@@ -167,7 +167,7 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
 - `rig_core.js` is the bones: which bone is which, the weights for every piece, and the poses.
 - `body_core.js` makes New bodies and fits the game skeleton; `body_shapes.js` (MakeHuman's shapes) and
   `game_skeleton.js` (the skeleton and its weights) are its data, built by `tools/make_body_data.py`.
-- `skeleton_rules.json` and `tools/skeleton_rules.py` are the skeleton's twist and helper rules (see SKELETON.md).
+- `skeleton_rules.json` and `tools/skeleton_rules.py` are the skeleton's shoulder, twist and helper rules (see SKELETON.md).
 - `pin_notes.js` is the pin notes (the same file as in MeshShears).
 - `test_model/` is the test model (Load the test model): Tobb's pieces as cut in MeshShears and his body, as script files so it opens from disk too.
 - `vendor/` holds three.js and its loaders.

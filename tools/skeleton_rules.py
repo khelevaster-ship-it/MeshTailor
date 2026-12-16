@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """The game skeleton's twist and helper bones, worked out from its main bones (reference code, numpy only).
 
-An animation (or a pose) sets the 54 main bones. The 16 twist bones and the 51 helper bones are not keyed: they follow
+An animation (or a pose) sets the main bones. The shoulder girdle rule turns the collarbones from the arms, then the 16 twist bones and the 51 helper bones are not keyed: they follow
 from the main bones by the rules in skeleton_rules.json, as written out in SKELETON.md. This file is that rule as
 code, so a person or an AI helper can port it to any engine.
 
   import numpy as np, skeleton_rules as sr
   rules = sr.load("skeleton_rules.json")
-  G = ...                      # (frames, 121, 4, 4) world matrices; only the main bones need to be right
+  G = ...                      # (frames, bones, 4, 4) world matrices; only the main bones need to be right
+  G = sr.fill_girdle(G, rules) # turns the collarbones so the shoulders follow the arms (first)
   G = sr.fill_twist(G, rules)  # writes the twist bones
   G = sr.fill_helpers(G, rules, tscale=sr.tscale_for(rules, body_height_m))
 
@@ -115,4 +116,73 @@ def fill_helpers(G, rules, tscale=None):
         Mh[:, :3, :3] = D[:, p] @ R
         Mh[:, :3, 3] = np.einsum("nij,nj->ni", D[:, p], c + t - np.einsum("nij,j->ni", R, c)) + Mall[:, p, :3, 3]
         G[:, i] = Mh @ rest[i]
+    return G
+
+
+def girdle_path(rules, th):
+    """the shoulder joint's shift from rest (lateral, anterior, superior) for an arm th degrees up from hanging, as
+    shares of the rest notch-to-joint length (Sensors 2020, Eq. 12; straight on past 150 deg)"""
+    f = rules["girdle_rule"]["path_fit"]
+    fit = lambda t: np.stack([np.polyval(f[k], t) for k in ("lateral", "anterior", "superior")], -1)
+    th = np.clip(np.asarray(th, float), 0, 180)
+    return fit(np.minimum(th, 150.0)) - fit(0.0) + np.maximum(th - 150.0, 0)[..., None] * (fit(150.0) - fit(149.0))
+
+
+def girdle_shift(rules, el, pl):
+    """[forward, outward, up] shift of the shoulder joint, shares of the notch-to-joint length, for an arm el degrees
+    up from hanging in plane pl (0 out to the side, 90 forward, over 90 across the chest, under 0 behind)"""
+    g = rules["girdle_rule"]; p = girdle_path(rules, el); cl = np.clip
+    w = cl(1 - cl(pl, 0, 90) / 180.0, 0.5, 1.0); w = np.where(pl > 90, 0.5 * cl(1 - (pl - 90) / 45.0, 0, 1), w)
+    h = cl(np.sin(np.radians(cl(el, 0, 180))), 0, 1)
+    fwd = p[..., 1] * g["plane_back"] * w + g["across_fwd"] * cl((pl - 90) / 45.0, 0, 1.3) * h - g["behind_back"] * cl(-pl / 45.0, 0, 1.3) * h
+    return np.stack([fwd, p[..., 0], p[..., 2]], -1)
+
+
+def _angles(v, sy):
+    """a collar vector -> (up, forward) degrees, in the rules' frame"""
+    return np.degrees(np.arctan2(v[..., 2], np.hypot(v[..., 0], v[..., 1]))), np.degrees(np.arctan2(v[..., 0], sy * v[..., 1]))
+
+
+def fill_girdle(G, rules, chest="spine_04"):
+    """G (frames, bones, 4, 4) with the main bones set -> a copy with each clavicle turned so the shoulder joint follows
+    the upper arm, measured from the body's own rest arm (so the rest pose does not move), within the rule's limits. A
+    clip's own clavicle turn past the rule's, the same way, is kept as a small voluntary shrug. The upper arm and every
+    bone below it keep their world turn and move with the joint, so the arm still points where the clip says.
+    Run it before fill_twist and fill_helpers."""
+    g = rules["girdle_rule"]; G = np.array(G, float); ix, rest = rules["ix"], rules["rest"]; N = len(G)
+    kids = {}
+    for b in rules["bones"]:
+        kids.setdefault(b["parent"], []).append(b["name"])
+    def below(n):
+        out, st = [], [n]
+        while st:
+            k = st.pop(); out.append(ix[k]); st += kids.get(k, [])
+        return out
+    unit = lambda v: v / np.linalg.norm(v, axis=-1, keepdims=True)
+    Rc = G[:, ix[chest], :3, :3] @ np.linalg.inv(rest[ix[chest]][:3, :3])                  # the chest's turn from rest
+    for s, sy in (("l", 1.0), ("r", -1.0)):
+        c, u, e = ix["clavicle_" + s], ix["upperarm_" + s], ix["lowerarm_" + s]
+        C0, S0 = rest[c][:3, 3], rest[u][:3, 3]; Lv = S0 - C0; L = np.linalg.norm(Lv)
+        arm = lambda d: (np.degrees(np.arccos(np.clip(-d[..., 2], -1, 1))), np.degrees(np.arctan2(d[..., 0], sy * d[..., 1])))
+        d = np.einsum("nji,nj->ni", Rc, unit(G[:, e, :3, 3] - G[:, u, :3, 3]))                # arm in the chest's rest frame
+        sh = girdle_shift(rules, *arm(d)) - girdle_shift(rules, *arm(unit(rest[e][:3, 3] - S0)))
+        want = unit(Lv + L * sh * np.array([1, sy, 1])) * L
+        e0, a0 = _angles(Lv, sy); wu, wf = _angles(want, sy); up_r, fw_r = wu - e0, wf - a0
+        Rcl = np.einsum("nji,njk->nik", Rc, G[:, c, :3, :3] @ np.linalg.inv(rest[c][:3, :3]))  # the clip's own collar turn
+        cu, cf = _angles(np.einsum("nij,j->ni", Rcl, Lv), sy); up_c, fw_c = cu - e0, cf - a0
+        def extra(c_, r_, lim, tol=0.5):
+            hi = c_ - np.maximum(r_, 0); lo = c_ - np.minimum(r_, 0)
+            return np.where(hi > tol, np.minimum(hi, lim[1]), np.where(lo < -tol, np.maximum(lo, lim[0]), 0.0))
+        V, Lm = g["voluntary_deg"], g["limits_deg"]
+        up = np.clip(up_r + extra(up_c, up_r, V["up"]), *Lm["up"]); fw = np.clip(fw_r + extra(fw_c, fw_r, V["fwd"]), *Lm["fwd"])
+        el_, az = np.radians(e0 + up), np.radians(a0 + fw)
+        v = L * np.stack([np.cos(el_) * np.sin(az), sy * np.cos(el_) * np.cos(az), np.sin(el_)], -1)
+        ax = np.cross(np.broadcast_to(Lv, v.shape), v); n = np.linalg.norm(ax, axis=-1, keepdims=True)
+        ang = np.arccos(np.clip((v @ Lv) / (L * L), -1, 1))[..., None]
+        Rn = Rc @ rodrigues(np.where(n > 1e-12, ax / np.maximum(n, 1e-12), 0) * ang)          # the collar's new world turn
+        Cw = G[:, c, :3, 3]; Mc = np.tile(np.eye(4), (N, 1, 1)); Mc[:, :3, :3] = Rn; Mc[:, :3, 3] = Cw - np.einsum("nij,j->ni", Rn, C0)
+        move = np.einsum("nij,j->ni", Rn, S0) + Mc[:, :3, 3] - G[:, u, :3, 3]
+        G[:, c] = Mc @ rest[c]
+        for k in below(rules["names"][u]):
+            G[:, k, :3, 3] += move
     return G

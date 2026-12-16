@@ -333,6 +333,47 @@
     if (toes) { let s = 0; for (const s0 of SIDES) { const f = map["foot_" + s0]; if (f !== undefined && toes[s0]) s += toes[s0].clone().sub(h(f)).dot(fwd); } if (s < 0) fwd.negate(); }
     return { up, side, fwd, hips };
   }
+  // the shoulder girdle follows the arm (villager shoulders, stage 2, 16 Dec 2026; see SKELETON.md, "Shoulders"): a real arm
+  // gets about a third of its lift from the shoulder blade and collarbone, so the shoulder joint rides up, back and in as the
+  // arm rises and slides forward round the ribs reaching across. Measured path of the joint: Sensors 2020 20(13):3713, Eq. 12
+  // (12 people, raising, 0-150 deg; carried on straight past 150), as shares of the rest collar length; plane shares from
+  // Ludewig et al. 2009. The same rule, as data, is skeleton_rules.json "girdle_rule" and tools/skeleton_rules.py fill_girdle.
+  const GIRDLE = { on: true, planeBack: 1.0, acrossFwd: 0.25, behindBack: 0.10, up: [-10, 35], fwd: [-25, 30] };
+  function girdleFit(th) { const t = Math.min(Math.max(th, 0), 150);
+    return [-1.279e-8 * t ** 3 - 1.404e-7 * t ** 2 - 1.416e-3 * t - 0.001883,
+      -1.095e-9 * t ** 4 + 4.275e-7 * t ** 3 - 5.57e-5 * t ** 2 + 1.352e-3 * t - 0.009944,
+      -7.088e-8 * t ** 3 + 1.623e-5 * t ** 2 + 1.819e-3 * t + 0.007573]; }
+  // the joint's shift from hanging (lateral, anterior, superior), shares of the collar length
+  function girdlePath(th) { const f0 = girdleFit(0), a = girdleFit(th), s = girdleFit(150).map((v, i) => v - girdleFit(149)[i]), x = Math.max(Math.min(th, 180) - 150, 0);
+    return a.map((v, i) => v - f0[i] + x * s[i]); }
+  // shift in the chest's frame [forward, outward, up] (shares of the collar length) for an arm at elevation el (deg from
+  // hanging) in plane pl (0 out to the side, 90 forward, over 90 across, under 0 behind)
+  function girdleShift(el, pl) { const p = girdlePath(el), cl = (v, a, b) => Math.min(Math.max(v, a), b);
+    let w = cl(1 - cl(pl, 0, 90) / 180, 0.5, 1); if (pl > 90) w = 0.5 * cl(1 - (pl - 90) / 45, 0, 1);
+    const h = cl(Math.sin(cl(el, 0, 180) * Math.PI / 180), 0, 1);
+    const fwd = p[1] * GIRDLE.planeBack * w + GIRDLE.acrossFwd * cl((pl - 90) / 45, 0, 1.3) * h - GIRDLE.behindBack * cl(-pl / 45, 0, 1.3) * h;
+    return [fwd, p[0], p[2]]; }
+  // arm direction (world) -> [elevation, plane] in the body frame F; out: +1 toward this side
+  function armAngles(d, F, out) { const up = d.dot(F.up), fw = d.dot(F.fwd), sd = d.dot(F.side) * out;
+    return [Math.acos(Math.max(-1, Math.min(1, -up))) * 180 / Math.PI, Math.atan2(fw, sd) * 180 / Math.PI]; }
+  // turns the collar (the upper arm's parent) so the shoulder joint goes where the rule puts it for an arm pointing along
+  // want, measured from the arm's loaded rest direction rest0 (so the body as loaded does not move). Returns the turn made.
+  function girdleTurn(bones, map, s, F, out, want, rest0) {
+    const T = root.THREE, ua = bones[map["upperarm_" + s]], col = ua && ua.parent; if (!GIRDLE.on || !col || !col.isBone || map.chest !== undefined && col === bones[map.chest]) return null;
+    const C = col.getWorldPosition(new T.Vector3()), S = ua.getWorldPosition(new T.Vector3()), Lv = S.clone().sub(C), L = Lv.length(); if (L < 1e-9) return null;
+    const [el, pl] = armAngles(want, F, out), [e0, p0] = armAngles(rest0, F, out), a = girdleShift(el, pl), b = girdleShift(e0, p0);
+    const sh = F.fwd.clone().multiplyScalar((a[0] - b[0]) * L).addScaledVector(F.side, out * (a[1] - b[1]) * L).addScaledVector(F.up, (a[2] - b[2]) * L);
+    const v = Lv.clone().add(sh).normalize().multiplyScalar(L);
+    // limits: up and forward angles of the collar against its loaded rest, in the body frame
+    const ang = u => [Math.atan2(u.dot(F.up), Math.hypot(u.dot(F.fwd), u.dot(F.side))) * 180 / Math.PI, Math.atan2(u.dot(F.fwd), u.dot(F.side) * out) * 180 / Math.PI];
+    const r0 = ang(Lv), r1 = ang(v), du = Math.min(Math.max(r1[0] - r0[0], GIRDLE.up[0]), GIRDLE.up[1]), df = Math.min(Math.max(r1[1] - r0[1], GIRDLE.fwd[0]), GIRDLE.fwd[1]);
+    const e = (r0[0] + du) * Math.PI / 180, az = (r0[1] + df) * Math.PI / 180, hz = Math.cos(e);
+    const vv = F.fwd.clone().multiplyScalar(hz * Math.sin(az)).addScaledVector(F.side, out * hz * Math.cos(az)).addScaledVector(F.up, Math.sin(e)).normalize();
+    const q = new T.Quaternion().setFromUnitVectors(Lv.clone().normalize(), vv), wq = new T.Quaternion(), pq = new T.Quaternion();
+    col.getWorldQuaternion(wq); if (col.parent) col.parent.getWorldQuaternion(pq); else pq.identity();
+    col.quaternion.copy(pq.invert().multiply(q).multiply(wq)); col.updateMatrixWorld(true);
+    return { up: du, fwd: df, shift: sh };
+  }
   // turns the bones (THREE.Bone, already in the scene) into the pose. bones: array, map: role -> index,
   // toes: { L, R } world points ahead of each ankle (optional). Returns lift: how far to move the whole figure along up so its
   // lowest foot stays on the floor (for poses that bend the legs), and up
@@ -346,6 +387,10 @@
       const spec = Object.assign({}, pose.all || {}, pose[s] || {});
       // out: across the body toward this limb's own side
       const outSign = Math.sign(H[map["upperarm_" + s]].clone().sub(F.hips).dot(F.side) || (s === "L" ? 1 : -1));
+      // the girdle first (it moves the whole arm), then the arm is aimed from where it now is
+      if (spec.upperarm && map["forearm_" + s] !== undefined) { const d = spec.upperarm, rest0 = H[map["forearm_" + s]].clone().sub(H[map["upperarm_" + s]]).normalize();
+        const want = F.side.clone().multiplyScalar(d[0] * outSign).addScaledVector(F.up, d[1]).addScaledVector(F.fwd, d[2]).normalize();
+        girdleTurn(bones, map, s, F, outSign, want, rest0); }
       for (const [part, next] of AIM) {
         const d = spec[part]; if (!d) continue;
         const b = bones[map[part + "_" + s]], c = map[next + "_" + s]; if (!b || c === undefined) continue;
@@ -361,6 +406,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

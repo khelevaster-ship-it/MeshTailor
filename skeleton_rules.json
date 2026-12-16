@@ -13089,5 +13089,55 @@
   }
  ],
  "tscale": 0.9986201150714039,
- "reference_height_m": 1.7267217636108398
+ "reference_height_m": 1.7267217636108398,
+ "girdle_rule": {
+  "version": 1,
+  "source": "Sensors 2020 20(13):3713 Eq. 12 (joint path, 12 people); Ludewig et al. JBJS 2009 (plane shares); villager shoulder plan stage 2, 16 Dec 2026",
+  "what": "Before the twist and helper rules: each clavicle turns so the shoulder joint follows the upper arm; the arm keeps its world turn and moves with the joint. See SKELETON.md, Shoulders.",
+  "path_fit": {
+   "note": "theta = arm elevation from hanging, degrees (0..150, straight on past 150 at the 149-150 slope); each is a polynomial in theta, highest power first; shares of the rest notch-to-joint length",
+   "lateral": [
+    -1.279e-08,
+    -1.404e-07,
+    -0.001416,
+    -0.001883
+   ],
+   "anterior": [
+    -1.095e-09,
+    4.275e-07,
+    -5.57e-05,
+    0.001352,
+    -0.009944
+   ],
+   "superior": [
+    -7.088e-08,
+    1.623e-05,
+    0.001819,
+    0.007573
+   ]
+  },
+  "plane_back": 1.0,
+  "across_fwd": 0.25,
+  "behind_back": 0.1,
+  "limits_deg": {
+   "up": [
+    -10.0,
+    35.0
+   ],
+   "fwd": [
+    -25.0,
+    30.0
+   ]
+  },
+  "voluntary_deg": {
+   "up": [
+    -6.0,
+    12.0
+   ],
+   "fwd": [
+    -10.0,
+    10.0
+   ]
+  }
+ }
 }
