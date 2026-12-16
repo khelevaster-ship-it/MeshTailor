@@ -131,6 +131,20 @@ arm alone, which folds the shoulder. So before the twist and helper bones, each 
 4. **The arm keeps its world turn.** The upper arm and every bone below it only move with the joint, so the arm still
    points exactly where the clip says.
 
+### Where the shoulder joints sit
+
+When MeshTailor fits the skeleton (and `tools/fix_knuckles.js` on an older file), two joints a side are moved, nothing else
+(`BodyCore.fixShoulders`; weights and bone turns are kept):
+
+- the shoulder joint (`upperarm_<s>`, with `upperarm_twist_01_<s>` on it) moves **forward only**, to the front-back
+  centre of the shoulder's round cap (a sphere fitted to the skin round the joint). The joint really lies 0 to 8 mm in
+  front of the AC joint; the skeleton had it 9 to 13 mm behind the cap's centre on most bodies. With the rule above,
+  this loses 11 to 22% less volume over seven arm poses;
+- the collarbone's start (`clavicle_<s>`) moves back until it is at least 8 mm inside the front skin.
+
+Moving the joint inward or up and down, and reweighting the skin round it, was measured too and did worse, so it is not
+done. Lengths scale with the body (pelvis to neck 0.52 m is the reference). A second run changes nothing.
+
 ## Twist bones
 
 Each of the eight limb bones (upper arm, forearm, thigh, calf on each side) has two twist bones on it. Their rule:

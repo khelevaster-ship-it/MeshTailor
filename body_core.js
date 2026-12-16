@@ -130,7 +130,9 @@
     const kn = fixKnuckles(out, P, K.idx, K.w, K.k, K.tri);
     // the thumbs' joints to where measured thumbs have them (fixThumbs), then the palm's two bones a hand (addPalmBones)
     const th = fixThumbs(kn.bones, P, kn.idx, kn.w, K.k, K.tri), pa = addPalmBones(th.bones, P, th.idx, th.w, K.k, K.tri);
-    return { bones: pa.bones, idx: pa.idx, w: pa.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added };
+    // the shoulder joint forward to the centre of the shoulder's cap, the collarbone's start inside the skin (fixShoulders)
+    const sh = fixShoulders(pa.bones, P);
+    return { bones: sh.bones, idx: pa.idx, w: pa.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added, shoulders: sh.moved };
   }
 
   /* ---------- the finger knuckles ---------- */
@@ -435,6 +437,63 @@
     return { bones: out, idx, w, added };
   }
 
-  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  /* ---------- the shoulders ---------- */
+  // Villager shoulder plan, stage 3 (16 Dec 2026): two joints a side moved, nothing else (weights and bone turns kept).
+  //  1. The shoulder joint (upperarm_<s>, with upperarm_twist_01_<s> where it sits on it) moves FORWARD only, to the
+  //     front-back centre of the shoulder's round cap: a sphere fitted to the skin within SHOULDER.cap of the joint
+  //     (above it less SHOULDER.below, outward of it less SHOULDER.out), refitted round the moved joint until it stops;
+  //     a centre over SHOULDER.maxFwd ahead is a body unlike ours: left alone. Anatomy puts the joint 0-8 mm in front of the AC joint; the skeleton had it 9-12 mm behind
+  //     the cap's centre on three of the four game bodies. With the collarbone rule on (rig_core GIRDLE), 10 mm forward
+  //     loses 11-16% less volume over seven arm poses.
+  //  2. The collarbone's start (clavicle_<s>) moves back until it is at least SHOULDER.scDepth inside the front skin.
+  // Lengths are for a body whose pelvis-to-neck bone length is SHOULDER.refTorso and scale with its own. Frame from bones this step never moves (left
+  // from the right hip to the left, up from the pelvis to the neck). Moving the joint inward or up/down, and any weight change,
+  // measured worse and is left out. A second run changes nothing. The same step makes the game's bodies
+  // (shoulder_2026-12-16/stage3_joints). Returns { bones, moved: [{ bone, mm }] }.
+  const SHOULDER = { cap: 0.075, below: 0.05, out: 0.015, maxFwd: 0.02, scDepth: 0.008, scBand: 0.012, refTorso: 0.52 };
+  function fixShoulders(bones, P) {
+    const out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })), moved = [], pin = root.__clothpin || {};
+    const at = new Map(out.map((b, i) => [b.name, i])), n = P.length / 3;
+    if (pin.noShoulders || ["upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "clavicle_l", "clavicle_r", "pelvis", "neck_01", "thigh_l", "thigh_r"].some(b => !at.has(b))) return { bones: out, moved };
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = a => Math.hypot(a[0], a[1], a[2]);
+    const nz = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, head = i => [out[i].world[12], out[i].world[13], out[i].world[14]];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let L = nz(sub(head(at.get("thigh_l")), head(at.get("thigh_r")))), U = sub(head(at.get("neck_01")), head(at.get("pelvis")));
+    U = nz(sub(U, L.map(x => x * dot(U, L)))); const F = cross(L, U);
+    // every point in the body frame: forward, left, up
+    const X = new Float64Array(n * 3); for (let i = 0; i < n; i++) { const p = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]; X[i * 3] = dot(p, F); X[i * 3 + 1] = dot(p, L); X[i * 3 + 2] = dot(p, U); }
+    const fr = q => [dot(q, F), dot(q, L), dot(q, U)];
+    // least-squares sphere through points (|p|^2 = 2 c.p + d): its centre
+    const sphereX = ids => { const A = Array.from({ length: 4 }, () => new Float64Array(5));
+      for (const i of ids) { const r = [2 * X[i * 3], 2 * X[i * 3 + 1], 2 * X[i * 3 + 2], 1], b = X[i * 3] ** 2 + X[i * 3 + 1] ** 2 + X[i * 3 + 2] ** 2;
+        for (let a = 0; a < 4; a++) { for (let c = 0; c < 4; c++) A[a][c] += r[a] * r[c]; A[a][4] += r[a] * b; } }
+      for (let c = 0; c < 4; c++) { let pv = c; for (let r = c + 1; r < 4; r++) if (Math.abs(A[r][c]) > Math.abs(A[pv][c])) pv = r; [A[c], A[pv]] = [A[pv], A[c]];
+        for (let r = 0; r < 4; r++) if (r !== c) { const f = A[r][c] / A[c][c]; for (let k2 = c; k2 < 5; k2++) A[r][k2] -= f * A[c][k2]; } }
+      return A[0][4] / A[0][0]; };
+    const capX = (S, sy, z) => { const ids = [];
+      for (let i = 0; i < n; i++) { const d0 = X[i * 3] - S[0], d1 = X[i * 3 + 1] - S[1], d2 = X[i * 3 + 2] - S[2];
+        if (Math.hypot(d0, d1, d2) < SHOULDER.cap * z && d2 > -SHOULDER.below * z && sy * d1 > -SHOULDER.out * z) ids.push(i); }
+      return ids.length > 8 ? sphereX(ids) : S[0]; };
+    for (const [s, sy] of [["l", 1], ["r", -1]]) {
+      const u = at.get("upperarm_" + s), t1 = at.get("upperarm_twist_01_" + s), c = at.get("clavicle_" + s);
+      const Sw = head(u), S0 = fr(Sw), z = len(sub(head(at.get("neck_01")), head(at.get("pelvis")))) / SHOULDER.refTorso;
+      // the fixed point (a joint already at the centre stays); a centre more than SHOULDER.maxFwd ahead means a body
+      // unlike ours, and the joint is left where it is
+      let x = S0[0];
+      for (let it = 0; it < 100; it++) { const nx = Math.max(capX([x, S0[1], S0[2]], sy, z), S0[0]); if (Math.abs(nx - x) < 1e-7 * z) { x = nx; break; } x = nx; if (x - S0[0] > SHOULDER.maxFwd * z) break; }
+      if (x - S0[0] > SHOULDER.maxFwd * z) x = S0[0];
+      const dx = x - S0[0];
+      if (dx > 1e-6 * z) { const sameT = t1 !== undefined && len(sub(head(t1), Sw)) < 1e-6 * z;
+        for (const b of sameT ? [u, t1] : [u]) for (let a = 0; a < 3; a++) out[b].world[12 + a] += F[a] * dx;
+        moved.push({ bone: "upperarm_" + s, mm: Math.round(dx * 10000) / 10 }); }
+      const C = fr(head(c)); let front = -Infinity;
+      for (let i = 0; i < n; i++) if (Math.abs(X[i * 3 + 1] - C[1]) < SHOULDER.scBand * z && Math.abs(X[i * 3 + 2] - C[2]) < SHOULDER.scBand * z) front = Math.max(front, X[i * 3]);
+      const back = front > -Infinity ? C[0] - (front - SHOULDER.scDepth * z) : 0;
+      if (back > 1e-6 * z) { for (let a = 0; a < 3; a++) out[c].world[12 + a] -= F[a] * back; moved.push({ bone: "clavicle_" + s, mm: Math.round(back * 10000) / 10 }); }
+    }
+    return { bones: out, moved };
+  }
+
+  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, SHOULDER, fixShoulders, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

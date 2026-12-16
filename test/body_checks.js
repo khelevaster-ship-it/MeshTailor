@@ -29,6 +29,12 @@ const BREAKS = {
   thumbs: ["body_core.js", "if (pin.noThumbs || !T) return { bones: out, idx, w, moved };", "return { bones: out, idx, w, moved };"],
   // no palm bones are added
   palm: ["body_core.js", "if (pin.noPalm || out.some(", "if (true || out.some("],
+  // the shoulder joints are not moved forward to the centre of the shoulder's cap
+  shoulderfwd: ["body_core.js", "      if (x - S0[0] > SHOULDER.maxFwd * z) x = S0[0];", "      x = S0[0];"],
+  // the collarbone's start is left where it is, even outside the skin
+  clavback: ["body_core.js", "      if (back > 1e-6 * z) {", "      if (false) {"],
+  // tools/fix_knuckles.js leaves the shoulders of an old file as they were
+  fixshoulders: ["tools/fix_knuckles.js", "const f2 = BC.fixShoulders(f.bones, P);", "const f2 = { bones: f.bones, moved: [] };"],
   // the palm bones are added but carry no skin (the palm stays flat when they turn)
   palmweights: ["body_core.js", "      if (pin.noPalmWeights) continue;", "      continue;"],
   // the palm bones are added but the ring and little fingers stay under the hand (they do not follow the cup)
@@ -73,8 +79,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("mhpoints: a body on MakeHuman's points is known, and one with 13,380 points but other triangles is not", BC.onMakeHumanPoints(13380, nb.T) && !BC.onMakeHumanPoints(13380, shuffled) && !BC.onMakeHumanPoints(13379, nb.T));
   // the skeleton fitted to its own body gives itself back; to a body stretched by a known amount, the joints move with it
   const K = BC.loadSkeleton(), heads = K.bones.map(b => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)));
-  { const f = BC.fitSkeleton(K.P); let worst = 0; f.bones.forEach((b, i) => { if (/^(index|middle|ring|pinky|thumb)_0[123]_|_metacarpal_/.test(b.name)) return; worst = Math.max(worst, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)).distanceTo(heads[i])); });
-    check("skelfit: on the body it was made on, the skeleton comes back where it was (within 0.5 mm; the fingers' and thumbs' joints are moved on purpose, see knuckles, fingerdepth and thumbs, and the palm bones are new)", worst < 5e-4, (worst * 1000).toFixed(3) + " mm"); }
+  { const f = BC.fitSkeleton(K.P); let worst = 0; f.bones.forEach((b, i) => { if (/^(index|middle|ring|pinky|thumb)_0[123]_|_metacarpal_|^(upperarm|upperarm_twist_01|clavicle)_[lr]$/.test(b.name)) return; worst = Math.max(worst, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)).distanceTo(heads[i])); });
+    check("skelfit: on the body it was made on, the skeleton comes back where it was (within 0.5 mm; the fingers', thumbs' and shoulders' joints are moved on purpose, see knuckles, fingerdepth, thumbs and shoulderfwd, and the palm bones are new)", worst < 5e-4, (worst * 1000).toFixed(3) + " mm"); }
   { // legs 20% longer below the hips, arms 15% longer out from the shoulders, the whole turned 90 degrees and moved
     const hipY = heads[K.bones.findIndex(b => b.name === "pelvis")].y, shX = Math.abs(heads[K.bones.findIndex(b => b.name === "upperarm_l")].x);
     const warp = v => { const o = v.clone(); if (o.y < hipY) o.y = hipY - (hipY - o.y) * 1.2; if (Math.abs(o.x) > shX) o.x = Math.sign(o.x) * (shX + (Math.abs(o.x) - shX) * 1.15); o.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2); o.x += 0.4; return o; };
@@ -205,6 +211,35 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     check("palmweights: in that cup no palm skin edge stretches past 1.6 times, and the palm under the little finger's knuckle moves at least half as far as the knuckle", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
   { const f = BC.fitSkeleton(K.P), n0 = f.bones.length, again = BC.addPalmBones(f.bones, K.P, f.idx, f.w, f.k, K.tri), old = K.bones.every((b, i) => f.bones[i].name === b.name);
     check("palm: the skeleton's first 121 bones keep their numbers (the four palm bones come last), and a second run adds nothing", old && n0 === K.bones.length + 4 && !again.added.length && again.bones.length === n0, n0 + " bones"); }
+  /* ---------- the shoulders (BodyCore.fixShoulders), in fitSkeleton ---------- */
+  // each shoulder joint at the front-back centre of the shoulder's round cap (a sphere fitted here, by the check's own
+  // code, to the skin within 75 mm of it, scaled to the body), moved forward 0 to 20 mm; each collarbone's start at least
+  // 8 mm (scaled) inside the front skin; frame from the hips and the spine
+  { const bad = [], seen = [], pinS = global.__clothpin; for (const [label, P] of bodies) {
+      global.__clothpin = Object.assign({}, pinS || {}, { noShoulders: true }); const f0 = BC.fitSkeleton(P); global.__clothpin = pinS; const f = BC.fitSkeleton(P);
+      const L = pos(f.bones, "thigh_l").sub(pos(f.bones, "thigh_r")).normalize(), U0 = pos(f.bones, "neck_01").sub(pos(f.bones, "pelvis")), z = U0.length() / 0.52, U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize(), Fw = new THREE.Vector3().crossVectors(L, U);
+      const n = P.length / 3, X = i => new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+      for (const [s, sy] of [["l", 1], ["r", -1]]) {
+        const S = pos(f.bones, "upperarm_" + s), S0 = pos(f0.bones, "upperarm_" + s), mv = S.clone().sub(S0), fw = mv.dot(Fw);
+        // the cap: least squares |p|^2 = 2 c.p + d over its points, in the body frame, solved by the normal equations
+        const A = Array.from({ length: 4 }, () => new Array(5).fill(0)); let cnt = 0;
+        for (let i = 0; i < n; i++) { const d = X(i).sub(S); if (d.length() < 0.075 * z && d.dot(U) > -0.05 * z && sy * d.dot(L) > -0.015 * z) { const q = X(i), r = [2 * q.dot(Fw), 2 * q.dot(L), 2 * q.dot(U), 1], b = q.lengthSq(); cnt++;
+          for (let a = 0; a < 4; a++) { for (let c = 0; c < 4; c++) A[a][c] += r[a] * r[c]; A[a][4] += r[a] * b; } } }
+        for (let c = 0; c < 4; c++) { let pv = c; for (let r = c + 1; r < 4; r++) if (Math.abs(A[r][c]) > Math.abs(A[pv][c])) pv = r; [A[c], A[pv]] = [A[pv], A[c]]; for (let r = 0; r < 4; r++) if (r !== c) { const k2 = A[r][c] / A[c][c]; for (let e = c; e < 5; e++) A[r][e] -= k2 * A[c][e]; } }
+        const off = A[0][4] / A[0][0] - S.dot(Fw);
+        const C = pos(f.bones, "clavicle_" + s); let front = -Infinity; for (let i = 0; i < n; i++) { const d = X(i).sub(C); if (Math.abs(d.dot(L)) < 0.012 * z && Math.abs(d.dot(U)) < 0.012 * z) front = Math.max(front, X(i).dot(Fw)); }
+        const depth = front - C.dot(Fw);
+        if (!(Math.abs(off) < 0.001 * z && fw > -1e-6 && fw < 0.02 * z && mv.length() - Math.abs(fw) < 1e-6 && depth > 0.0079 * z && cnt > 8)) bad.push(label + " " + s + ": cap centre " + (off * 1000).toFixed(1) + " mm, moved " + (fw * 1000).toFixed(1) + ", collarbone " + (depth * 1000).toFixed(1) + " mm in");
+        if (s === "l") seen.push(label.split(" ").pop() + " +" + (fw * 1000).toFixed(1) + " mm, collar " + (depth * 1000).toFixed(0) + " in"); }
+      const again = BC.fixShoulders(f.bones, P); if (again.moved.length) bad.push(label + " a second run moves " + JSON.stringify(again.moved)); }
+    check("shoulderfwd/clavback: on all five bodies each shoulder joint sits at the front-back centre of the shoulder's cap (within 1 mm; moved forward only, under 20 mm), each collarbone starts at least 8 mm inside the front skin, and a second run moves nothing", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // a collarbone planted 20 mm outside the chest (as Mara's game body had it, 8 mm out): it goes back to 8 mm inside
+  { const f = BC.fitSkeleton(K.P), b = f.bones.map(x => Object.assign({}, x, { world: Array.from(x.world) })), ci = b.findIndex(x => x.name === "clavicle_l");
+    const L = pos(b, "thigh_l").sub(pos(b, "thigh_r")).normalize(), U0 = pos(b, "neck_01").sub(pos(b, "pelvis")), U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize(), Fw = new THREE.Vector3().crossVectors(L, U), z = U0.length() / 0.52;
+    const C0 = pos(b, "clavicle_l"); let front = -Infinity; for (let i = 0; i < K.P.length / 3; i++) { const q = new THREE.Vector3(K.P[i * 3], K.P[i * 3 + 1], K.P[i * 3 + 2]), d = q.clone().sub(C0); if (Math.abs(d.dot(L)) < 0.012 * z && Math.abs(d.dot(U)) < 0.012 * z) front = Math.max(front, q.dot(Fw)); }
+    const push = front - C0.dot(Fw) + 0.02; for (let a = 0; a < 3; a++) b[ci].world[12 + a] += Fw.getComponent(a) * push;
+    const r = BC.fixShoulders(b, K.P), depth = front - pos(r.bones, "clavicle_l").dot(Fw);
+    check("clavback: a collarbone planted 20 mm outside the chest goes back to 8 mm inside the front skin (Mara's game body had hers 8 mm outside)", Math.abs(depth - 0.008 * z) < 2e-4, (depth * 1000).toFixed(1) + " mm inside"); }
   // tools/fix_knuckles.js on a file made before the fix (Tobb's body from the game, with the game skeleton of its own)
   { const FK = require(path.join(tmp, "tools/fix_knuckles.js")), src = fs.readFileSync(path.join(tmp, "test_model/tobb_body.js"), "utf8"), before = Buffer.from(src.match(/= "([^"]+)"/)[1], "base64");
     const r = FK.fixFile(before), again = FK.fixFile(r.glb);
@@ -224,7 +259,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     const inRange = B.all.every(x => x.at >= KN_RANGE[x.g][0] && x.at <= KN_RANGE[x.g][1]);
     const Jf = (buf => JSON.parse(buf.slice(20, 20 + buf.readUInt32LE(12)).toString()))(r.glb), nm = new Map(Jf.nodes.map((n, i) => [n.name, i])), skf = Jf.skins[Jf.nodes.find(n => n.skin !== undefined).skin];
     const palmOk = ["l", "r"].every(s => ["ring", "pinky"].every(g => nm.has(g + "_metacarpal_" + s) && skf.joints.includes(nm.get(g + "_metacarpal_" + s)) && (Jf.nodes[nm.get("hand_" + s)].children || []).includes(nm.get(g + "_metacarpal_" + s)) && (Jf.nodes[nm.get(g + "_metacarpal_" + s)].children || []).includes(nm.get(g + "_01_" + s))));
-    check("fixfile: tools/fix_knuckles.js on a file made before the fix (Tobb's body from the game) moves his eight knuckles to where measured hands have them, adds the palm's two bones a hand (the ring and little fingers under them), the body at rest does not move (within 0.05 mm), and a second run finds nothing to move", r.report.length === 1 && inRange && palmOk && moved < 5e-5 && !again.report.length, "index " + A.at.toFixed(3) + " -> " + B.at.toFixed(3) + ", " + skf.joints.length + " bones, rest moved " + (moved * 1000).toFixed(3) + " mm, " + (r.report[0] || "nothing moved").slice(0, 60)); }
+    check("fixfile: tools/fix_knuckles.js on a file made before the fix (Tobb's body from the game) moves his eight knuckles to where measured hands have them, adds the palm's two bones a hand (the ring and little fingers under them), moves his shoulder joints (fixshoulders), the body at rest does not move (within 0.05 mm), and a second run finds nothing to move", r.report.length === 1 && inRange && palmOk && moved < 5e-5 && !again.report.length && /upperarm_l/.test(r.report[0] || ""), "index " + A.at.toFixed(3) + " -> " + B.at.toFixed(3) + ", " + skf.joints.length + " bones, rest moved " + (moved * 1000).toFixed(3) + " mm, " + (r.report[0] || "nothing moved").slice(0, 60)); }
 
   /* ---------- part 2: the page ---------- */
   const { chromium } = require("playwright");

@@ -137,7 +137,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check (the collarbone follows the arm) | `node test/rig_checks.js` | 40 pass; 22 breaks each fail |
 | A long robe in poses (a generated elder in Clothe's long robe: the sleeves follow their own arms in T, arms up and the stride; below the hips the weights stay copied; the filled weights kept, not worked out at every pose; the knee rule rules out the crouch and the export names it) | `node test/robe_pose_page_checks.js` | 5 pass; 4 breaks each fail |
-| New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the thumbs' joints where measured thumbs have them, the two palm bones a hand that let the palm cup, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 28 pass; 18 breaks each fail |
+| New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the thumbs' joints where measured thumbs have them, the two palm bones a hand that let the palm cup, the skin matched to them, the shoulder joints at the centre of the shoulder's cap and the collarbones starting inside the chest, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 30 pass; 21 breaks each fail |
 | Shoulder, twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 9 pass; 6 breaks each fail |
 
 The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
