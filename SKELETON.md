@@ -16,12 +16,12 @@ Everything here is free to use (MIT, like the rest of MeshTailor).
 
 ## The bones
 
-121 bones in three kinds. Only the **main** bones are animated. The other two kinds are worked out from them every
+125 bones in three kinds. Only the **main** bones are animated. The other two kinds are worked out from them every
 frame, so an animation never keys them.
 
 | Kind | Count | Names | What they do |
 |---|---|---|---|
-| Main | 54 | `Root`, `pelvis`, `spine_01` to `spine_04`, `neck_01`, `head`; each side (`_l`, `_r`): `clavicle`, `upperarm`, `lowerarm`, `hand`, three bones for each finger (`thumb_01` to `_03`, `index`, `middle`, `ring`, `pinky`), `thigh`, `calf`, `foot`, `ball` | The skeleton you pose and animate. Names follow the common game convention (the Unreal mannequin's), so most retargeting tools know them. |
+| Main | 58 | `Root`, `pelvis`, `spine_01` to `spine_04`, `neck_01`, `head`; each side (`_l`, `_r`): `clavicle`, `upperarm`, `lowerarm`, `hand`, three bones for each finger (`thumb_01` to `_03`, `index`, `middle`, `ring`, `pinky`), `ring_metacarpal`, `pinky_metacarpal` (the palm, see "Palm bones"), `thigh`, `calf`, `foot`, `ball` | The skeleton you pose and animate. Names follow the common game convention (the Unreal mannequin's), so most retargeting tools know them. |
 | Twist | 16 | `upperarm_twist_01_l`, `upperarm_twist_02_l`, and the same for `lowerarm`, `thigh`, `calf`, each side | Spread a limb's roll along its length, so a turned forearm or thigh twists smoothly instead of pinching at one joint. |
 | Helper | 51 | Start with `h_`: `h_deltoid_l`, `h_pec_l`, `h_elbow_l`, `h_knee_l`, `h_glute_l`, `h_belly`, `h_neckback` and so on | Small corrective bones that bulge, slide or hold the skin where it would otherwise collapse: shoulders, armpits, elbows, hips, knees, belly, neck. |
 
@@ -69,13 +69,45 @@ hands have it, every time it fits the skeleton and whenever a body comes with th
   finger bent about a pivot outside itself and its pad swung out into the other fingers. Each finger's three joints
   now sit inside it, 40% of the way from the back skin to the pad (the bones lie nearer the back; MakeHuman's own rig
   puts them at 44 to 55%), read where the line through the joint toward the palm meets the skin. The thumb's joints
-  were already inside the thumb and are not moved.
+  are fixed on their own (see "Thumbs").
 - A knuckle within 3 mm of its place, or a joint within 1 mm of its depth, is left alone, so a file fixed once stays
   as it is.
 
 `BodyCore.fixKnuckles` in `body_core.js` does this; `tools/fix_knuckles.js <in.glb> <out.glb>` does the same to a file
 exported before it (only the finger bones, their inverse bind matrices in every skin, and the body's weights change;
 the body at rest does not move). In an engine, take the bone places from an export made now.
+
+## Thumbs
+
+The skeleton as made had the thumb's base pivot (`thumb_01`) about 13 mm too far from the wrist, level with the back of
+the hand instead of inside the ball of the thumb, its knuckle (`thumb_02`) too near the base, and the skin passing from
+the middle bone to the end bone 6 to 8 mm before the end joint; a bent thumb folded where no joint is and looked as if
+it had an extra joint. MeshTailor now puts them where measured thumbs have them every time it fits the skeleton:
+
+- **Where:** the base pivot at the median of 2,597 measured hands in ContactPose (MIT), in a frame on the hand (from
+  the wrist: 0.255 toward the middle knuckle, 0.210 across toward the index, 0.250 toward the palm, in units of the
+  wrist-to-middle-knuckle length); the knuckle and end joint at 0.389 and 0.729 of the way from the base to the tip,
+  along the thumb's own middle line and centred in it.
+- **The skin:** the ball of the thumb follows `thumb_01`; from bone to bone the skin passes evenly across the knuckle
+  and the end joint.
+
+`BodyCore.fixThumbs` does this; `tools/fix_knuckles.js` also does it to an older file.
+
+## Palm bones
+
+A real palm cups: the ring and little fingers' palm bones (metacarpals) tip toward the thumb, so the thumb can meet the
+little fingertip. With only one bone for the whole palm the thumb's pad stopped about 23 mm short of it. Each hand has
+two palm bones for this, `ring_metacarpal` and `pinky_metacarpal`:
+
+- **Bones:** main bones (you pose them), children of `hand`, each placed 0.2 of the way from the wrist to its finger's
+  knuckle and turned like that finger's first bone. `ring_01` and `pinky_01` are their children. They come **last** in
+  the bone list (bones 121 to 124: left ring, left little, right ring, right little), so every other bone keeps its
+  number. A natural cup is about 25 degrees for the little finger's bone and 12 for the ring finger's, toward the palm.
+- **The skin:** part of the hand's weight across the palm: the little finger's bone from its line out to the palm's edge,
+  shared with the ring finger's bone toward the ring line, fading out by the middle finger's line, starting near the
+  wrist; evened out over the skin's neighbours. In that cup no palm skin edge stretches more than 1.6 times.
+- They have no twist or helper rule; `skeleton_rules.json` lists the 121 bones the rules work on, and these four are
+  added to them when the skeleton is fitted (`BodyCore.addPalmBones`). A file exported before them has 121 bones.
 
 ## Twist bones
 

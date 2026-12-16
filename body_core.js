@@ -128,7 +128,9 @@
     });
     // the finger knuckles to their measured place, and the skin round them to match (fixKnuckles)
     const kn = fixKnuckles(out, P, K.idx, K.w, K.k, K.tri);
-    return { bones: kn.bones, idx: kn.idx, w: kn.w, k: K.k, scale: sim.s, knuckles: kn.moved };
+    // the thumbs' joints to where measured thumbs have them (fixThumbs), then the palm's two bones a hand (addPalmBones)
+    const th = fixThumbs(kn.bones, P, kn.idx, kn.w, K.k, K.tri), pa = addPalmBones(th.bones, P, th.idx, th.w, K.k, K.tri);
+    return { bones: pa.bones, idx: pa.idx, w: pa.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added };
   }
 
   /* ---------- the finger knuckles ---------- */
@@ -260,6 +262,179 @@
     return { bones: out, idx, w, moved };
   }
 
-  const api = { N, KNUCKLE, SINK, fixKnuckles, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  /* ---------- the thumbs ---------- */
+  // The game skeleton's thumb had its base pivot (thumb_01) about 13 mm too far from the wrist, level with the back of the
+  // hand instead of inside the ball of the thumb, its knuckle (thumb_02) too near the base, and the skin changing from
+  // its middle bone to its end bone 6 to 8 mm before the end joint; a bent thumb then folded where no joint is and looked
+  // as if it had an extra joint. Where measured thumbs have their joints, from ContactPose (2,597 measured hands; MIT;
+  // the median), in a frame on the hand: the wrist; x toward the middle finger's knuckle; y across the palm toward the
+  // index knuckle; z out of the back of the hand; lengths in units of the wrist to the middle knuckle:
+  const THUMB = { base: [0.255, 0.210, -0.250], knuckle: 0.389, end: 0.729 };   // knuckle, end: shares of the straight way base - knuckle - end - tip
+  // bones: [{ name, parent, world (16, column major) }], P: the body's points (flat xyz), idx/w: k weights a point, T: the
+  // body's triangles. For each hand:
+  //  1. the base pivot to its measured place in the hand's frame (if that is not inside the skin, to the middle of the
+  //     hand's depth there);
+  //  2. the thumb's middle line, from its own skin (middles of slices across the base-to-tip line, of the skin within
+  //     14 mm of it, twice), and the knuckle and end joint at their measured shares of the way along it, each then put
+  //     in the middle of the thumb's cross-section (the middle of the first skin met in 12 directions across the bone,
+  //     at most 16 mm away so the palm does not pull it off). Each bone keeps its turn, re-aimed at its next joint;
+  //  3. the skin: along the first bone the ball of the thumb passes from the hand to thumb_01 (from its base to 45% of
+  //     its length), fading out away from the thumb's line (fully within 16 mm, none past 30 mm) and toward the index
+  //     finger's line; evened out over the skin's neighbours, six rounds; then from bone to bone evenly across the
+  //     knuckle and the end joint (a quarter of the next bone's length each way at the knuckle, 0.45 at the end joint).
+  // (Lengths for a hand 89 mm from the wrist to the middle knuckle; scaled with the hand.) A joint within 1 mm of its
+  // place is left, and the skin is read the same way twice, so a second run changes nothing.
+  // Returns { bones (a new list), idx, w (new arrays), moved: [{ bone, mm }] }.
+  function fixThumbs(bones, P, idx, w, k, T) {
+    const at = new Map(bones.map((b, i) => [b.name, i])), out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })), moved = [], n = P.length / 3;
+    idx = Uint16Array.from(idx); w = Float32Array.from(w);
+    const pin = root.__clothpin || {}; if (pin.noThumbs || !T) return { bones: out, idx, w, moved };
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const len = a => Math.hypot(a[0], a[1], a[2]), nz = a => mul(a, 1 / (len(a) || 1)), pt = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+    const head = i => [out[i].world[12], out[i].world[13], out[i].world[14]];
+    const share = (i, b) => { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === b) x += w[i * k + j]; return x; };
+    const sm = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+    const rewrite = (i, grp, amounts) => {
+      const m = new Map(); for (let j = 0; j < k; j++) { const b = idx[i * k + j], x = w[i * k + j]; if (x > 0 && !grp.includes(b)) m.set(b, (m.get(b) || 0) + x); }
+      grp.forEach((b, g) => { if (amounts[g] > 1e-6) m.set(b, (m.get(b) || 0) + amounts[g]); });
+      const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), s = top.reduce((a, e) => a + e[1], 0) || 1;
+      for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / s : 0; }
+    };
+    // a point's place along a polyline (before its start: negative, from the start) and its distance from it
+    const along = (p, cl, cs) => { let best = Infinity, tt = 0;
+      for (let i = 0; i + 1 < cl.length; i++) { const v = sub(cl[i + 1], cl[i]), L2 = dot(v, v); if (!L2) continue; const raw = dot(sub(p, cl[i]), v) / L2, a = Math.min(1, Math.max(0, raw)), d = len(sub(sub(p, cl[i]), mul(v, a))); if (d < best) { best = d; tt = cs[i] + (i === 0 && raw < 0 ? raw : a) * Math.sqrt(L2); } }
+      return [tt, best]; };
+    const cums = cl => { const cs = [0]; for (let i = 1; i < cl.length; i++) cs.push(cs[i - 1] + len(sub(cl[i], cl[i - 1]))); return cs; };
+    // the skin's triangles near a point, once a hand; every place a line from o along d (both ways) crosses them
+    let near = null;
+    const crossings = (o, d) => { const hits = [];
+      for (let t = 0; t < near.length; t += 3) { const A0 = pt(near[t]), e1 = sub(pt(near[t + 1]), A0), e2 = sub(pt(near[t + 2]), A0), pv = cross(d, e2), det = dot(e1, pv); if (Math.abs(det) < 1e-14) continue;
+        const tv = sub(o, A0), u = dot(tv, pv) / det; if (u < 0 || u > 1) continue; const qv = cross(tv, e1), v = dot(d, qv) / det; if (v < 0 || u + v > 1) continue; hits.push(dot(e2, qv) / det); }
+      return hits.sort((a, b) => a - b); };
+    for (const s of ["l", "r"]) {
+      const hand = at.get("hand_" + s), tb = [1, 2, 3].map(j => at.get("thumb_0" + j + "_" + s)), mid = at.get("middle_01_" + s), ind = at.get("index_01_" + s), pin1 = at.get("pinky_01_" + s), i3 = at.get("index_03_" + s);
+      if ([hand, mid, ind, pin1, i3].concat(tb).some(x => x === undefined)) continue;
+      // the hand's frame (z away from the side the thumb's skin is on: read from the skin, the same on every run)
+      const H = head(hand), xa0 = sub(head(mid), H), Lm = len(xa0), xa = nz(xa0); let ya = sub(head(ind), head(pin1)); ya = nz(sub(ya, mul(xa, dot(ya, xa)))); let za = cross(xa, ya);
+      const sz = Lm / 0.089, cols = [hand].concat(tb);
+      let sideSum = 0, tipFar = -1, tip = null, itipFar = -1, itip = null; const hs = [];
+      for (let i = 0; i < n; i++) { const p = pt(i), th = share(i, tb[1]) + share(i, tb[2]); if (th > 0.5) sideSum += dot(sub(p, H), za);
+        if (share(i, tb[2]) > 0.5) { const d = len(sub(p, H)); if (d > tipFar) { tipFar = d; tip = p; } }
+        if (share(i, i3) > 0.5) { const d = len(sub(p, H)); if (d > itipFar) { itipFar = d; itip = p; } }
+        if (cols.reduce((a, b) => a + share(i, b), 0) > 0.5) hs.push(i); }
+      if (!tip || !itip) continue; if (sideSum > 0) za = mul(za, -1);
+      near = []; for (let t = 0; t + 2 < T.length; t += 3) if ([T[t], T[t + 1], T[t + 2]].some(v => len(sub(pt(v), H)) < 2.2 * Lm)) near.push(T[t], T[t + 1], T[t + 2]);
+      // 1. the base pivot
+      let cmc = pin.noThumbBase ? head(tb[0]) : add(H, add(add(mul(xa, THUMB.base[0] * Lm), mul(ya, THUMB.base[1] * Lm)), mul(za, THUMB.base[2] * Lm)));
+      if (!pin.noThumbBase) { const up = crossings(cmc, za).filter(x => x > 0), dn = crossings(cmc, za).filter(x => x < 0);
+        if (!(up.length % 2 === 1 && dn.length % 2 === 1 && Math.min(up[0], -dn[dn.length - 1]) > 0.003 * sz)) { const o = add(H, add(mul(xa, THUMB.base[0] * Lm), mul(ya, THUMB.base[1] * Lm))), c = crossings(o, za); if (c.length >= 2) cmc = add(o, mul(za, (c[0] + c[c.length - 1]) / 2)); } }
+      // 2. the thumb's middle line, and its knuckle and end joint
+      const icl = [H, head(ind), itip], ics = cums(icl), Lt = len(sub(tip, cmc)), u0 = nz(sub(tip, cmc)), R0 = 0.014 * sz;
+      const pts = hs.map(i => { const p = pt(i); return { i, p, t0: dot(sub(p, cmc), u0), r0: along(p, [cmc, tip], [0, Lt])[1], ir: along(p, icl, ics)[1] }; });
+      const own = pts.filter(q => q.t0 > 0 && q.r0 < q.ir);
+      let cl = [cmc, tip], cs = [0, Lt];
+      for (let it = 0; it < 2; it++) { const rr = own.map(q => along(q.p, cl, cs)[1]); let mids = [];
+        for (let x = 0.004 * sz; x < Lt - 0.004 * sz; x += 0.002 * sz) { let c = [0, 0, 0], m = 0; own.forEach((q, j) => { if (Math.abs(q.t0 - x) < 0.004 * sz && rr[j] < R0) { c = add(c, q.p); m++; } }); if (m >= 6) mids.push(mul(c, 1 / m)); }
+        for (let r = 0; r < 2; r++) if (mids.length > 4) mids = mids.map((p, j) => j < 2 || j >= mids.length - 2 ? p : mul(add(add(add(mids[j - 2], mids[j - 1]), add(mids[j], mids[j + 1])), mids[j + 2]), 0.2));
+        cl = [cmc].concat(mids, [tip]); cs = cums(cl); }
+      const Ltot = cs[cs.length - 1], atL = x => { x = Math.min(Ltot, Math.max(0, x)); let i = 0; while (i + 2 < cs.length && cs[i + 1] < x) i++; const f = (x - cs[i]) / ((cs[i + 1] - cs[i]) || 1); return add(cl[i], mul(sub(cl[i + 1], cl[i]), f)); };
+      const SH = [THUMB.knuckle, THUMB.end]; let pos = SH.map(f => f * Ltot);
+      const fix = (pos, step, cj) => { const seg = [len(sub(cj[1], cj[0])), len(sub(cj[2], cj[1])), len(sub(cj[3], cj[2]))], S = seg[0] + seg[1] + seg[2], fr = [seg[0] / S, (seg[0] + seg[1]) / S];
+        return pos.map((u, j) => Math.min(Math.max(u + step * (SH[j] - fr[j]) * S, 0.005), Ltot - 0.005)); };
+      for (let it = 0; it < 80; it++) pos = fix(pos, 0.5, [cmc, atL(pos[0]), atL(pos[1]), tip]);
+      const centre = (c, u) => { u = nz(u); const e1 = nz(cross(u, za)), e2 = nz(cross(u, e1));
+        for (let it = 0; it < 2; it++) { let m = [0, 0, 0]; for (let a = 0; a < 12; a++) { const an = a * Math.PI / 6, dv = add(mul(e1, Math.cos(an)), mul(e2, Math.sin(an))), h = crossings(c, dv).filter(x => x > 0);
+          m = add(m, add(c, mul(dv, Math.min(h.length ? h[0] : 0.016 * sz, 0.016 * sz)))); } c = mul(m, 1 / 12); }
+        return c; };
+      let cj = [cmc, atL(pos[0]), atL(pos[1]), tip];
+      if (!pin.noThumbBase) { for (let it = 0; it < 6; it++) { cj = [cmc, centre(atL(pos[0]), sub(cj[2], cj[0])), centre(atL(pos[1]), sub(cj[3], cj[1])), tip]; pos = fix(pos, 1, cj); }
+        cj = [cmc, centre(atL(pos[0]), sub(cj[2], cj[0])), centre(atL(pos[1]), sub(cj[3], cj[1])), tip]; }
+      const old = tb.map(head), nw = [cj[0], cj[1], cj[2]].map((p, j) => len(sub(p, old[j])) < 0.001 ? old[j] : p);
+      // each bone keeps its turn, re-aimed from its new place at its next joint (the last at the tip)
+      const aim = (i, p0, from, to) => { const T3 = root.THREE, M = new T3.Matrix4().fromArray(out[i].world), pp = new T3.Vector3(), q = new T3.Quaternion(), sc = new T3.Vector3(); M.decompose(pp, q, sc);
+        if (len(from) > 1e-8 && len(to) > 1e-8) q.premultiply(new T3.Quaternion().setFromUnitVectors(new T3.Vector3(...nz(from)), new T3.Vector3(...nz(to)))); out[i].world = new T3.Matrix4().compose(new T3.Vector3(...p0), q, sc).toArray(); };
+      const tgt = [old[1], old[2], tip], ntgt = [nw[1], nw[2], tip];
+      if (nw.some((p, j) => p !== old[j])) { tb.forEach((b, j) => { aim(b, nw[j], sub(tgt[j], old[j]), sub(ntgt[j], nw[j])); const mv = len(sub(nw[j], old[j])); if (mv > 0) moved.push({ bone: out[b].name, mm: +(mv * 1000).toFixed(1) }); }); }
+      if (pin.noThumbWeights) continue;
+      // 3. the skin, along the bones as they now are
+      const C = [nw[0], nw[1], nw[2], tip], ccs0 = cums(C), L1 = ccs0[1] - ccs0[0], L2 = ccs0[2] - ccs0[1], L3 = ccs0[3] - ccs0[2];
+      const ccs = pin.earlyThumbSteps ? [0, ccs0[1] - 0.007 * sz, ccs0[2] - 0.007 * sz, ccs0[3]] : ccs0;
+      const loc = new Map(hs.map((i, j) => [i, j])), m = hs.length, band = new Uint8Array(m), hold = new Uint8Array(m), s1 = new Float64Array(m), tt = new Float64Array(m);
+      pts.forEach((q, j) => { const [t, r] = along(q.p, C, ccs0); tt[j] = t; band[j] = t > -0.012 * sz && r < 0.030 * sz && r < 1.5 * q.ir ? 1 : 0;
+        const cur = tb.reduce((a, b) => a + share(q.i, b), 0) / Math.max(cols.reduce((a, b) => a + share(q.i, b), 0), 1e-9);
+        s1[j] = band[j] ? sm(t / (0.45 * L1)) * sm((0.030 * sz - r) / (0.014 * sz)) * sm((1.5 - r / Math.max(q.ir, 1e-9)) / 0.8) : cur;
+        const firm = t > L1 && r < 0.016 * sz; if (band[j] && firm) s1[j] = 1; hold[j] = !band[j] || firm ? 1 : 0; });
+      const nb = Array.from({ length: m }, () => []); for (let t = 0; t + 2 < T.length; t += 3) { const a = loc.get(T[t]), b = loc.get(T[t + 1]), c = loc.get(T[t + 2]); if (a === undefined || b === undefined || c === undefined) continue;
+        for (const [x, y] of [[a, b], [b, c], [c, a]]) { if (!nb[x].includes(y)) nb[x].push(y); if (!nb[y].includes(x)) nb[y].push(x); } }
+      for (let r = 0; r < 6; r++) { const nx = Float64Array.from(s1); for (let j = 0; j < m; j++) { if (hold[j] || !nb[j].length) continue; let a = 0; for (const q of nb[j]) a += s1[q]; nx[j] = 0.5 * s1[j] + 0.5 * a / nb[j].length; } s1.set(nx); }
+      pts.forEach((q, j) => { if (!band[j]) return; const t = tt[j], s2 = sm((t - (ccs[1] - 0.25 * L2)) / (0.5 * L2)), s3 = sm((t - (ccs[2] - 0.45 * L3)) / (0.9 * L3)), tot = cols.reduce((a, b) => a + share(q.i, b), 0);
+        rewrite(q.i, cols, [1 - s1[j], s1[j] * (1 - s2), s1[j] * s2 * (1 - s3), s1[j] * s2 * s3].map(x => x * tot)); });
+    }
+    return { bones: out, idx, w, moved };
+  }
+
+  /* ---------- the palm ---------- */
+  // A real palm cups: the ring and little fingers' palm bones (metacarpals) tip toward the thumb, so the thumb can meet
+  // the little fingertip. The game skeleton had no bone for that (the thumb's pad stopped 23 mm short of the little
+  // fingertip). For each hand two bones are added under the hand, ring_metacarpal and pinky_metacarpal (at the end of the list), each placed
+  // PALM.base of the way from the wrist to its finger's knuckle and turned like that finger's first bone; ring_01 and
+  // pinky_01 move under them. They are main bones (animated): the skeleton has 125 bones, 58 main. Their skin: the hand's
+  // weight across the palm, by where a point lies between the knuckles' lines (fanning out from near the wrist), the
+  // little finger's bone from its line out to the palm's edge, sharing with the ring finger's bone toward the ring line,
+  // fading out by the middle finger's line; ramping in over PALM.ramp of the way past the pivot; then evened out over the
+  // skin's neighbours PALM.smooth rounds. The same step makes the game's own bodies (palm_fix, 16 Dec 2026).
+  const PALM = { base: 0.2, ramp: 0.45, smooth: 8 };
+  // bones: [{ name, parent, kind, world (16, column major) }], P: points (flat xyz), idx/w: k weights a point, T: triangles.
+  // Returns { bones, idx, w, added }; a skeleton that has the bones already comes back unchanged.
+  function addPalmBones(bones, P, idx, w, k, T) {
+    let out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })), added = [];
+    idx = Uint16Array.from(idx); w = Float32Array.from(w);
+    const pin = root.__clothpin || {}; if (pin.noPalm || out.some(b => /^(ring|pinky)_metacarpal_[lr]$/.test(b.name))) return { bones: out, idx, w, added };
+    const n = P.length / 3, NEW = ["ring", "pinky"];
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const nz = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, pt = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+    for (const s of ["l", "r"]) {
+      let at = new Map(out.map((b, i) => [b.name, i])); const head = nm => { const x = out[at.get(nm)].world; return [x[12], x[13], x[14]]; };
+      if (["hand", "index_01", "middle_01", "ring_01", "pinky_01"].some(b => !at.has(b + "_" + s))) continue;
+      // 1. the bones, added at the end of the list so every other bone keeps its number (the list already has a parent
+      //    after its children: spine_04)
+      const wr = head("hand_" + s), h0 = at.get("hand_" + s);
+      const piv = {}, add = NEW.map(f => { const kn = head(f + "_01_" + s); piv[f] = kn.map((x, c) => wr[c] + PALM.base * (x - wr[c]));
+        const W4 = Array.from(out[at.get(f + "_01_" + s)].world); W4[12] = piv[f][0]; W4[13] = piv[f][1]; W4[14] = piv[f][2];
+        return { name: f + "_metacarpal_" + s, parent: h0, kind: "main", world: W4 }; });
+      out = out.concat(add);
+      at = new Map(out.map((b, i) => [b.name, i]));
+      if (!pin.noPalmParent) NEW.forEach(f => { out[at.get(f + "_01_" + s)].parent = at.get(f + "_metacarpal_" + s); });
+      added.push(...add.map(b => b.name));
+      if (pin.noPalmWeights) continue;
+      // 2. the skin: across the palm (toward the index side) and along it (wrist 0, knuckles 1)
+      const hand = at.get("hand_" + s), rm = at.get("ring_metacarpal_" + s), pm = at.get("pinky_metacarpal_" + s);
+      const mk = head("middle_01_" + s), ax0 = sub(mk, wr), L = Math.hypot(...ax0), ax = nz(ax0);
+      let yv = sub(head("index_01_" + s), head("pinky_01_" + s)); yv = nz(sub(yv, ax.map(x => x * dot(yv, ax))));
+      const across = p => dot(sub(p, wr), yv), cp = across(head("pinky_01_" + s)), cr = across(head("ring_01_" + s)), cm = across(mk), p0 = across(piv.pinky), r0 = across(piv.ring);
+      const sm = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+      const wh = new Float64Array(n), fr = new Float64Array(n), fp = new Float64Array(n);
+      for (let i = 0; i < n; i++) { for (let j = 0; j < k; j++) if (idx[i * k + j] === hand) wh[i] += w[i * k + j]; if (wh[i] <= 1e-6) continue;
+        const p = pt(i), t = Math.min(1.2, Math.max(0, dot(sub(p, wr), ax) / L)), c = across(p), fa = Math.min(1, Math.max(0, (t - PALM.base) / (1 - PALM.base)));
+        const Cp = p0 + fa * (cp - p0), Cr = r0 + fa * (cr - r0), Cm = fa * cm;
+        const gp = c <= Cp ? 1 : Math.min(1, Math.max(0, (Cr - c) / Math.max(Cr - Cp, 1e-6)));
+        const gr = c <= Cr ? 1 - gp : Math.min(1, Math.max(0, (c - Cm) / Math.min(Cr - Cm, -1e-6)));
+        const ramp = sm((t - PALM.base) / (PALM.ramp * (1 - PALM.base))); fr[i] = ramp * gr; fp[i] = ramp * gp; }
+      // evened out: each round a point goes halfway to its neighbours' mean (points on the hand's own weight only)
+      const sum = new Float64Array(n), cnt = new Float64Array(n), E = [];
+      if (T) for (let t = 0; t + 2 < T.length; t += 3) for (const [a, b] of [[T[t], T[t + 1]], [T[t + 1], T[t + 2]], [T[t + 2], T[t]]]) if (wh[a] > 1e-6 && wh[b] > 1e-6) { E.push(a, b); cnt[a]++; cnt[b]++; }
+      for (let r = 0; r < PALM.smooth; r++) for (const f of [fr, fp]) { sum.fill(0); for (let e = 0; e < E.length; e += 2) { sum[E[e]] += f[E[e + 1]]; sum[E[e + 1]] += f[E[e]]; }
+        for (let i = 0; i < n; i++) if (cnt[i] > 0) f[i] = 0.5 * f[i] + 0.5 * sum[i] / cnt[i]; }
+      for (let i = 0; i < n; i++) { if (wh[i] <= 1e-6 || fr[i] + fp[i] <= 0) continue;
+        const m = new Map(); for (let j = 0; j < k; j++) { const b = idx[i * k + j], x = w[i * k + j]; if (x > 0 && b !== hand) m.set(b, (m.get(b) || 0) + x); }
+        for (const [b, x] of [[hand, wh[i] * (1 - fr[i] - fp[i])], [rm, wh[i] * fr[i]], [pm, wh[i] * fp[i]]]) if (x > 1e-6) m.set(b, (m.get(b) || 0) + x);
+        const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), tot = top.reduce((a, e) => a + e[1], 0) || 1;
+        for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / tot : 0; } }
+    }
+    return { bones: out, idx, w, added };
+  }
+
+  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -5,7 +5,7 @@ You are working in MeshTailor, a browser tool (three.js r128, no build step) tha
 ## If the task touches bones, rigging or animation
 
 Read **[SKELETON.md](SKELETON.md)** first. It is the full description of the game skeleton that MeshTailor fits onto
-bodies: 121 bones (54 main, 16 twist, 51 helper), eight weights a point, its frame, and the rules that work out the
+bodies: 125 bones (58 main with the four palm bones, 16 twist, 51 helper), eight weights a point, its frame, and the rules that work out the
 twist and helper bones from the main ones.
 
 - `skeleton_rules.json` holds the bones and the rules as data.

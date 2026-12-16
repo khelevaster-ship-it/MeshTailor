@@ -70,7 +70,7 @@ the body marked in red; a garment hanging free behind the knee rules out the cro
 3ds Max skeletons by their bone names; for any other, click its twelve joints once. Clips made facing +X (as in Unreal with X forward) play one to one with **Export facing +X** on (Display card); off, the file keeps the standard glTF facing.
 
 **The game skeleton and New body:** a body on MakeHuman's points (a MakeHuman or MPFB body) gets a full game skeleton
-fitted to it the moment it opens: 121 bones (54 to animate, plus twist and helper bones that keep shoulders, elbows and
+fitted to it the moment it opens: 125 bones (58 to animate, plus twist and helper bones that keep shoulders, elbows and
 hips from collapsing) and eight weights a point. No body? **New body** makes a man, woman, child or elder from
 MakeHuman's shapes, with sliders for age, muscle, weight and height, skeleton included. The skeleton and the rules for
 its twist and helper bones are written out in [SKELETON.md](SKELETON.md), with reference code, free to use in any
@@ -137,7 +137,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 35 pass; 19 breaks each fail |
 | A long robe in poses (a generated elder in Clothe's long robe: the sleeves follow their own arms in T, arms up and the stride; below the hips the weights stay copied; the filled weights kept, not worked out at every pose; the knee rule rules out the crouch and the export names it) | `node test/robe_pose_page_checks.js` | 5 pass; 4 breaks each fail |
-| New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 24 pass; 13 breaks each fail |
+| New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the thumbs' joints where measured thumbs have them, the two palm bones a hand that let the palm cup, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 28 pass; 18 breaks each fail |
 | Twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 4 pass; 3 breaks each fail |
 
 The page checks run in Chromium through Playwright (`npm i playwright`). The checks for **New garment** on real cuts
