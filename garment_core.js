@@ -756,6 +756,31 @@
       out[sd] = { o, a: v, up, fw }; }
     return out;
   }
+  // the arm's girth, each side, measured across its own line (armLines): round the upper arm (a quarter of the way down)
+  // and the most round the hand (the last fifth, the thumb included), for How close on a sleeve
+  function armGirths(L, P, arms) {
+    const H = L.H, mA = L.mid(L.armpit), hw = 1.1 * L.half(L.armpit + 0.01 * H), out = [];
+    for (const sd of [1, -1]) { const A = arms && arms[sd]; if (!A) return null; const pts = [];
+      for (let i = 0; i < P.length; i += 3) if (sd * (P[i] - mA[0]) > hw && P[i + 1] > L.crotch) { const d = [P[i] - A.o[0], P[i + 1] - A.o[1], P[i + 2] - A.o[2]];
+        pts.push([d[0] * A.a[0] + d[1] * A.a[1] + d[2] * A.a[2], d[0] * A.up[0] + d[1] * A.up[1] + d[2] * A.up[2], d[0] * A.fw[0] + d[1] * A.fw[1] + d[2] * A.fw[2]]); }
+      let len = 0; for (const q of pts) len = Math.max(len, q[0]); if (len <= 0) return null;
+      const g = (t0, t1) => { const h = pts.filter(q => q[0] >= t0 * len && q[0] <= t1 * len).map(q => [q[1], q[2]]); return h.length >= 12 ? perim(hull2(h)) : 0; };
+      let hand = 0; for (let t = 0.8; t < 0.99; t += 0.02) hand = Math.max(hand, g(t, t + 0.02));
+      out.push({ upper: g(0.22, 0.28), hand, len }); }
+    return { upper: Math.max(out[0].upper, out[1].upper), hand: Math.max(out[0].hand, out[1].hand) };
+  }
+  // How close on a sleeve (16 Dec 2026, Joel: "did the sleeves not get fitted tighter to match?"): the body came in but the
+  // long robe's sleeves kept the pattern's full width (about 60 cm round at the armhole and the cuff on a man). Toward fitted,
+  // the armhole's depth comes up toward the upper arm's girth + 25% (never above the body's armpit + 3% of the height, so the
+  // arm still passes) and the cuff toward the hand's girth + 15% (the hand still passes); never wider than the pattern's.
+  function fitSleeve(m, L, P, fit, arms) {
+    if (!(fit > 0) || !m.sleeve || BRK === "fitsleeve") return m; const G = armGirths(L, P, arms); if (!G || !G.upper || !G.hand) return m;
+    const f = Math.min(1, fit), tip = m.top[m.top.length - 1], d0 = tip[1] - m.armholeY, w0 = m.sleeve.width;
+    const dT = Math.max(1.25 * G.upper / 2, tip[1] - L.armpit + 0.03 * L.H), wT = 1.15 * G.hand / 2;
+    const d = d0 + (Math.min(dT, d0) - d0) * f, w = w0 + (Math.min(wT, w0) - w0) * f, ay = tip[1] - d;
+    const sides = m.sides.map(q => Math.abs(q[0] - m.armholeY) < 1e-9 ? [ay, q[1]] : q).filter((q, k, a) => k === 0 || q[0] < a[0][0] - 1e-6);
+    return Object.assign({}, m, { armholeY: ay, sides, sleeve: Object.assign({}, m.sleeve, { width: w }), sleeveFit: { upper: G.upper, hand: G.hand, depth: [d0, d], cuff: [w0, w] } });
+  }
   // pf.sizes: the same garment at several index bodies; the one nearest this body (its shoulder height and chest) is used
   function indexPatternM(pf, L, bodyP, u) {
     if (pf.sizes) { const H0 = L.H, y = shoulderTop(L, bodyP, u), ch = trunkGirth(L, L.armpit - 0.03 * H0), mm = u / 1000; let best = null, bs = Infinity;
@@ -959,6 +984,7 @@
     else if (inp.fit && own && rdRef && BRK !== "gradefit") { const pr = patternTapes(m, B.F, u, B.P), wt = pr.tapes.find(t => t[3] === "waist");
       m = rd.belt && wt ? Object.assign({}, pr.m, { sides: pr.m.sides.filter(q => Math.abs(q[0] - wt[0]) > 1e-6) }) : pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
     if (inp.fit) m = fitPattern(m, rd.readings || {}, +inp.fit, { belted: !!rd.belt });
+    if (inp.fit && m.sleeve) m = fitSleeve(m, L, B.P, +inp.fit, armLines(L, B.P));
     const fine = inp.fine === undefined ? 1 : inp.fine;
     // progress for the page's bar (inp.onStep(text, share done)): each hanging frame weighed by its cost (a trial
     // round's 3 cm cloth 1, the garment's own cloth 2.25, the full-detail cloth after it 9); the finishing takes the last 12%
@@ -971,7 +997,7 @@
     const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
     return { x: new Float32Array(x), T: new Uint32Array(M.T), uv: new Float32Array(M.uv), side: new Int8Array(M.side), kind: M.kind, inBand: r.band ? new Uint8Array(r.band.inBand) : null,
       pattern: r.pattern, belt: rd.belt, type: rd.type,
-      report: { fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
+      report: { sleeveFit: m.sleeveFit || null, fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
   }
 
   // ---------- Stage 6: picture, paint, belt, boots, gear ----------

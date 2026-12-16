@@ -6,7 +6,7 @@
 //   nopattern (the pattern is ignored)   onesleeve (only one side has a sleeve)   sleevearm (the sleeves put on straight out, not
 //   along the arms: they bunch above the elbow)   sleevebelt (a sleeve passing the belt's height is drawn in with the waist)
 //   edgesout (no face of the cloth kept off the hands: thumbs through the sleeves, Joel 4 Dec)   patfit (How close does nothing on a
-//   pattern from the index)
+//   pattern from the index)   fitsleeve (How close leaves the sleeves full)
 "use strict";
 const BREAK = process.env.BREAK || ""; process.env.DRAPE_BREAK = BREAK;
 const D = require("../drape_core.js"), G = require("../garment_core.js"), fs = require("fs"), path = require("path");
@@ -61,5 +61,11 @@ for (const belt of [null, [L.crotch + 0.18 * H, L.crotch + 0.21 * H]]) {
   const hipA = g(a, yH), hipB = g(b, yH), kA = g(a, yK), kB = g(b, yK), bodyHip = G.trunkGirth(L, yH), cm = v => (100 * v / u).toFixed(0);
   const info = "round the hips " + cm(hipA) + " -> " + cm(hipB) + " cm (body " + cm(bodyHip) + "), round the skirt at the knees " + cm(kA) + " -> " + cm(kB) + " cm; inside " + (b && b.report.inside) + ", folded through " + (b && b.report.cross) + ", stretch 95% " + (b && (100 * b.report.strain95).toFixed(1)) + "%";
   ok("fitted: How close at full brings the robe in at the hips (15% or more, to within 15% of the body) and the skirt toward the legs (20% or more), nothing in the body or folded through (break patfit)",
-    !!a && !!b && hipB <= 0.85 * hipA && hipB <= 1.15 * bodyHip && kB <= 0.8 * kA && b.report.inside === 0 && b.report.cross <= 5, info); }
+    !!a && !!b && hipB <= 0.85 * hipA && hipB <= 1.15 * bodyHip && kB <= 0.8 * kA && b.report.inside === 0 && b.report.cross <= 5, info);
+  // the whole garment comes in, never one part (Joel 16 Dec: "when doing a tighter fit the whole fit gets tighter never just
+  // sections"; the robe's body came in and its bell sleeves stayed full): the sleeve's armhole and cuff narrow too (10% or more),
+  // the cuff never under the hand's girth + 10% so the hand still passes (break fitsleeve)
+  const sf = b && b.report.sleeveFit, sinfo = sf ? "armhole depth " + cm(sf.depth[0]) + " -> " + cm(sf.depth[1]) + " cm, cuff " + cm(2 * sf.cuff[0]) + " -> " + cm(2 * sf.cuff[1]) + " cm round (hand " + cm(sf.hand) + ", upper arm " + cm(sf.upper) + ")" : "no sleeve fit";
+  ok("wholefit: How close at full narrows the robe's sleeves with its body (armhole and cuff 10% or more), the hand still passes the cuff (break fitsleeve)",
+    !!sf && sf.depth[1] <= 0.9 * sf.depth[0] && sf.cuff[1] <= 0.9 * sf.cuff[0] && 2 * sf.cuff[1] >= 1.1 * sf.hand, sinfo); }
 console.log(fails ? fails + " pattern check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all pattern checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : "")); process.exit(fails ? 1 : 0);
