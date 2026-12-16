@@ -821,6 +821,18 @@
       const tgt = tgtOf(t), nw = fit > 0 ? w + (tgt - w) * f : w + (w - tgt) * f; return [y, Math.max(tgt, nw)]; });
     return Object.assign({}, m, { sides });
   }
+  // a pattern's tape: its panel width (a quarter of the girth) at the body's chest, waist, hip and the hem, as readTunic takes a
+  // cut's, so fitPattern can bring it in. Returns { m (its sides at those rows, never under the body + 8%), tapes }
+  function patternTapes(m, field, u, P) {
+    const L = bodyLandmarks(field, u, P), H = L.H, S0 = m.sides.slice().sort((a, b) => b[0] - a[0]);
+    const w = y => { if (y >= S0[0][0]) return S0[0][1]; for (let k = 1; k < S0.length; k++) if (y >= S0[k][0]) { const t = (y - S0[k][0]) / (S0[k - 1][0] - S0[k][0]); return S0[k][1] + (S0[k - 1][1] - S0[k][1]) * t; } return S0[S0.length - 1][1]; };
+    let waistY = null, wb = Infinity; for (let y = L.crotch + 0.12 * H; y < L.armpit - 0.08 * H; y += 0.01 * u) { const sec = sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }); const p = sec ? perim(sec) : Infinity; if (p < wb) { wb = p; waistY = y; } }
+    const at = [["chest", Math.min(L.armpit - 0.03 * H, S0[0][0])], ["hip", L.crotch + 0.06 * H], ["hem", m.hemY]]; if (waistY !== null) at.splice(1, 0, ["waist", waistY]);
+    const tapes = [], sides = [];
+    for (const [nm, y] of at) { const sec = sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }), bt = sec ? perim(sec) : 0, gw = w(y); sides.push([y, nm === "hem" ? gw : Math.max(gw, 1.08 * bt / 4)]); tapes.push([y, 4 * gw, bt, nm]); }
+    sides.sort((a, b) => b[0] - a[0]);
+    return { m: Object.assign({}, m, { sides }), tapes };
+  }
   function hungGirth(x, y, u) { const pts = []; for (let i = 0; i < x.length / 3; i++) if (Math.abs(x[i * 3 + 1] - y) < 0.01 * u) pts.push([x[i * 3], x[i * 3 + 2]]); return pts.length >= 12 ? perim(hull2(pts)) : null; }
   function dressFitted(field, u, m, opts) {
     let mm = m, fit = { rounds: [] };
@@ -937,7 +949,10 @@
     if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers };
     const girths = rd.m.sides.map(q => [q[0], q[1] * 4]);
     let m = rd.m; if (own && rdRef) m = BRK === "gradeside" ? gradeSides(rdRef, rd) : gradePattern(rdRef, rd);
-    if (inp.fit) m = fitPattern(m, rd.readings, +inp.fit, { belted: !!rd.belt });
+    // (a pattern from the index has no cut to take its tape from: its own widths are read at the body's chest, waist, hip and
+    // hem, so How close works on it too; it threw before, 16 Dec, Joel: "how does it look if it's actually fitted"; break patfit)
+    if (inp.fit && inp.pattern && !(rd.readings && rd.readings.tapes && rd.readings.tapes.length) && BRK !== "patfit") { const pr = patternTapes(m, B.F, u, B.P); m = pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
+    if (inp.fit) m = fitPattern(m, rd.readings || {}, +inp.fit, { belted: !!rd.belt });
     const fine = inp.fine === undefined ? 1 : inp.fine;
     // progress for the page's bar (inp.onStep(text, share done)): each hanging frame weighed by its cost (a trial
     // round's 3 cm cloth 1, the garment's own cloth 2.25, the full-detail cloth after it 9); the finishing takes the last 12%

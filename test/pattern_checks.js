@@ -5,7 +5,8 @@
 //   patneck (the pattern's neck kept though the head cannot pass)   patscale (the pattern's own millimetres, not sized to this body)
 //   nopattern (the pattern is ignored)   onesleeve (only one side has a sleeve)   sleevearm (the sleeves put on straight out, not
 //   along the arms: they bunch above the elbow)   sleevebelt (a sleeve passing the belt's height is drawn in with the waist)
-//   edgesout (no face of the cloth kept off the hands: thumbs through the sleeves, Joel 4 Dec)
+//   edgesout (no face of the cloth kept off the hands: thumbs through the sleeves, Joel 4 Dec)   patfit (How close does nothing on a
+//   pattern from the index)
 "use strict";
 const BREAK = process.env.BREAK || ""; process.env.DRAPE_BREAK = BREAK;
 const D = require("../drape_core.js"), G = require("../garment_core.js"), fs = require("fs"), path = require("path");
@@ -50,4 +51,15 @@ for (const belt of [null, [L.crotch + 0.18 * H, L.crotch + 0.21 * H]]) {
     ok("robe: nothing in the body or folded through itself", rep.inside === 0 && rep.cross <= 5, info);
   } else ok("robe belted: the sleeves are not drawn in with the waist (they still reach the wrists, nothing folded through; break sleevebelt)", Math.max(...sl) < 0.12 && rep.cross <= 5, info);
 }
+// 5. How close (the fit slider) on a pattern from the index: drawn in at the chest, waist and hip toward the body + 2%, the hem
+// only to the legs + 25% (a long skirt must still let the legs walk); it did nothing on the robe before (16 Dec, Joel: "how does it
+// look if it's actually fitted?"; break patfit)
+{ const mk = fit => { try { return G.makeGarment({ D, u, body: { P: BP, T: BT }, cut: null, extras: [], pattern: pf("man"), fine: 0, fit }); } catch (e) { console.log("fit " + fit + ": " + e.message); return null; } };
+  const a = mk(0), b = mk(1), yH = L.crotch + 0.06 * H, yK = L.crotch - 0.2 * H;
+  // (the trunk and skirt only, within 20 cm of the middle: the bell sleeves hang beside the hips in this rest pose)
+  const g = (r, y) => { if (!r) return null; const pts = []; for (let i = 0; i < r.x.length; i += 3) if (Math.abs(r.x[i + 1] - y) < 0.01 * u && Math.abs(r.x[i]) < 0.2 * u) pts.push(r.x[i], r.x[i + 1], r.x[i + 2]); return G.hungGirth(new Float32Array(pts), y, u); };
+  const hipA = g(a, yH), hipB = g(b, yH), kA = g(a, yK), kB = g(b, yK), bodyHip = G.trunkGirth(L, yH), cm = v => (100 * v / u).toFixed(0);
+  const info = "round the hips " + cm(hipA) + " -> " + cm(hipB) + " cm (body " + cm(bodyHip) + "), round the skirt at the knees " + cm(kA) + " -> " + cm(kB) + " cm; inside " + (b && b.report.inside) + ", folded through " + (b && b.report.cross) + ", stretch 95% " + (b && (100 * b.report.strain95).toFixed(1)) + "%";
+  ok("fitted: How close at full brings the robe in at the hips (15% or more, to within 15% of the body) and the skirt toward the legs (20% or more), nothing in the body or folded through (break patfit)",
+    !!a && !!b && hipB <= 0.85 * hipA && hipB <= 1.15 * bodyHip && kB <= 0.8 * kA && b.report.inside === 0 && b.report.cross <= 5, info); }
 console.log(fails ? fails + " pattern check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all pattern checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : "")); process.exit(fails ? 1 : 0);
