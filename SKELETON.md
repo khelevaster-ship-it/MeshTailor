@@ -139,7 +139,9 @@ When MeshTailor fits the skeleton (and `tools/fix_knuckles.js` on an older file)
 - the shoulder joint (`upperarm_<s>`, with `upperarm_twist_01_<s>` on it) moves **forward only**, to the front-back
   centre of the shoulder's round cap (a sphere fitted to the skin round the joint). The joint really lies 0 to 8 mm in
   front of the AC joint; the skeleton had it 9 to 13 mm behind the cap's centre on most bodies. With the rule above,
-  this loses 11 to 22% less volume over seven arm poses;
+  this loses 11 to 22% less volume over seven arm poses. A cap centre more than 30 mm ahead (scaled to the body) is
+  taken for a body unlike ours and left alone; young girls need up to 24 mm, so the limit was raised from 20 mm
+  (16 Dec 2026, when it skipped one generated child in five);
 - the collarbone's start (`clavicle_<s>`) moves back until it is at least 8 mm inside the front skin.
 
 Moving the joint inward or up and down, and reweighting the skin round it, was measured too and did worse, so it is not

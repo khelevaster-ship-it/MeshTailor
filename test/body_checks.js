@@ -31,6 +31,8 @@ const BREAKS = {
   palm: ["body_core.js", "if (pin.noPalm || out.some(", "if (true || out.some("],
   // the shoulder joints are not moved forward to the centre of the shoulder's cap
   shoulderfwd: ["body_core.js", "      if (x - S0[0] > SHOULDER.maxFwd * z) x = S0[0];", "      x = S0[0];"],
+  // the forward limit back at 20 mm (scaled): about one generated girl in five keeps her old shoulder joints
+  girlshoulders: ["body_core.js", "maxFwd: 0.03, scDepth", "maxFwd: 0.02, scDepth"],
   // the collarbone's start is left where it is, even outside the skin
   clavback: ["body_core.js", "      if (back > 1e-6 * z) {", "      if (false) {"],
   // tools/fix_knuckles.js leaves the shoulders of an old file as they were
@@ -213,7 +215,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     check("palm: the skeleton's first 121 bones keep their numbers (the four palm bones come last), and a second run adds nothing", old && n0 === K.bones.length + 4 && !again.added.length && again.bones.length === n0, n0 + " bones"); }
   /* ---------- the shoulders (BodyCore.fixShoulders), in fitSkeleton ---------- */
   // each shoulder joint at the front-back centre of the shoulder's round cap (a sphere fitted here, by the check's own
-  // code, to the skin within 75 mm of it, scaled to the body), moved forward 0 to 20 mm; each collarbone's start at least
+  // code, to the skin within 75 mm of it, scaled to the body), moved forward 0 to 30 mm; each collarbone's start at least
   // 8 mm (scaled) inside the front skin; frame from the hips and the spine
   { const bad = [], seen = [], pinS = global.__clothpin; for (const [label, P] of bodies) {
       global.__clothpin = Object.assign({}, pinS || {}, { noShoulders: true }); const f0 = BC.fitSkeleton(P); global.__clothpin = pinS; const f = BC.fitSkeleton(P);
@@ -229,10 +231,20 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         const off = A[0][4] / A[0][0] - S.dot(Fw);
         const C = pos(f.bones, "clavicle_" + s); let front = -Infinity; for (let i = 0; i < n; i++) { const d = X(i).sub(C); if (Math.abs(d.dot(L)) < 0.012 * z && Math.abs(d.dot(U)) < 0.012 * z) front = Math.max(front, X(i).dot(Fw)); }
         const depth = front - C.dot(Fw);
-        if (!(Math.abs(off) < 0.001 * z && fw > -1e-6 && fw < 0.02 * z && mv.length() - Math.abs(fw) < 1e-6 && depth > 0.0079 * z && cnt > 8)) bad.push(label + " " + s + ": cap centre " + (off * 1000).toFixed(1) + " mm, moved " + (fw * 1000).toFixed(1) + ", collarbone " + (depth * 1000).toFixed(1) + " mm in");
+        if (!(Math.abs(off) < 0.001 * z && fw > -1e-6 && fw < 0.03 * z && mv.length() - Math.abs(fw) < 1e-6 && depth > 0.0079 * z && cnt > 8)) bad.push(label + " " + s + ": cap centre " + (off * 1000).toFixed(1) + " mm, moved " + (fw * 1000).toFixed(1) + ", collarbone " + (depth * 1000).toFixed(1) + " mm in");
         if (s === "l") seen.push(label.split(" ").pop() + " +" + (fw * 1000).toFixed(1) + " mm, collar " + (depth * 1000).toFixed(0) + " in"); }
       const again = BC.fixShoulders(f.bones, P); if (again.moved.length) bad.push(label + " a second run moves " + JSON.stringify(again.moved)); }
-    check("shoulderfwd/clavback: on all five bodies each shoulder joint sits at the front-back centre of the shoulder's cap (within 1 mm; moved forward only, under 20 mm), each collarbone starts at least 8 mm inside the front skin, and a second run moves nothing", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+    check("shoulderfwd/clavback: on all five bodies each shoulder joint sits at the front-back centre of the shoulder's cap (within 1 mm; moved forward only, under 30 mm), each collarbone starts at least 8 mm inside the front skin, and a second run moves nothing", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // every generated child (40 from New body's own random child, girls and boys) gets the shoulder fix: none is left with its
+  // joint more than 1 mm (scaled) behind the cap's centre. At the old 20 mm limit 9 of these 40 (all girls) were skipped.
+  { const skipped = []; let most = 0;
+    for (let seed = 1; seed <= 40; seed++) { const v = BC.randomValues("child", seed * 7919), P = BC.makeBody(v).P, f = BC.fitSkeleton(P);
+      const L = pos(f.bones, "thigh_l").sub(pos(f.bones, "thigh_r")).normalize(), U0 = pos(f.bones, "neck_01").sub(pos(f.bones, "pelvis")), z = U0.length() / 0.52, U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize(), Fw = new THREE.Vector3().crossVectors(L, U);
+      for (const [s, sy] of [["l", 1], ["r", -1]]) { const S = pos(f.bones, "upperarm_" + s), A = Array.from({ length: 4 }, () => new Array(5).fill(0));
+        for (let i = 0; i < P.length / 3; i++) { const q = new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]), d = q.clone().sub(S); if (d.length() < 0.075 * z && d.dot(U) > -0.05 * z && sy * d.dot(L) > -0.015 * z) { const r = [2 * q.dot(Fw), 2 * q.dot(L), 2 * q.dot(U), 1], b = q.lengthSq(); for (let a = 0; a < 4; a++) { for (let c = 0; c < 4; c++) A[a][c] += r[a] * r[c]; A[a][4] += r[a] * b; } } }
+        for (let c = 0; c < 4; c++) { let pv = c; for (let r = c + 1; r < 4; r++) if (Math.abs(A[r][c]) > Math.abs(A[pv][c])) pv = r; [A[c], A[pv]] = [A[pv], A[c]]; for (let r = 0; r < 4; r++) if (r !== c) { const k2 = A[r][c] / A[c][c]; for (let e = c; e < 5; e++) A[r][e] -= k2 * A[c][e]; } }
+        const off = A[0][4] / A[0][0] - S.dot(Fw); most = Math.max(most, off / z); if (off > 0.001 * z) skipped.push("seed " + seed + " " + s + " " + (off * 1000).toFixed(1) + " mm behind"); } }
+    check("girlshoulders: all 40 generated children get the shoulder fix (each joint within 1 mm of its cap's centre; at the old 20 mm limit 9 girls were skipped)", !skipped.length, skipped.length ? skipped.length + " sides: " + skipped.slice(0, 3).join("; ") : "worst " + (most * 1000).toFixed(2) + " mm (scaled)"); }
   // a collarbone planted 20 mm outside the chest (as Mara's game body had it, 8 mm out): it goes back to 8 mm inside
   { const f = BC.fitSkeleton(K.P), b = f.bones.map(x => Object.assign({}, x, { world: Array.from(x.world) })), ci = b.findIndex(x => x.name === "clavicle_l");
     const L = pos(b, "thigh_l").sub(pos(b, "thigh_r")).normalize(), U0 = pos(b, "neck_01").sub(pos(b, "pelvis")), U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize(), Fw = new THREE.Vector3().crossVectors(L, U), z = U0.length() / 0.52;

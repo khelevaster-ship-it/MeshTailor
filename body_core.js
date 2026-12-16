@@ -442,7 +442,8 @@
   //  1. The shoulder joint (upperarm_<s>, with upperarm_twist_01_<s> where it sits on it) moves FORWARD only, to the
   //     front-back centre of the shoulder's round cap: a sphere fitted to the skin within SHOULDER.cap of the joint
   //     (above it less SHOULDER.below, outward of it less SHOULDER.out), refitted round the moved joint until it stops;
-  //     a centre over SHOULDER.maxFwd ahead is a body unlike ours: left alone. Anatomy puts the joint 0-8 mm in front of the AC joint; the skeleton had it 9-12 mm behind
+  //     a centre over SHOULDER.maxFwd ahead is a body unlike ours: left alone (0.03: young girls need up to 24 mm, scaled;
+  //     at 0.02 one generated child in five was skipped, MeshTailor fitting check 16 Dec 2026). Anatomy puts the joint 0-8 mm in front of the AC joint; the skeleton had it 9-12 mm behind
   //     the cap's centre on three of the four game bodies. With the collarbone rule on (rig_core GIRDLE), 10 mm forward
   //     loses 11-16% less volume over seven arm poses.
   //  2. The collarbone's start (clavicle_<s>) moves back until it is at least SHOULDER.scDepth inside the front skin.
@@ -450,7 +451,7 @@
   // from the right hip to the left, up from the pelvis to the neck). Moving the joint inward or up/down, and any weight change,
   // measured worse and is left out. A second run changes nothing. The same step makes the game's bodies
   // (shoulder_2026-12-16/stage3_joints). Returns { bones, moved: [{ bone, mm }] }.
-  const SHOULDER = { cap: 0.075, below: 0.05, out: 0.015, maxFwd: 0.02, scDepth: 0.008, scBand: 0.012, refTorso: 0.52 };
+  const SHOULDER = { cap: 0.075, below: 0.05, out: 0.015, maxFwd: 0.03, scDepth: 0.008, scBand: 0.012, refTorso: 0.52 };
   function fixShoulders(bones, P) {
     const out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })), moved = [], pin = root.__clothpin || {};
     const at = new Map(out.map((b, i) => [b.name, i])), n = P.length / 3;
