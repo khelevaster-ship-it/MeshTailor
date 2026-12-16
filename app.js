@@ -3360,7 +3360,7 @@
       const f = BodyCore.fitSkeleton(P); if (!f) continue;
       // the fit is in the world as the body stands now; the rig keeps bones in the body's own frame
       const inv = p.mesh.matrixWorld.clone().invert(), used = new Uint8Array(f.bones.length); for (let i = 0; i < f.idx.length; i++) if (f.w[i] > 0.05) used[f.idx[i]] = 1;
-      p.rig = { skel: { bones: f.bones.map(b => Object.assign({ name: b.name, parent: b.parent, kind: b.kind, world: new THREE.Matrix4().fromArray(b.world).premultiply(inv).toArray() }, b.swing ? { swing: b.swing } : {})), used, game: true }, idx: f.idx, w: f.w, k: f.k, auto: true, knuckles: f.knuckles };
+      p.rig = { skel: { bones: f.bones.map(b => ({ name: b.name, parent: b.parent, kind: b.kind, world: new THREE.Matrix4().fromArray(b.world).premultiply(inv).toArray() })), used, game: true }, idx: f.idx, w: f.w, k: f.k, auto: true, knuckles: f.knuckles };
     }
   }
   // a body that came with the game skeleton (by its bone names, as from the game or an earlier export): its finger
@@ -3397,8 +3397,6 @@
     // the legs is left as it was until it has its own way of moving)
     let belowHips = null; { const r0 = boneRoles(sk); if (r0.ok) { const hd = W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), F = RigCore.bodyFrame(r0.map, hd), hj = hd[r0.map.thigh_L].clone().add(hd[r0.map.thigh_R]).multiplyScalar(0.5);
       belowHips = (i, P) => (P[i * 3] - hj.x) * F.up.x + (P[i * 3 + 1] - hj.y) * F.up.y + (P[i * 3 + 2] - hj.z) * F.up.z < 0; } }
-    // (the swing bones (body_core addSwingBones): their chains and the capsules round the body, for loose cloth; flag noSwing)
-    let swRig = null; if (!S.noSwing) { const r0 = boneRoles(sk); if (r0.ok) swRig = RigCore.swingRig(sk.bones, W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), r0.map, bodyW, S.unit); }
     const parts = [];
     for (const p of S.pieces) {
       if (p.role === "hidden" || (p.aside && !S.noAsideExport) || (p.role === "body" && p !== body)) continue;
@@ -3424,10 +3422,7 @@
         const ck = inpaint ? wtKey(p, body) : null;
         if (ck && p.wtCache && p.wtCache.key === ck) wt = p.wtCache.wt;
         else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : 6, surf, inpaint }); if (ck) p.wtCache = { key: ck, wt }; }
-        // (loose cloth that hangs free goes onto the swing bones: the skirt's chains below the hips, the sleeve bones on the arms;
-        // cloth on the skin keeps the body's weights; flag noSwingWeights, break swingweights)
-        if (swRig && inpaint && !S.noSwingWeights) { const sw = RigCore.swingWeights(G, wt, swRig, surf, S.unit, null, geo.index ? geo.index.array : null); if (sw.swung) { wt = sw; how = "copied, filled, swing"; } }
-        if (how !== "copied, filled, swing") how = rigid ? "one bone" : inpaint ? "copied, filled" : "copied";
+        how = rigid ? "one bone" : inpaint ? "copied, filled" : "copied";
         // (a fitted soft piece: a belt or strap is worn on the trunk, so what it read off the thighs and upper arms goes to the
         // bone above them (Tobb's belt pulled 71% out of shape down his thighs in a crouch, 4 Dec; flag noFitFold, break fitfold))
         if (p.fit && !rigid) {
@@ -3445,7 +3440,7 @@
       const m = new THREE.SkinnedMesh(geo, mat); m.name = p.name; g.add(m); m.bind(skeleton, new THREE.Matrix4());
       parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: wt.idx, w: wt.w, k: K });
     }
-    const out = { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), swing: swRig };
+    const out = { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)) };
     // (the export names the poses each piece rules out by the knee-fold rule, in its extras: ruledOutPoses)
     if (exact && !S.noRuleOut) { const roles = boneRoles(sk); if (roles.ok) { const kr = kneeRules(out, roles.map);
       for (const q of parts) { if (q.p === body) continue; const so = kr.standoff(q), outP = {}; for (const nm of ["a", "t", "armsup", "crouch", "stride"]) { const ro = RigCore.ruledOut(nm, so, S.unit); if (ro) outP[nm] = ro.why; }
@@ -3515,10 +3510,7 @@
     if (!roles.ok) { setPoseStatus("I can't tell which bone is which in this skeleton. Press Show me the joints and click them once."); return null; }
     const res = RigCore.applyPose(name, rg.bones, roles.map, toesOf(rg, roles.map));
     if (res.lift && res.up) rg.group.position.addScaledVector(res.up, res.lift);
-    rg.group.updateMatrixWorld(true);
-    // (the swing bones settle in the pose: hung, sprung back and pushed off the legs and hips; flag noSwingSettle, break noswing)
-    if (rg.swing && !S.noSwingSettle) { RigCore.swingSettle(rg.bones, rg.swing, S.unit); rg.group.updateMatrixWorld(true); }
-    rg.skeleton.update();
+    rg.group.updateMatrixWorld(true); rg.skeleton.update();
     const Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements);
     const bodyPart = rg.parts.find(q => q.p === rg.body), BP = RigCore.skin(bodyPart.rest, bodyPart.idx, bodyPart.w, Ms, bodyPart.k), surf = RigCore.surface(BP, rg.bodyT);
     const counts = [], dots = [], kr = kneeRules(rg, roles.map);
