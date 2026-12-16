@@ -61,11 +61,12 @@ Then the fixes, all by hand and all undoable:
 Export gives you `dressed.glb`, or one file per piece, with every piece's points kept in the order they came in.
 
 **Rigged export and pose check:** load a body with a skeleton and the export carries its bones, with weights copied
-onto every garment (smoothed where bones meet) and each solid piece on the one bone it sits on, so a posing tool opens
+onto every garment where it lies on the skin and filled in smoothly where it hangs away (so a wide sleeve follows its
+own arm), smoothed where bones meet, and each solid piece on the one bone it sits on, so a posing tool opens
 it ready to move. Fitted belts, straps, boots and pelts follow the body's bones under them (a belt or strap only the
 trunk's, so it bends at the waist and not down the thighs); a knife or buckle stays on one bone. The **pose check**
 shows the dressed figure in an A pose, T pose, arms up, a crouch or a stride, with any cloth or fitted piece pushed into
-the body marked in red. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
+the body marked in red; a garment hanging free behind the knee rules out the crouch, and says why. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
 3ds Max skeletons by their bone names; for any other, click its twelve joints once. Clips made facing +X (as in Unreal with X forward) play one to one with **Export facing +X** on (Display card); off, the file keeps the standard glTF facing.
 
 **The game skeleton and New body:** a body on MakeHuman's points (a MakeHuman or MPFB body) gets a full game skeleton
@@ -135,6 +136,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Fit onto the body and Fit all accessories (the smooth seat on the page, refit from as drawn, one Ctrl+Z, kept in saves, Out of the body guarded) | `node test/fit_page_checks.js` | 7 pass; 8 breaks each fail |
 | Pin notes, and that every control still works | `node test/pin_checks.js` | 17 pass; 7 breaks each fail |
 | Bones, weights and pose check | `node test/rig_checks.js` | 35 pass; 19 breaks each fail |
+| A long robe in poses (a generated elder in Clothe's long robe: the sleeves follow their own arms in T, arms up and the stride; below the hips the weights stay copied; the filled weights kept, not worked out at every pose; the knee rule rules out the crouch and the export names it) | `node test/robe_pose_page_checks.js` | 5 pass; 4 breaks each fail |
 | New body and the game skeleton (finger knuckles where measured hands have them, finger joints inside the fingers, the skin matched to them, old files fixed by `tools/fix_knuckles.js`) | `node test/body_checks.js` | 24 pass; 13 breaks each fail |
 | Twist and helper bone rules | `python3 -I test/skeleton_rules_check.py` | 4 pass; 3 breaks each fail |
 

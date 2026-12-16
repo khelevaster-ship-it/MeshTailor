@@ -183,6 +183,11 @@
       for (let i = 0; i < n; i++) { idx[i * 4] = bone; w[i * 4] = 1; }
       return { idx, w, bone };
     }
+    // (loose cloth, opts.inpaint: the weights are copied only where the cloth lies on the skin, facing the same way and within reach;
+    // the rest is filled smoothly from them over the cloth (Abdrashitov et al. 2023, "Robust skin weights transfer via weight
+    // inpainting"): a bell sleeve's underside, nearest the trunk, takes the arm's weights from the sleeve round it, and a skirt between
+    // the legs a smooth blend of both, so neither tears in a pose)
+    if (opts.inpaint && GT && GT.length) inpaintWeights(S, body, G, GT, maps, opts.inpaint === true ? {} : opts.inpaint);
     // points at the same spot (seams in the picture) are smoothed as one, so a seam can never open
     const rounds = opts.smooth === undefined ? 6 : opts.smooth;
     if (rounds > 0 && GT && GT.length) {
@@ -247,6 +252,44 @@
     return { idx, w, k: 4 };
   }
 
+  // inpaintWeights: maps (a Map bone -> weight a point, copied from the nearest skin) kept only where the point is within reach of the
+  // skin (o.reach, 0.03 of the body's size) and faces the way the skin does (o.angle, 35 degrees); every other point solved for, all
+  // bones at once, so that each is the mean of its neighbours over the cloth (seams welded; conjugate gradients). In place
+  function inpaintWeights(S, body, G, GT, maps, o) {
+    const n = G.length / 3, reach = (o.reach || 0.03) * S.size, cosA = Math.cos((o.angle || 35) * Math.PI / 180), P = body.P, BT = body.T;
+    const tol = S.size * 1e-6 + 1e-9, weld = new Int32Array(n), first = new Map();
+    for (let i = 0; i < n; i++) { const k = Math.round(G[i * 3] / tol) + "," + Math.round(G[i * 3 + 1] / tol) + "," + Math.round(G[i * 3 + 2] / tol); if (!first.has(k)) first.set(k, i); weld[i] = first.get(k); }
+    const nb = new Map(), link = (a, b) => { if (a === b) return; let s = nb.get(a); if (!s) nb.set(a, s = new Set()); s.add(b); }, N = new Float64Array(n * 3);
+    for (let t = 0; t < GT.length; t += 3) { const a = GT[t], b = GT[t + 1], c = GT[t + 2], wa = weld[a], wb = weld[b], wc = weld[c]; link(wa, wb); link(wb, wa); link(wb, wc); link(wc, wb); link(wa, wc); link(wc, wa);
+      const ux = G[b * 3] - G[a * 3], uy = G[b * 3 + 1] - G[a * 3 + 1], uz = G[b * 3 + 2] - G[a * 3 + 2], vx = G[c * 3] - G[a * 3], vy = G[c * 3 + 1] - G[a * 3 + 1], vz = G[c * 3 + 2] - G[a * 3 + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; for (const w of [wa, wb, wc]) { N[w * 3] += nx; N[w * 3 + 1] += ny; N[w * 3 + 2] += nz; } }
+    // the cloth's outside: the side most of its points stand off the skin to (its triangles may be wound either way)
+    const reps = []; for (let i = 0; i < n; i++) if (weld[i] === i) reps.push(i);
+    const hs = new Map(); let side = 0; for (const i of reps) { const h = nearest(S, G[i * 3], G[i * 3 + 1], G[i * 3 + 2]); hs.set(i, h); if (h) side += Math.sign(N[i * 3] * (G[i * 3] - h.q[0]) + N[i * 3 + 1] * (G[i * 3 + 1] - h.q[1]) + N[i * 3 + 2] * (G[i * 3 + 2] - h.q[2])); }
+    const flip = side >= 0 ? 1 : -1, known = new Uint8Array(n); let nk = 0;
+    for (const i of reps) { const h = hs.get(i); if (!h) continue; if (Math.sqrt(h.d2) > reach && !(o.keep && o.keep(i, G))) continue; const sn = triNormal(P, BT, h.t), l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1;
+      if (flip * S.facing * (N[i * 3] * sn[0] + N[i * 3 + 1] * sn[1] + N[i * 3 + 2] * sn[2]) / l > cosA || (o.keep && o.keep(i, G))) { known[i] = 1; nk++; } }
+    if (!nk || nk === reps.length) return { known: nk, free: reps.length - nk };
+    // the bones that matter (over 1% somewhere on the known points)
+    const top = new Map(); for (const i of reps) if (known[i]) for (const [b, x] of maps[i]) top.set(b, Math.max(top.get(b) || 0, x));
+    const B = [...top].filter(e => e[1] > 0.01).map(e => e[0]), nbB = B.length, col = new Map(B.map((b, k) => [b, k]));
+    const free = reps.filter(i => !known[i]), m = free.length, ui = new Int32Array(n).fill(-1); free.forEach((i, r) => { ui[i] = r; });
+    const Wk = new Map(); for (const i of reps) if (known[i]) { const a = new Float64Array(nbB); let s = 0; for (const [b, x] of maps[i]) { const k = col.get(b); if (k !== undefined) { a[k] = x; s += x; } } if (s > 0) for (let k = 0; k < nbB; k++) a[k] /= s; Wk.set(i, a); }
+    const nbl = free.map(i => [...(nb.get(i) || [])]), X = new Float64Array(m * nbB), Bv = new Float64Array(m * nbB);
+    free.forEach((i, r) => { for (const [b, x] of maps[i]) { const k = col.get(b); if (k !== undefined) X[r * nbB + k] = x; } for (const j of nbl[r]) { const a = Wk.get(j); if (a) for (let k = 0; k < nbB; k++) Bv[r * nbB + k] += a[k]; } });
+    const Ax = (x, out) => { for (let r = 0; r < m; r++) { const L = nbl[r], o2 = r * nbB, dg = L.length || 1; for (let k = 0; k < nbB; k++) out[o2 + k] = dg * x[o2 + k]; for (const j of L) { const q = ui[j]; if (q < 0) continue; const p = q * nbB; for (let k = 0; k < nbB; k++) out[o2 + k] -= x[p + k]; } } };
+    const R = new Float64Array(m * nbB), Pd = new Float64Array(m * nbB), AP = new Float64Array(m * nbB), rr = new Float64Array(nbB), pap = new Float64Array(nbB), rn = new Float64Array(nbB);
+    Ax(X, AP); for (let t = 0; t < R.length; t++) { R[t] = Bv[t] - AP[t]; Pd[t] = R[t]; rr[t % nbB] += R[t] * R[t]; }
+    for (let it = 0; it < (o.iters || 2000); it++) {
+      Ax(Pd, AP); pap.fill(0); for (let t = 0; t < Pd.length; t++) pap[t % nbB] += Pd[t] * AP[t];
+      for (let t = 0; t < X.length; t++) { const k = t % nbB, al = pap[k] > 0 ? rr[k] / pap[k] : 0; X[t] += al * Pd[t]; R[t] -= al * AP[t]; }
+      rn.fill(0); for (let t = 0; t < R.length; t++) rn[t % nbB] += R[t] * R[t]; let mx = 0; for (let k = 0; k < nbB; k++) mx = Math.max(mx, rn[k]);
+      for (let t = 0; t < Pd.length; t++) { const k = t % nbB; Pd[t] = R[t] + (rr[k] > 0 ? rn[k] / rr[k] : 0) * Pd[t]; } rr.set(rn); if (mx < 1e-12) break; }
+    free.forEach((i, r) => { const mp = new Map(); for (let k = 0; k < nbB; k++) { const v = X[r * nbB + k]; if (v > 1e-4) mp.set(B[k], v); } maps[i] = mp; });
+    for (let i = 0; i < n; i++) if (weld[i] !== i) maps[i] = maps[weld[i]];
+    for (const [i, a] of Wk) { const mp = new Map(); for (let k = 0; k < nbB; k++) if (a[k] > 0) mp.set(B[k], a[k]); maps[i] = mp; }
+    return { known: nk, free: m };
+  }
   /* ---------- poses ---------- */
   // each limb part's direction as [out to its own side, up the body, forward]; L and R may differ (a stride)
   const POSES = {
@@ -259,6 +302,20 @@
       L: { upperarm: [0.18, -1, -0.38], forearm: [0.14, -1, -0.1], thigh: [0.04, -1, 0.5], shin: [0.04, -1, 0.08] },
       R: { upperarm: [0.18, -1, 0.42], forearm: [0.12, -0.75, 0.75], thigh: [0.04, -1, -0.32], shin: [0.04, -1, -0.62] } },
   };
+  // how far a pose folds each knee (degrees between the thigh's and the shin's directions in the pose; a part the pose leaves
+  // alone counts as straight): { L, R }
+  function kneeFold(name) { const p = POSES[name] || {}, out = {};
+    for (const s of SIDES) { const sp = Object.assign({}, p.all || {}, p[s] || {}), a = sp.thigh || [0, -1, 0], b = sp.shin || a, la = Math.hypot(...a), lb = Math.hypot(...b);
+      out[s] = Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb)))) * 180 / Math.PI; }
+    return out; }
+  // the knee-fold rule (Joel 5 Dec, for every garment): cloth hanging free behind a knee (standing off the skin there by more
+  // than 2 cm) rules out a pose that folds that knee past 60 degrees; skinning carries that cloth into the thigh or the calf and
+  // no weights avoid it. standoff: { L, R } in metres (null: no cloth there). Returns null or { why, knee, fold }
+  const KNEE_FOLD_MAX = 60, KNEE_STANDOFF = 0.02;
+  function ruledOut(name, standoff, unit) { const f = kneeFold(name);
+    for (const s of SIDES) if (f[s] > KNEE_FOLD_MAX && standoff && standoff[s] !== null && standoff[s] > KNEE_STANDOFF * (unit || 1))
+      return { why: "cloth hangs free behind the " + (s === "L" ? "left" : "right") + " knee and this pose folds it " + Math.round(f[s]) + " degrees (over " + KNEE_FOLD_MAX + ")", knee: s, fold: f[s] };
+    return null; }
   const AIM = [["upperarm", "forearm"], ["forearm", "hand"], ["thigh", "shin"], ["shin", "foot"]];
 
   // the body's own frame from its bones: up (hips to chest), side (right shoulder to left shoulder, across the body),
@@ -304,6 +361,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
