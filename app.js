@@ -1777,6 +1777,12 @@
     const body = one(R.body), cut = one(R.cut), extras = all.filter(R.extras).map(m => pos(m.mesh));
     return { body: { P: pos(body), T: new Uint32Array(body.geometry.index.array) }, cutMesh: cut, cut: pos(cut), extras, over: all.filter(R.over).map(m => pos(m.mesh)), pushOut: R.pushOut || 0 };
   }
+  // How close for a garment from Clothe (16 Dec 2026, Joel: "fitting clothes tighter all around ... the baseline we have atm is
+  // pretty loose"): the tightest setting, of 0/25/50/75/100 measured on a man, a woman and a child, at which 95% of the cloth
+  // stays under about 5% stretch. Room over the body then: tunic chest 9-14 cm, hip 10 cm (was 14-17 and 13-16); toga waist and
+  // hip 16 cm (was 21); dress hip 7-8 cm (was 9); robe chest 8-11, waist 14, hip 10-11 cm (was 17, 41-44, 23-37). The slider
+  // still moves it either way (flag noClotheFit: made as loose as the reference; break fitdefault)
+  const CLOTHE_FIT = { tunic: 50, toga: 25, dress: 25, long_robe: 75 };
   async function clothe(kind) {
     const body = S.pieces.find(q => q.role === "body"); if (!body) { toast("Open a body first, or start from a new body.", 3000); return null; }
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
@@ -1799,6 +1805,7 @@
     const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], name + ".glb")], { inPlace: true, quiet: true }); hideLoading();
     const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) { toast("The " + name.toLowerCase() + " could not be added.", 4000); return null; }
     p.role = "solid"; p.aside = false; p.opts.gType = kind === "toga" ? "one" : "two";
+    if (p.opts.gFit === undefined && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[kind] || 0;
     if (!S.noClotheRef) p.refCut = { cut: ref.cut, from: ref.body, extras: ref.extras, over: ref.over };   // (flag noClotheRef: the cut read as it lies on this body)
     select(p);
     const r = await newGarment(p);
@@ -1814,7 +1821,7 @@
     let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && FitCore.garmentByName(q.name) && !FitCore.garmentByName(q.name).missing);
     if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); m.name = "Robe";
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], "Robe.glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
-    p.opts.pattern = key; p.opts.gType = "two"; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
+    p.opts.pattern = key; p.opts.gType = "two"; if (!p.opts.gFit && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
     return newGarment(p);
   }
   $("clothe").addEventListener("click", () => clothe());
