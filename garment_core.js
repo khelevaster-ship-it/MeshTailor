@@ -772,11 +772,11 @@
   // How close on a sleeve (16 Dec 2026, Joel: "did the sleeves not get fitted tighter to match?"): the body came in but the
   // long robe's sleeves kept the pattern's full width (about 60 cm round at the armhole and the cuff on a man). Toward fitted,
   // the armhole's depth comes up toward the upper arm's girth + 25% (never above the body's armpit + 3% of the height, so the
-  // arm still passes) and the cuff toward the hand's girth + 15% (the hand still passes); never wider than the pattern's.
+  // arm still passes) and the cuff toward the hand's girth + 40% (the hand still passes: at +15% a child's fingers came through the cuff on the page); never wider than the pattern's.
   function fitSleeve(m, L, P, fit, arms) {
     if (!(fit > 0) || !m.sleeve || BRK === "fitsleeve") return m; const G = armGirths(L, P, arms); if (!G || !G.upper || !G.hand) return m;
     const f = Math.min(1, fit), tip = m.top[m.top.length - 1], d0 = tip[1] - m.armholeY, w0 = m.sleeve.width;
-    const dT = Math.max(1.25 * G.upper / 2, tip[1] - L.armpit + 0.03 * L.H), wT = 1.15 * G.hand / 2;
+    const dT = Math.max(1.25 * G.upper / 2, tip[1] - L.armpit + 0.03 * L.H), wT = 1.4 * G.hand / 2;
     const d = d0 + (Math.min(dT, d0) - d0) * f, w = w0 + (Math.min(wT, w0) - w0) * f, ay = tip[1] - d;
     const sides = m.sides.map(q => Math.abs(q[0] - m.armholeY) < 1e-9 ? [ay, q[1]] : q).filter((q, k, a) => k === 0 || q[0] < a[0][0] - 1e-6);
     return Object.assign({}, m, { armholeY: ay, sides, sleeve: Object.assign({}, m.sleeve, { width: w }), sleeveFit: { upper: G.upper, hand: G.hand, depth: [d0, d], cuff: [w0, w] } });
