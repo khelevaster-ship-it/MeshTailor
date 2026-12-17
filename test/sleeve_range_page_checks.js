@@ -3,6 +3,7 @@
 //   wristcuff (the sleeve keeps the pattern's length: the cuff past the wrist, the hand inside the sleeve)
 //   noinpaint (the sleeve's weights copied from the nearest skin everywhere: its underside on the trunk)
 //   underclothes (the export keeps no UnderClothes part)   restonly (the covered skin read at rest only: in a pose it shows)
+//   wideband (the band of skin left drawn round an opening, so its cut edge can't be seen into, kept where the cloth lies tight)
 //   nospeck (no filling of small bare specks walled in by covered skin: each grows a hole of drawn skin under the cloth)
 //   cloth4 (the cloth keeps four weights a point, the skin under it eight: the sleeve loses the twist and shoulder helper bones)
 // Joel 16 Dec 2026: "those sleeves are so far off ... thumb is through cloth, arm looks broken at some angles". The sleeve plan
@@ -17,6 +18,7 @@ const BREAKS = {
   wristcuff: ["garment_core.js", 'if (!m.sleeve || BRK === "wristcuff") return m;', "return m;"],
   noinpaint: ["app.js", "!S.noInpaint ? { keep: belowHips } : null", "false ? { keep: belowHips } : null"],
   underclothes: ["app.js", "const BRK_UNDER = false;", "const BRK_UNDER = true;"],
+  wideband: ["rig_core.js", "const tight = (o.tight === undefined ? 0.01 : o.tight) * u;", "const tight = -1;"],
   nospeck: ["rig_core.js", "const speck = o.speck === undefined ? 40 : o.speck;", "const speck = 0;"],
   restonly: ["app.js", 'const poses = ["rest"].concat(UNDER_POSES.filter(n => !ro.has(n)));', 'const poses = ["rest"];'],
   cloth4: ["app.js", "!S.noCloth8 && (body.rig.k || 4) === 8 ? 8 : 4", "false ? 8 : 4"],
@@ -66,11 +68,17 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       const yb = new THREE.Box3().setFromBufferAttribute(eb.mesh.geometry.attributes.position), H = yb.max.y - yb.min.y; let head = 0; const PA = eb.mesh.geometry.attributes.position.array; for (const v of hv) if (PA[v * 3 + 1] > yb.min.y + 0.87 * H) head++;
       const mix = (a, b) => { const o = {}; for (const k in a) o[k] = a[k].map((x, i) => (x + b[k][i]) / 2); return o; };
       RigCore.POSES.__mid1 = { label: "mid", all: mix(RigCore.POSES.reach.all, RigCore.POSES.armsup.all) }; RigCore.POSES.__mid2 = { label: "mid", all: mix(RigCore.POSES.t.all, RigCore.POSES.elbow130.all) }; RigCore.POSES.__mid3 = { label: "mid", all: mix(RigCore.POSES.across.all, RigCore.POSES.armsdown.all) };
-      out.underMid = {}; for (const nm of ["__mid1", "__mid2", "__mid3"]) { const v = A.showPose(nm), rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements), bp = rg.parts.find(x => x.p === rg.body), q = rg.parts.find(x => x.p === g);
+      out.underMid = {}; for (const nm of ["__mid1", "__mid2", "__mid3", "__armsup", "__reach", "__across"]) { const v = A.showPose(/^__mid/.test(nm) ? nm : nm.slice(2)), rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements), bp = rg.parts.find(x => x.p === rg.body), q = rg.parts.find(x => x.p === g);
         // (the probe's body triangles are in the fitting's order: the hidden ones found by their corners)
         const c = RigCore.covered(RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), rg.bodyT, [{ X: RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), T: q.T }], S.unit, { erode: 0, through: true }), BT = rg.bodyT, key = (a, b, d) => [a, b, d].sort((x, y) => x - y).join(",");
         const hk = new Set(); for (let k = 0; k < hidT.length; k += 3) hk.add(key(hidT[k], hidT[k + 1], hidT[k + 2])); let n = 0, bare = 0; for (let t = 0; t < c.length; t++) if (hk.has(key(BT[t * 3], BT[t * 3 + 1], BT[t * 3 + 2]))) { n++; if (!c[t]) bare++; }
         out.underMid[nm.slice(2)] = { hidden: n, bare }; A.closePose(); }
+      // arms up: skin left drawn though the cloth lies within 1 cm on it (the band round the neck opening reached out along the
+      // shoulders, and that skin came through the cloth; Joel 17 Dec "still poking through")
+      { const v = A.showPose("armsup"), rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements), bp = rg.parts.find(x => x.p === rg.body), q = rg.parts.find(x => x.p === g), BT = rg.bodyT;
+        const gap = new Float32Array(bp.rest.length / 3), c = RigCore.covered(RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), BT, [{ X: RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), T: q.T }], S.unit, { erode: 0, through: true, gapOut: gap });
+        const key = (a, b, d) => [a, b, d].sort((x, y) => x - y).join(","), hk = new Set(); for (let k = 0; k < hidT.length; k += 3) hk.add(key(hidT[k], hidT[k + 1], hidT[k + 2]));
+        let tight = 0; for (let t = 0; t < c.length; t++) if (c[t] && !hk.has(key(BT[t * 3], BT[t * 3 + 1], BT[t * 3 + 2])) && [0, 1, 2].every(k => gap[BT[t * 3 + k]] <= 0.01 * S.unit)) tight++; out.underTightUp = tight; A.closePose(); }
       delete RigCore.POSES.__mid1; delete RigCore.POSES.__mid2; delete RigCore.POSES.__mid3; out.underHand = onHand; out.underHead = head; }
     return out; }, POSES);
   if (SHOTS) { fs.mkdirSync(SHOTS, { recursive: true }); await pg.evaluate(() => { const h = document.getElementById("helpHead"); if (h && h.getAttribute("aria-expanded") === "true") h.click(); });
@@ -87,7 +95,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   const um = r.underMid || {}, umv = Object.values(um);
   check("under the clothes: the export carries the skin the robe covers in every checked pose as its own part (UnderClothes: half or more of the skin it covers at rest), never the hands or the head (break underclothes)", !!r.under && r.under.triangles >= 0.5 * r.under.coveredAtRest && r.underHand === 0 && r.underHead === 0, r.under ? r.under.triangles + " of " + r.under.coveredAtRest + " covered at rest (" + r.under.of + " in all), poses " + r.under.poses.join(" ") + ", on the hands " + r.underHand + ", on the head " + r.underHead : "none");
   check("under the clothes: no holes: four fifths or more of the skin the robe covers at rest is hidden (a ray slipping between the cloth's triangles left bare specks, each grown into a hole of drawn skin that showed through at the raised shoulder; break nospeck)", !!r.under && r.under.triangles >= 0.8 * r.under.coveredAtRest, r.under ? r.under.triangles + " of " + r.under.coveredAtRest : "none");
-  check("under the clothes: in poses between the checked ones the hidden skin stays under the cloth (1% or less left bare; break restonly)", umv.length === 3 && umv.every(v => v.bare <= 0.01 * v.hidden), JSON.stringify(um));
+  check("under the clothes: with the arms up 2% or less of the hidden skin's count is left drawn where the cloth lies within 1 cm on it (the band round the neck opening reached along the shoulders and came through the cloth; Joel 17 Dec; what is left is skin bare in another pose, the cloth sliding over it; break wideband)", !!r.under && r.underTightUp <= 0.02 * r.under.triangles, r.underTightUp + " (hidden " + (r.under ? r.under.triangles : 0) + ")");
+  check("under the clothes: in the checked arm poses (arms up, reach, across) no hidden skin is left bare, and between the checked poses 0.2% or less (break restonly)", umv.length === 6 && ["armsup", "reach", "across"].every(k => um[k].bare === 0) && umv.every(v => v.bare <= 0.002 * v.hidden), JSON.stringify(um));
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   console.log("weights: " + r.how + "; sleeve points " + r.sleevePts + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");
   await browser.close(); process.exit(fails ? 1 : 0);
