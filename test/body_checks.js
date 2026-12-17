@@ -51,6 +51,10 @@ const BREAKS = {
   // the bones go out with the game skeleton's 0.01 scale (Blender shows the body 100 times too big at rest)
   bonescale: ["app.js", "if (!S.keepBoneScale) for (const m of W)", "if (false) for (const m of W)"],
   eight: ["app.js", "if (exact && K > 4 && !S.noEightWeights) {", "if (false) {"],
+  // no swing bones are added (a robe's skirt and sleeves have nothing to hang on but the legs and arms)
+  swingslots: ["body_core.js", "if (pin.noSwing || out.some(b => /^sw_/.test(b.name)))", "if (true || out.some(b => /^sw_/.test(b.name)))"],
+  // the skirt's chains hang straight down from the hips (not out round the legs: the side chains run inside the legs)
+  swingwide: ["body_core.js", "const r = Math.max(widest(d, -dr), k ? 0 : 0);", "const r = widest(d, 0);"],
   // New body leaves the old body in place as a second body
   nbreplace: ["app.js", '      for (const p of S.pieces) if (p.role === "body") p.role = "hidden";\n', ""],
 };
@@ -83,7 +87,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("mhpoints: a body on MakeHuman's points is known, and one with 13,380 points but other triangles is not", BC.onMakeHumanPoints(13380, nb.T) && !BC.onMakeHumanPoints(13380, shuffled) && !BC.onMakeHumanPoints(13379, nb.T));
   // the skeleton fitted to its own body gives itself back; to a body stretched by a known amount, the joints move with it
   const K = BC.loadSkeleton(), heads = K.bones.map(b => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)));
-  { const f = BC.fitSkeleton(K.P); let worst = 0; f.bones.forEach((b, i) => { if (/^(index|middle|ring|pinky|thumb)_0[123]_|_metacarpal_|^(upperarm|upperarm_twist_01|clavicle)_[lr]$/.test(b.name)) return; worst = Math.max(worst, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)).distanceTo(heads[i])); });
+  { const f = BC.fitSkeleton(K.P); let worst = 0; f.bones.forEach((b, i) => { if (/^(index|middle|ring|pinky|thumb)_0[123]_|_metacarpal_|^(upperarm|upperarm_twist_01|clavicle)_[lr]$|^sw_/.test(b.name) || !heads[i]) return; worst = Math.max(worst, new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(b.world)).distanceTo(heads[i])); });
     check("skelfit: on the body it was made on, the skeleton comes back where it was (within 0.5 mm; the fingers', thumbs' and shoulders' joints are moved on purpose, see knuckles, fingerdepth, thumbs and shoulderfwd, and the palm bones are new)", worst < 5e-4, (worst * 1000).toFixed(3) + " mm"); }
   { // legs 20% longer below the hips, arms 15% longer out from the shoulders, the whole turned 90 degrees and moved
     const hipY = heads[K.bones.findIndex(b => b.name === "pelvis")].y, shX = Math.abs(heads[K.bones.findIndex(b => b.name === "upperarm_l")].x);
@@ -215,7 +219,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         if (s === "l") seen.push(label.split(" ").pop() + " " + c.worst.toFixed(2) + "x, " + (c.um * 1000).toFixed(0) + "/" + (c.km * 1000).toFixed(0) + " mm"); } }
     check("palmweights: in that cup no palm skin edge stretches past 1.6 times, and the palm under the little finger's knuckle moves at least half as far as the knuckle", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
   { const f = BC.fitSkeleton(K.P), n0 = f.bones.length, again = BC.addPalmBones(f.bones, K.P, f.idx, f.w, f.k, K.tri), old = K.bones.every((b, i) => f.bones[i].name === b.name);
-    check("palm: the skeleton's first 121 bones keep their numbers (the four palm bones come last), and a second run adds nothing", old && n0 === K.bones.length + 4 && !again.added.length && again.bones.length === n0, n0 + " bones"); }
+    check("palm: the skeleton's first 121 bones keep their numbers (the four palm bones come next, then the 30 swing slots), and a second run adds nothing", old && n0 === K.bones.length + 4 + f.bones.filter(b => b.kind === "swing").length && !again.added.length && again.bones.length === n0, n0 + " bones"); }
   /* ---------- the shoulders (BodyCore.fixShoulders), in fitSkeleton ---------- */
   // each shoulder joint at the front-back centre of the shoulder's round cap (a sphere fitted here, by the check's own
   // code, to the skin within 75 mm of it, scaled to the body), moved forward 0 to 30 mm; each collarbone's start at least
@@ -238,6 +242,31 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         if (s === "l") seen.push(label.split(" ").pop() + " +" + (fw * 1000).toFixed(1) + " mm, collar " + (depth * 1000).toFixed(0) + " in"); }
       const again = BC.fixShoulders(f.bones, P); if (again.moved.length) bad.push(label + " a second run moves " + JSON.stringify(again.moved)); }
     check("shoulderfwd/clavback: on all five bodies each shoulder joint sits at the front-back centre of the shoulder's cap (within 1 mm; moved forward only, under 30 mm), each collarbone starts at least 8 mm inside the front skin, and a second run moves nothing", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // swing bones (cloth plan stage 6, 16 Dec 2026): 30 slots after the palm bones (125 to 154) on a man, a woman, a child and an
+  // elder; the body's own skin never on them; 8 skirt chains of 3 under pelvis round the hips, each joint outside the body's
+  // skin at its height (the chain's end within 2 cm of the ankles' height), 3 sleeve bones a side under the upper arm and forearm
+  { const bad = [], seen = [];
+    for (const [label, v] of [["a man", { gender: 1, age: 0.5 }], ["a woman", { gender: 0, age: 0.5, weight: 0.3 }], ["a child", BC.randomValues("child", 7)], ["an elder", BC.randomValues("elder", 3)]]) {
+      const P = BC.makeBody(v).P, f = BC.fitSkeleton(P), sw = f.bones.map((b, i) => [b, i]).filter(([b]) => b.kind === "swing");
+      if (sw.length !== 30 || sw[0][1] !== 125 || sw[29][1] !== 154) { bad.push(label + ": " + sw.length + " swing bones from " + (sw[0] || [0, -1])[1]); continue; }
+      let on = 0; for (let i = 0; i < f.w.length; i++) if (f.w[i] > 0 && f.idx[i] >= 125) on++; if (on) bad.push(label + ": " + on + " skin weights on swing bones");
+      const L = pos(f.bones, "thigh_l").sub(pos(f.bones, "thigh_r")).normalize(), U0 = pos(f.bones, "neck_01").sub(pos(f.bones, "pelvis")), U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize();
+      const hc = pos(f.bones, "thigh_l").add(pos(f.bones, "thigh_r")).multiplyScalar(0.5), ank = 0.5 * (pos(f.bones, "foot_l").dot(U) + pos(f.bones, "foot_r").dot(U));
+      const chains = new Map(); for (const [b, i] of sw) { if (!b.swing) { bad.push(label + ": " + b.name + " without its chain"); continue; } if (!chains.has(b.swing.chain)) chains.set(b.swing.chain, []); chains.get(b.swing.chain).push(i); }
+      const skirts = [...chains].filter(([c]) => /^skirt_/.test(c)); if (skirts.length !== 8 || skirts.some(([, ids]) => ids.length !== 3)) bad.push(label + ": skirt chains " + skirts.map(([c, ids]) => c + ":" + ids.length).join(","));
+      let inside = 0, endOff = 0;
+      for (const [, ids] of skirts) { if (f.bones[ids[0]].name && f.bones[f.bones[ids[0]].parent].name !== "pelvis") bad.push(label + ": " + f.bones[ids[0]].name + " not under pelvis");
+        const js = ids.map(i => pos(f.bones, f.bones[i].name)), e = f.bones[ids[2]].world, X = new THREE.Vector3(e[0], e[1], e[2]).normalize(); js.push(js[2].clone().addScaledVector(X, f.bones[ids[2]].swing.len * U0.length()));
+        endOff = Math.max(endOff, Math.abs(js[3].dot(U) - ank));
+        for (const j of js.slice(1)) { const d = j.clone().sub(hc), dir = d.clone().addScaledVector(U, -d.dot(U)), r = dir.length(); dir.normalize(); let wide = 0;
+          for (let i = 0; i < P.length / 3; i++) { const q = new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]).sub(hc); if (Math.abs(q.dot(U) - d.dot(U)) > 0.01) continue; const h = q.clone().addScaledVector(U, -q.dot(U)); if (h.length() && h.clone().normalize().dot(dir) > 0.995) wide = Math.max(wide, h.dot(dir)); }
+          if (r < wide - 0.005) inside++; } }
+      if (inside) bad.push(label + ": " + inside + " skirt joints inside the body's skin"); if (endOff > 0.02) bad.push(label + ": a skirt chain ends " + (endOff * 100).toFixed(1) + " cm from the ankles' height");
+      for (const s of ["l", "r"]) { const up = f.bones.find(b => b.name === "sw_sleeve_up_01_" + s), lo = ["sw_sleeve_lo_01_" + s, "sw_sleeve_lo_02_" + s].map(n => f.bones.find(b => b.name === n));
+        if (!up || f.bones[up.parent].name !== "upperarm_" + s || lo.some(b => !b) || f.bones[lo[0].parent].name !== "lowerarm_" + s) bad.push(label + ": sleeve bones " + s + " missing or misplaced"); }
+      seen.push(label.split(" ").pop() + " " + chains.size + " chains"); }
+    check("swingslots/swingwide: swing bones on a man, a woman, a child and an elder: 30, numbered 125 to 154, none on the body's skin; 8 skirt chains of 3 under pelvis, every joint outside the skin, each ending at the ankles' height (within 2 cm); 3 sleeve bones a side",
+      !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join(", ")); }
   // every generated child (40 from New body's own random child, girls and boys) gets the shoulder fix: none is left with its
   // joint more than 1 mm (scaled) behind the cap's centre. At the old 20 mm limit 9 of these 40 (all girls) were skipped.
   { const skipped = []; let most = 0;
@@ -286,7 +315,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   await pg.selectOption("#nbKind", "woman"); await pg.click("#nbRandom");
   await pg.waitForFunction(() => window.__clothpin.pieces.some(p => p.role === "body"), null, { timeout: 120000 }); await pg.waitForTimeout(300);
   const s1 = await pg.evaluate(() => { const A = window.__clothpinApi, b = A.rigBody(); return { bodies: window.__clothpin.pieces.filter(p => p.role === "body").length, auto: !!(b && b.rig.auto), bones: b ? b.rig.skel.bones.length : 0, k: b ? b.rig.k : 0, status: document.getElementById("poseStatus").textContent, kept: window.__clothpin.files.some(f => /^new_body_/.test(f.name)) }; });
-  check("autoskel: New body makes a body with the game skeleton in it (125 bones with the palm's four, eight weights a point) and the card says so", s1.bodies === 1 && s1.auto && s1.bones === 125 && s1.k === 8 && /game skeleton/.test(s1.status), JSON.stringify(s1));
+  check("autoskel: New body makes a body with the game skeleton in it (155 bones with the palm's four and the 30 swing bones, eight weights a point) and the card says so", s1.bodies === 1 && s1.auto && s1.bones === 155 && s1.k === 8 && /game skeleton/.test(s1.status), JSON.stringify(s1));
   check("New body: the body is kept with the work like any loaded file", s1.kept);
   // a second New body replaces the first
   await pg.selectOption("#nbKind", "child"); await pg.click("#nbRandom"); await pg.waitForTimeout(300);
@@ -314,7 +343,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     for (let i = 0; i < a.count; i++) for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(Math.hypot(I[i * 16 + c * 4], I[i * 16 + c * 4 + 1], I[i * 16 + c * 4 + 2]) - 1));
     for (const n of J.nodes) if (n.scale) worst = Math.max(worst, ...n.scale.map(x => Math.abs(x - 1)));
     check("bonescale: every bone in the export is at scale 1 (other tools show the body its real size at rest)", worst < 1e-4, "worst " + worst.toExponential(2)); }
-  check("eight: the export carries the 125 bones (twist, helper and palm bones too) and all eight weights a point, summing to 1", ex.bones === 125 && ex.twist && ex.helper && ex.second && ex.bad === 0 && ex.used8 > 1000, JSON.stringify(ex));
+  check("eight: the export carries the 155 bones (twist, helper, palm and swing bones too) and all eight weights a point, summing to 1", ex.bones === 155 && ex.twist && ex.helper && ex.second && ex.bad === 0 && ex.used8 > 1000, JSON.stringify(ex));
   // the knuckles in the page and in the file: the child's rig has them where measured hands do, and the file's bones
   // (read back from its inverse bind matrices) have the same wrist-to-knuckle lengths as the page's
   const kn = await pg.evaluate(() => { const b = window.__clothpinApi.rigBody(), sk = b.rig.skel.bones, at = n => { const W = sk.find(x => x.name === n).world; return new THREE.Vector3(W[12], W[13], W[14]); };

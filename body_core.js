@@ -132,7 +132,9 @@
     const th = fixThumbs(kn.bones, P, kn.idx, kn.w, K.k, K.tri), pa = addPalmBones(th.bones, P, th.idx, th.w, K.k, K.tri);
     // the shoulder joint forward to the centre of the shoulder's cap, the collarbone's start inside the skin (fixShoulders)
     const sh = fixShoulders(pa.bones, P);
-    return { bones: sh.bones, idx: pa.idx, w: pa.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added, shoulders: sh.moved };
+    // the swing bones' slots for loose cloth, last (addSwingBones; the body's own skin never uses them)
+    const sw = addSwingBones(sh.bones, P, pa.idx, pa.w, K.k);
+    return { bones: sw.bones, idx: pa.idx, w: pa.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added, shoulders: sh.moved, swing: sw.added };
   }
 
   /* ---------- the finger knuckles ---------- */
@@ -466,6 +468,74 @@
       for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / tot : 0; } }
   }
 
+  /* ---------- swing bones ---------- */
+  // Loose cloth (a robe's skirt, a wide sleeve) can't be carried by the body's own bones: the skirt stretches between the
+  // legs in a stride and the sleeve has no room between the arm and the hip (measured 16 Dec 2026). Swing bones hang inside
+  // such cloth and the game gives them a spring, so they lag, swing and are pushed off the legs and hips (Joel 16 Dec 03:48 UTC:
+  // "do what's best"; plan notes/plans/meshtailor_swing_bones_2026-12-16). They are a fourth kind of bone, "swing": never
+  // keyed by an animation and never on the body's own skin (its weights on them are 0), only on a garment's free cloth.
+  // Garments follow the body by leader pose, which moves only bones the body has, so the slots are in every body's skeleton:
+  //  - skirt: 8 chains round the hips (SWING.dirs: front, front-left, left, back-left, back, back-right, right, front-right),
+  //    3 bones each under pelvis, sw_skirt_<dir>_01 to _03: joints at the hip joints', knees', mid-shins' and ankles' heights,
+  //    each at the body's widest at that height in its direction (SWING.slab of the torso's length up or down, within half the
+  //    angle between chains; arms and hands not counted), so a chain hangs outside the hips and the legs; each joint of a
+  //    chain over the gap between the legs stays out at least SWING.minR of the joint above;
+  //  - sleeves: sw_sleeve_up_01_<s> under upperarm (from the upper arm's middle to the elbow), sw_sleeve_lo_01_<s> and
+  //    _02_<s> under lowerarm (from SWING.lo[0] and SWING.lo[1] of the forearm to the wrist), each hanging on the arm's
+  //    under side (straight down across the arm), its skin's median distance from the arm's line out from it.
+  // They come last in the bone list (bones 125 to 154: the skirt, then the left sleeve, then the right), so every other bone
+  // keeps its number. Each bone's x axis runs down its chain, its z axis outward (skirt) or down across the arm (sleeve);
+  // it keeps the skeleton's scale. Each also carries swing: { chain, seg, len } (its chain, its place in it from 1, its length
+  // in units of the pelvis-to-neck length, so it holds at any size and in any frame).
+  const SWING = { dirs: ["f", "fl", "l", "bl", "b", "br", "r", "fr"], slab: 0.04, lo: [0.25, 0.65], minR: 0.9 };
+  function addSwingBones(bones, P, idx, w, k) {
+    let out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })); const added = [];
+    const pin = root.__clothpin || {}; if (pin.noSwing || out.some(b => /^sw_/.test(b.name))) return { bones: out, added };
+    const at = new Map(out.map((b, i) => [b.name, i])), need = ["pelvis", "neck_01", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r", "ball_l", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l", "hand_r"];
+    if (need.some(nm => !at.has(nm))) return { bones: out, added };
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const len = a => Math.hypot(a[0], a[1], a[2]), nz = a => mul(a, 1 / (len(a) || 1)), orth = (a, n) => sub(a, mul(n, dot(a, n)));
+    const head = nm => { const x = out[at.get(nm)].world; return [x[12], x[13], x[14]]; }, pt = i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], n = P.length / 3;
+    const pw = out[at.get("pelvis")].world, sc = Math.hypot(pw[0], pw[1], pw[2]);
+    const up = nz(sub(head("neck_01"), head("pelvis"))), side = nz(orth(sub(head("thigh_l"), head("thigh_r")), up)); let fwd = cross(side, up);
+    if (dot(sub(head("ball_l"), head("foot_l")), fwd) < 0) fwd = mul(fwd, -1);
+    const z = len(sub(head("neck_01"), head("pelvis")));
+    // the skin's main bone a point: arms and hands are left out of the skirt's ring
+    const armish = new Set(); out.forEach((b, i) => { if (/(clavicle|upperarm|lowerarm|hand|thumb|index|middle|ring|pinky|elbow|bicep|forearm|delt|armtop)/.test(b.name)) armish.add(i); });
+    const lead = new Int32Array(n); for (let i = 0; i < n; i++) { let bw = -1; for (let j = 0; j < k; j++) if (w[i * k + j] > bw) { bw = w[i * k + j]; lead[i] = idx[i * k + j]; } }
+    const mk = (name, parent, h, xAx, zAx, chain, seg, L) => { const X = nz(xAx), Y = nz(cross(nz(orth(zAx, X)), X)), Z = cross(X, Y);
+      const W = [X[0] * sc, X[1] * sc, X[2] * sc, 0, Y[0] * sc, Y[1] * sc, Y[2] * sc, 0, Z[0] * sc, Z[1] * sc, Z[2] * sc, 0, h[0], h[1], h[2], 1];
+      out.push({ name, parent, kind: "swing", world: W, swing: { chain, seg, len: L / z } }); added.push(name); return out.length - 1; };
+    // the skirt
+    const hc = mul(add(head("thigh_l"), head("thigh_r")), 0.5), h0 = dot(hc, up), hk = 0.5 * (dot(head("calf_l"), up) + dot(head("calf_r"), up)), ha = 0.5 * (dot(head("foot_l"), up) + dot(head("foot_r"), up));
+    const drops = [0, h0 - hk, h0 - 0.5 * (hk + ha), h0 - ha], half = Math.PI / SWING.dirs.length;
+    // (at each joint's height the body's widest in that direction, so a chain hangs outside the legs as well as the hips; a
+    // chain over a gap (between the legs) keeps the widest above it)
+    const widest = (d, hgt0) => { let r = 0; for (let i = 0; i < n; i++) { if (armish.has(lead[i])) continue; const q = sub(pt(i), hc), hgt = dot(q, up); if (Math.abs(hgt - hgt0) > SWING.slab * z) continue;
+      const hq = orth(q, up), rq = len(hq); if (rq <= 0 || dot(hq, d) / rq < Math.cos(half)) continue; r = Math.max(r, dot(hq, d)); } return r; };
+    SWING.dirs.forEach((dn, c) => { const a = c * 2 * half, d = add(mul(fwd, Math.cos(a)), mul(side, Math.sin(a)));
+      const js = drops.map((dr, k) => { const r = Math.max(widest(d, -dr), k ? 0 : 0); return sub(add(hc, mul(d, r)), mul(up, dr)); });
+      for (let k = 1; k < js.length; k++) { const r0 = dot(orth(sub(js[k - 1], hc), up), d), rk = dot(orth(sub(js[k], hc), up), d); if (rk < SWING.minR * r0) js[k] = add(js[k], mul(d, SWING.minR * r0 - rk)); }
+      let par = at.get("pelvis");
+      for (let s = 0; s < 3; s++) par = mk("sw_skirt_" + dn + "_0" + (s + 1), par, js[s], sub(js[s + 1], js[s]), d, "skirt_" + dn, s + 1, len(sub(js[s + 1], js[s]))); });
+    // the sleeves
+    for (const s of ["l", "r"]) {
+      const a0 = head("upperarm_" + s), a1 = head("lowerarm_" + s), a2 = head("hand_" + s), bU = at.get("upperarm_" + s), bL = at.get("lowerarm_" + s);
+      const hang = ax => { let h = orth(mul(up, -1), nz(ax)); if (len(h) < 0.2) h = orth(mul(fwd, -1), nz(ax)); return nz(h); };
+      // the arm's skin out from its line at a share t of the way from p to q (points led by bone b, within a tenth of the way)
+      const rad = (p, q, t, b) => { const ax = sub(q, p), L2 = dot(ax, ax), ds = []; for (let i = 0; i < n; i++) { if (lead[i] !== b) continue; const v = sub(pt(i), p), tt = dot(v, ax) / L2; if (Math.abs(tt - t) > 0.1) continue; ds.push(len(orth(v, nz(ax)))); }
+        ds.sort((x, y) => x - y); return ds.length ? ds[ds.length >> 1] : 0.05 * z; };
+      const hu = hang(sub(a1, a0)), hl = hang(sub(a2, a1)), ru = rad(a0, a1, 0.5, bU), rl0 = rad(a1, a2, SWING.lo[0], bL), rl1 = rad(a1, a2, SWING.lo[1], bL);
+      const pu = add(add(a0, mul(sub(a1, a0), 0.5)), mul(hu, ru)), pe = add(a1, mul(hu, ru));
+      mk("sw_sleeve_up_01_" + s, bU, pu, sub(a1, a0), hu, "sleeve_up_" + s, 1, len(sub(pe, pu)));
+      const q0 = add(add(a1, mul(sub(a2, a1), SWING.lo[0])), mul(hl, rl0)), q1 = add(add(a1, mul(sub(a2, a1), SWING.lo[1])), mul(hl, rl1)), q2 = add(a2, mul(hl, rl1));
+      const l1 = mk("sw_sleeve_lo_01_" + s, bL, q0, sub(q1, q0), hl, "sleeve_lo_" + s, 1, len(sub(q1, q0)));
+      mk("sw_sleeve_lo_02_" + s, l1, q1, sub(q2, q1), hl, "sleeve_lo_" + s, 2, len(sub(q2, q1)));
+    }
+    return { bones: out, added };
+  }
+
   /* ---------- the shoulders ---------- */
   // Villager shoulder plan, stage 3 (16 Dec 2026): two joints a side moved, nothing else (weights and bone turns kept).
   //  1. The shoulder joint (upperarm_<s>, with upperarm_twist_01_<s> where it sits on it) moves FORWARD only, to the
@@ -524,6 +594,6 @@
     return { bones: out, moved };
   }
 
-  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, SHOULDER, fixShoulders, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, SHOULDER, fixShoulders, SWING, addSwingBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

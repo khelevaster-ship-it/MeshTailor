@@ -7,7 +7,10 @@
 // else worn. The robe is made at rest and never moved: only its weights (which bones each point follows) are set.
 // - Sleeves: copied only where the cloth lies on the skin (within 3% of the body's size, facing the same way), the rest filled
 //   smoothly over the cloth (weight inpainting), so the sleeve follows its own arm in T and arms up.
-// - Below the hip joints the weights stay copied from the skin (the skirt waits for its own way of moving).
+// - Below the hip joints the copied-and-filled weights stay copied from the skin; then the swing bones take the skirt's free cloth
+//   (cloth plan stage 6, 16-17 Dec 2026): cloth off the legs and not in front of or behind one hangs on the skirt's chains (the
+//   game springs them from the file's extras; their settle in a pose is off by default, it measured no gain). The fitted, wrist-
+//   length sleeves stay on the arm. Breaks swingweights, legfollow, minshare, swingexport.
 // - The knee-fold rule (Joel 5 Dec, every garment): the robe hangs free behind the knee, so the crouch is ruled out and says why.
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
@@ -18,6 +21,10 @@ const BREAKS = {
   fillskirt: ["app.js", "!S.noInpaint ? { keep: belowHips } : null", "!S.noInpaint ? { keep: null } : null"],
   nocache: ["app.js", "if (ck && p.wtCache && p.wtCache.key === ck)", "if (false)"],
   ruleout: ["app.js", "const ro = S.noRuleOut ? null : RigCore.ruledOut(name, kr.standoff(q), S.unit);", "const ro = null;"],
+  swingweights: ["app.js", "if (swRig && inpaint && !S.noSwingWeights) {", "if (false) {"],
+  legfollow: ["rig_core.js", "lg = Math.min(lg, sm((lat - c.r) / (o.legSide * u)));", "lg = lg;"],
+  minshare: ["rig_core.js", "share[i] = sm((share[i] - o.minShare) / o.minShare) * share[i];", "share[i] = share[i];"],
+  swingexport: ["app.js", "if (exact && swRig && !S.noSwingExport)", "if (false)"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 
@@ -46,13 +53,25 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       return { share: over / n, over, n, secs, how: q.how, counts: v.counts }; };
     out.t = sleeve("t"); out.armsup = sleeve("armsup"); out.crouch = sleeve("crouch"); out.stride = sleeve("stride"); A.closePose();
     // below the hip joints: the weights as the plain copy would give them
-    const rg = A.riggedGroup(true), q = rg.parts.find(x => x.p === g), map = A.boneRoles(rg.body.rig.skel).map, F = RigCore.bodyFrame(map, rg.heads), hj = rg.heads[map.thigh_L].clone().add(rg.heads[map.thigh_R]).multiplyScalar(0.5);
+    S.noSwingWeights = true; const rg = A.riggedGroup(true), q = rg.parts.find(x => x.p === g), map = A.boneRoles(rg.body.rig.skel).map, F = RigCore.bodyFrame(map, rg.heads), hj = rg.heads[map.thigh_L].clone().add(rg.heads[map.thigh_R]).multiplyScalar(0.5);
     const bp = rg.parts.find(x => x.p === rg.body), plain = RigCore.transferWeights({ P: rg.bodyRest, T: rg.bodyT, idx: bp.idx, w: bp.w, k: bp.k }, q.rest, q.T, { smooth: 6, k: q.k || 4 });
     let below = 0, diff = 0; for (let i = 0; i < q.rest.length / 3; i++) { if ((q.rest[i * 3] - hj.x) * F.up.x + (q.rest[i * 3 + 1] - hj.y) * F.up.y + (q.rest[i * 3 + 2] - hj.z) * F.up.z >= -0.05 * S.unit) continue; below++;
       const K = q.k || 4, PK = plain.k || 4; let d = 0; for (let k = 0; k < PK; k++) { const b = plain.idx[i * PK + k]; let w2 = 0; for (let k2 = 0; k2 < K; k2++) if (q.idx[i * K + k2] === b) w2 = q.w[i * K + k2]; d += Math.abs(plain.w[i * PK + k] - w2); } if (d > 0.05) diff++; }
-    out.skirt = { below, diff };
+    out.skirt = { below, diff }; S.noSwingWeights = false;
+    // swing bones (cloth plan stage 6): the skirt's free cloth on the chains; in the stride, the skirt below the hips with and without them
+    { const rs = A.riggedGroup(true), qs = rs.parts.find(x => x.p === g); let onSw = 0, low = 0; for (let i = 0; i < qs.rest.length / 3; i++) { if ((qs.rest[i * 3] - hj.x) * F.up.x + (qs.rest[i * 3 + 1] - hj.y) * F.up.y + (qs.rest[i * 3 + 2] - hj.z) * F.up.z >= -0.05 * S.unit) continue; low++;
+        const KS = qs.k || 4; let sw = 0; for (let k = 0; k < KS; k++) if (/^sw_skirt_/.test(rs.body.rig.skel.bones[qs.idx[i * KS + k]].name)) sw += qs.w[i * KS + k]; if (sw >= 0.5) onSw++; } out.swingShare = onSw / low; out.swingHow = qs.how; }
+    const lowStride = () => { const v = A.showPose("stride"), r2 = v.rg, m2 = A.boneRoles(r2.body.rig.skel).map, F2 = RigCore.bodyFrame(m2, r2.heads), h2 = r2.heads[m2.thigh_L].clone().add(r2.heads[m2.thigh_R]).multiplyScalar(0.5);
+      const Ms = r2.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, r2.skeleton.boneInverses[i]).elements), q2 = r2.parts.find(x => x.p === g), X = RigCore.skin(q2.rest, q2.idx, q2.w, Ms, q2.k), P = q2.rest, T = q2.T;
+      const lowP = i => (P[i * 3] - h2.x) * F2.up.x + (P[i * 3 + 1] - h2.y) * F2.up.y + (P[i * 3 + 2] - h2.z) * F2.up.z < 0; let over = 0, n = 0;
+      for (let t = 0; t < T.length; t += 3) for (const [a, b] of [[T[t], T[t + 1]], [T[t + 1], T[t + 2]], [T[t], T[t + 2]]]) { if (!lowP(a) || !lowP(b)) continue; const l0 = Math.hypot(P[a * 3] - P[b * 3], P[a * 3 + 1] - P[b * 3 + 1], P[a * 3 + 2] - P[b * 3 + 2]); if (l0 < 0.003 * S.unit) continue; n++;
+        if (Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / l0 > 3) over++; }
+      const bp = r2.parts.find(x => x.p === r2.body), BPp = RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), ins = RigCore.insidePoints(BPp, r2.bodyT, X, 0.002 * S.unit).filter(lowP); A.closePose(); return { over, n, inside: ins.length }; };
+    out.swingStride = lowStride(); S.noSwing = true; out.plainStride = lowStride(); S.noSwing = false;
+    for (const nm of ["t", "armsup"]) { const v = A.showPose(nm); out["in_" + nm] = (v.counts.find(c => c.name === g.name) || {}).inside; A.closePose(); }
     // the export names the ruled-out pose
     const ex = A.riggedGroup(true, null, true), em = ex.parts.find(x => x.p === g); out.exportRuled = em && em.mesh.userData.ruledOutPoses || null;
+    out.exportSwing = ex.group.userData.swing ? { chains: ex.group.userData.swing.chains.length, caps: ex.group.userData.swing.capsules.length, named: ex.group.userData.swing.chains.every(c => c.bones.every(b => /^sw_/.test(b))) } : null;
     return out; });
   const pc = v => (100 * v).toFixed(1) + "%";
   check("sleeves: the robe's sleeves follow their own arms: sleeve edges pulled past three times their length, 1.2% or fewer in T, 2.2% with the arms up, 0.5% in the stride (break noinpaint: 2.2%, 3.1%, 1.3%, the underside left on the trunk)",
@@ -64,6 +83,13 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   const cr = r.crouch.counts.find(c => c.ruledOut), st = r.stride.counts.find(c => c.ruledOut);
   check("knee-fold rule: the long robe hangs free behind the knee, so the crouch (97 degrees) is ruled out and says why; the stride (22) is not; the export names it (break ruleout)",
     !!cr && /knee/.test(cr.ruledOut) && !st && !!r.exportRuled && !!r.exportRuled.crouch && !r.exportRuled.stride, cr ? cr.ruledOut + "; export " + JSON.stringify(r.exportRuled) : "crouch not ruled out");
+  check("swing weights: the robe's skirt hangs on the swing bones: at least 5% of its cloth below the hips mostly on the skirt chains (the cloth beside and between the legs; cloth in front of or behind a leg follows the leg, and the fitted robe lies close: 8% on 17 Dec), and its weights say so (break swingweights)",
+    r.swingShare >= 0.05 && /swing/.test(r.swingHow), (100 * r.swingShare).toFixed(0) + "% of the skirt below the hips on the chains; weights " + r.swingHow);
+  check("swing in the stride: the skirt below the hips has no point in the body (at most 5), and fewer edges pulled past three times their length than without swing bones (at most 85%); arms out and up: none in the body (breaks swingweights, legfollow, minshare)",
+    r.swingStride.inside <= 5 && r.swingStride.over <= 0.85 * r.plainStride.over && r.in_t === 0 && r.in_armsup === 0,
+    "in the body " + r.swingStride.inside + " (without swing " + r.plainStride.inside + "), over-stretched " + r.swingStride.over + " of " + r.swingStride.n + " (without " + r.plainStride.over + "); T " + r.in_t + ", arms up " + r.in_armsup);
+  check("swing export: the file's extras carry the 12 chains (8 round the skirt, 2 a sleeve) by bone name and the capsules round the body (break swingexport)",
+    !!r.exportSwing && r.exportSwing.chains === 12 && r.exportSwing.caps >= 8 && r.exportSwing.named, JSON.stringify(r.exportSwing));
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   console.log("reported: in the body in the stride: " + r.stride.counts.map(c => c.name + " " + c.inside).join(", ") + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");
   await browser.close(); process.exit(fails ? 1 : 0);

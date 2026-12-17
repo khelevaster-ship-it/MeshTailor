@@ -4,6 +4,7 @@
 //   noinpaint (the sleeve's weights copied from the nearest skin everywhere: its underside on the trunk)
 //   underclothes (the export keeps no UnderClothes part)   restonly (the covered skin read at rest only: in a pose it shows)
 //   wideband (the band of skin left drawn round an opening, so its cut edge can't be seen into, kept where the cloth lies tight)
+//   sleeveswing (the fitted, wrist-length sleeve put on the swing bones: it pulls out of shape with the arm down or up)
 //   nospeck (no filling of small bare specks walled in by covered skin: each grows a hole of drawn skin under the cloth)
 //   cloth4 (the cloth keeps four weights a point, the skin under it eight: the sleeve loses the twist and shoulder helper bones)
 // Joel 16 Dec 2026: "those sleeves are so far off ... thumb is through cloth, arm looks broken at some angles". The sleeve plan
@@ -19,6 +20,7 @@ const BREAKS = {
   noinpaint: ["app.js", "!S.noInpaint ? { keep: belowHips } : null", "false ? { keep: belowHips } : null"],
   underclothes: ["app.js", "const BRK_UNDER = false;", "const BRK_UNDER = true;"],
   wideband: ["rig_core.js", "const tight = (o.tight === undefined ? 0.01 : o.tight) * u;", "const tight = -1;"],
+  sleeveswing: ["rig_core.js", "const SWINGSET = { noSleeves: true,", "const SWINGSET = { noSleeves: false,"],
   nospeck: ["rig_core.js", "const speck = o.speck === undefined ? 40 : o.speck;", "const speck = 0;"],
   restonly: ["app.js", 'const poses = ["rest"].concat(UNDER_POSES.filter(n => !ro.has(n)));', 'const poses = ["rest"];'],
   cloth4: ["app.js", "!S.noCloth8 && (body.rig.k || 4) === 8 ? 8 : 4", "false ? 8 : 4"],
@@ -91,7 +93,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   // them, as on a real robe where it bunches; reported, and hidden once the body under the clothes is hidden (plan stage 3))
   const AWAY = ["reach", "t", "armsup"];
   check("arm: with the arm away from the trunk (reach, T, arms up) no sleeve point is inside the body (break noinpaint)", AWAY.every(n => P[n].inSleeve === 0), list(p => p.inSleeve + " (on the arm " + p.inArm + ")"));
-  check("shape: the sleeve keeps its shape at the elbow and shoulder: sleeve edges past 2x or under 0.4x their length, 3% or fewer in each pose (break cloth4)", POSES.every(n => P[n].over <= 0.03 && P[n].under <= 0.03), list(p => pc(p.over) + "/" + pc(p.under)));
+  check("shape: the sleeve keeps its shape at the elbow and shoulder: sleeve edges past 2x or under 0.4x their length, 3% or fewer in each pose (breaks cloth4, sleeveswing)", POSES.every(n => P[n].over <= 0.03 && P[n].under <= 0.03), list(p => pc(p.over) + "/" + pc(p.under)));
   const um = r.underMid || {}, umv = Object.values(um);
   check("under the clothes: the export carries the skin the robe covers in every checked pose as its own part (UnderClothes: half or more of the skin it covers at rest), never the hands or the head (break underclothes)", !!r.under && r.under.triangles >= 0.5 * r.under.coveredAtRest && r.underHand === 0 && r.underHead === 0, r.under ? r.under.triangles + " of " + r.under.coveredAtRest + " covered at rest (" + r.under.of + " in all), poses " + r.under.poses.join(" ") + ", on the hands " + r.underHand + ", on the head " + r.underHead : "none");
   check("under the clothes: no holes: four fifths or more of the skin the robe covers at rest is hidden (a ray slipping between the cloth's triangles left bare specks, each grown into a hole of drawn skin that showed through at the raised shoulder; break nospeck)", !!r.under && r.under.triangles >= 0.8 * r.under.coveredAtRest, r.under ? r.under.triangles + " of " + r.under.coveredAtRest : "none");
