@@ -3424,7 +3424,7 @@
         // (the filled weights are kept with the piece until it, the body or its bones change: the fill takes some seconds)
         const ck = inpaint ? wtKey(p, body) : null;
         if (ck && p.wtCache && p.wtCache.key === ck) wt = p.wtCache.wt;
-        else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : 6, surf, inpaint, k: inpaint && !S.noCloth8 && (body.rig.k || 4) === 8 ? 8 : 4 }); if (ck) p.wtCache = { key: ck, wt }; }
+        else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : (inpaint && S.clothSmooth) || 6, surf, inpaint, k: inpaint && !S.noCloth8 && (body.rig.k || 4) === 8 ? 8 : 4 }); if (ck) p.wtCache = { key: ck, wt }; }
         how = rigid ? "one bone" : inpaint ? "copied, filled" + (wt.k === 8 ? ", 8 a point" : "") : "copied";
         // (a fitted soft piece: a belt or strap is worn on the trunk, so what it read off the thighs and upper arms goes to the
         // bone above them (Tobb's belt pulled 71% out of shape down his thighs in a crouch, 4 Dec; flag noFitFold, break fitfold))
@@ -3448,13 +3448,52 @@
     if (exact && !S.noRuleOut) { const roles = boneRoles(sk); if (roles.ok) { const kr = kneeRules(out, roles.map);
       for (const q of parts) { if (q.p === body) continue; const so = kr.standoff(q), outP = {}; for (const nm of ["a", "t", "armsup", "crouch", "stride"]) { const ro = RigCore.ruledOut(nm, so, S.unit); if (ro) outP[nm] = ro.why; }
         if (Object.keys(outP).length) q.mesh.userData.ruledOutPoses = outP; } } }
+    // (the body under the clothes, sleeve plan stage 3, 16 Dec 2026: the skin a garment covers in every pose it may take goes out
+    // as its own part, "<body>_under_clothes" (material "UnderClothes"), for the game to leave undrawn; nothing is deleted. Flag noUnderClothes, break underclothes)
+    if (exact && includeBody && !S.noUnderClothes) { const bq = parts.find(q => q.p === body); if (bq && parts.some(q => q.p.role === "cloth")) underClothes(bq, parts); }
     return out;
   }
+  const UNDER_POSES = ["a", "t", "armsup", "stride", "elbow90", "elbow130", "reach", "across", "armsdown"];
+  function underClothes(bq, parts) {
+    const ck = parts.filter(q => q.p.role === "cloth").map(q => wtKey(q.p, bq.p)).join("#");
+    let mask, restN, poses; if (S.underCache && S.underCache.key === ck) ({ mask, restN, poses } = S.underCache); else { const r = underMask(); if (!r) return; ({ mask, restN, poses } = r); S.underCache = { key: ck, mask, restN, poses }; }
+    const geo = bq.mesh.geometry, I = geo.index ? geo.index.array : null; if (!I || I.length / 3 !== mask.length || BRK_UNDER) return;
+    const vis = [], hid = []; for (let t = 0; t < mask.length; t++) (mask[t] ? hid : vis).push(I[t * 3], I[t * 3 + 1], I[t * 3 + 2]);
+    if (!hid.length) return;
+    // (its own skinned piece on the same bones, "<body>_under_clothes", beside the body: in a glTF a mesh of two materials goes out
+    // under made-up names; the body keeps its own name, groups and materials for what shows)
+    const g2 = new THREE.BufferGeometry(); for (const k in geo.attributes) g2.setAttribute(k, geo.attributes[k]); g2.setIndex(new THREE.BufferAttribute(new (I.constructor)(hid), 1));
+    const groups = geo.groups.slice(); if (groups.length) { const tg = new Int32Array(mask.length); groups.forEach((gr, k) => { for (let i = gr.start / 3; i < (gr.start + gr.count) / 3; i++) tg[i] = gr.materialIndex; });
+      const byM = new Map(); for (let t = 0; t < mask.length; t++) if (!mask[t]) { let a = byM.get(tg[t]); if (!a) byM.set(tg[t], a = []); a.push(I[t * 3], I[t * 3 + 1], I[t * 3 + 2]); }
+      const all = []; geo.clearGroups(); for (const [mi, a] of [...byM].sort((x, y) => x[0] - y[0])) { geo.addGroup(all.length, a.length, mi); for (const v of a) all.push(v); } geo.setIndex(new THREE.BufferAttribute(new (I.constructor)(all), 1)); }
+    else geo.setIndex(new THREE.BufferAttribute(new (I.constructor)(vis), 1));
+    const mt = Array.isArray(bq.mesh.material) ? bq.mesh.material[0] : bq.mesh.material, m2 = mt.clone(); m2.name = "UnderClothes";
+    const um = new THREE.SkinnedMesh(g2, m2); um.name = bq.mesh.name + "_under_clothes"; bq.mesh.parent.add(um); um.bind(bq.mesh.skeleton, bq.mesh.bindMatrix.clone());
+    um.userData.underClothes = bq.mesh.userData.underClothes = { triangles: hid.length / 3, of: mask.length, coveredAtRest: restN, poses };
+    return um;
+  }
+  function underMask() {
+    const pr = riggedGroup(true); if (!pr) return null; const roles = boneRoles(pr.body.rig.skel); if (!roles.ok) return null;
+    const keep = pr.bones.map(b => [b.position.clone(), b.quaternion.clone(), b.scale.clone()]), bp = pr.parts.find(q => q.p === pr.body), cl = pr.parts.filter(q => q.p.role === "cloth");
+    const ro = new Set(); { const kr = kneeRules(pr, roles.map); for (const q of cl) for (const nm of UNDER_POSES) if (RigCore.ruledOut(nm, kr.standoff(q), S.unit)) ro.add(nm); }
+    // (the hands, feet and head are never hidden: skin whose weights are mostly on those bones or bones below them)
+    const sk = pr.body.rig.skel, endB = new Uint8Array(sk.bones.length), roots = ["hand_L", "hand_R", "foot_L", "foot_R", "head"].map(r => roles.map[r]).filter(i => i !== undefined);
+    sk.bones.forEach((b, i) => { let k = i; while (k >= 0) { if (roots.includes(k)) { endB[i] = 1; break; } k = sk.bones[k].parent; } });
+    const K = bp.k || 4, nvb = bp.rest.length / 3, never = new Uint8Array(nvb); for (let v = 0; v < nvb; v++) { let e = 0; for (let k = 0; k < K; k++) if (endB[bp.idx[v * K + k]]) e += bp.w[v * K + k]; if (e > 0.3) never[v] = 1; }
+    const poses = ["rest"].concat(UNDER_POSES.filter(n => !ro.has(n))); let mask = null, restN = 0;
+    for (const nm of poses) { pr.bones.forEach((b, i) => { b.position.copy(keep[i][0]); b.quaternion.copy(keep[i][1]); b.scale.copy(keep[i][2]); }); pr.group.updateMatrixWorld(true);
+      if (nm !== "rest") { RigCore.applyPose(nm, pr.bones, roles.map, toesOf(pr, roles.map)); pr.group.updateMatrixWorld(true); }
+      const Ms = pr.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, pr.skeleton.boneInverses[i]).elements);
+      const c = RigCore.covered(RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), pr.bodyT, cl.map(q => ({ X: RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), T: q.T })), S.unit, { through: nm !== "rest", never });
+      if (!mask) { mask = c; restN = c.reduce((a, x) => a + x, 0); } else for (let t = 0; t < c.length; t++) mask[t] &= c[t]; }
+    return { mask, restN, poses };
+  }
+  const BRK_UNDER = false;
   // a key for a piece's copied weights: its points where they are now, the body and its bones
   function wtKey(p, body) {
     const A = p.mesh.geometry.attributes.position; let h = 0; for (let i = 0; i < A.array.length; i++) h = (h * 31 + Math.round(A.array[i] * 1e5)) | 0;
     body.mesh.updateMatrixWorld(); let hb = 0; for (const b of body.rig.skel.bones) for (const x of b.world) hb = (hb * 31 + Math.round(x * 1e5)) | 0;
-    return [A.count, h, p.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), body.mesh.uuid, body.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), hb, S.unit, S.noCloth8 ? 0 : 1].join("|");
+    return [A.count, h, p.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), body.mesh.uuid, body.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), hb, S.unit, S.noCloth8 ? 0 : 1, S.clothSmooth || 6].join("|");
   }
   // which bone is which: from the names, then whatever the user clicked (by bone name, saved with the work)
   function boneRoles(sk) {
@@ -3511,6 +3550,8 @@
     const rg = riggedGroup(true); if (!rg) { setPoseStatus("This body has no bones, so it can't be posed. Load a body that comes with a skeleton."); return null; }
     const roles = boneRoles(rg.body.rig.skel);
     if (!roles.ok) { setPoseStatus("I can't tell which bone is which in this skeleton. Press Show me the joints and click them once."); return null; }
+    // (the pose view shows what the game will: the skin under the clothes left undrawn; flag noPoseUnder)
+    if (!S.noUnderClothes && !S.noPoseUnder && rg.parts.some(q => q.p.role === "cloth")) { const bq = rg.parts.find(q => q.p === rg.body), um = bq && underClothes(bq, rg.parts); if (um) um.visible = false; }
     const res = RigCore.applyPose(name, rg.bones, roles.map, toesOf(rg, roles.map));
     if (res.lift && res.up) rg.group.position.addScaledVector(res.up, res.lift);
     rg.group.updateMatrixWorld(true); rg.skeleton.update();

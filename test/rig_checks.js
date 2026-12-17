@@ -291,7 +291,7 @@ function buildFigure(THREE, opt) {
     }
     return out;
   }, glb.toString("base64")) : {};
-  check("export: the body and every piece are skinned to one skeleton with the body's bones", JSON.stringify(ex.skinned) === JSON.stringify(["body", "bracelet", "sleeve", "tightsleeve"]) && ex.sameSkel && ex.bones === st.bones, JSON.stringify({ skinned: ex.skinned, bones: ex.bones }));
+  check("export: the body and every piece (and the skin under the clothes, its own piece) are skinned to one skeleton with the body's bones", JSON.stringify(ex.skinned.filter(n => n !== "body_under_clothes")) === JSON.stringify(["body", "bracelet", "sleeve", "tightsleeve"]) && ex.sameSkel && ex.bones === st.bones, JSON.stringify({ skinned: ex.skinned, bones: ex.bones }));
   check("rigrest: every exported bone sits where the body's bone was (within 0.1 mm)", ex.boneOff <= 1e-4, ex.boneOff !== undefined ? (ex.boneOff * 1000).toFixed(3) + " mm" : "");
   check("export: every point's four weights sum to 1", ex.badSum === 0, ex.badSum + " points off");
   check("rigsolid: the bracelet (a solid piece) is all on one bone, so it never bends", ex.braceletBones === 1 && ex.braceletFull, ex.braceletBones + " bones");
@@ -319,8 +319,8 @@ function buildFigure(THREE, opt) {
   const cnt = n => pv && pv.counts.find(c => c.name === n);
   check("pose check: A pose shows a posed copy in place of the fitting", !!pv && pv.rootHidden, pv ? pv.status : "no pose view");
   check("posecount: the too-tight sleeve is found in the body (red) and the fitted sleeve is clear", cnt("tightsleeve") && cnt("tightsleeve").inside > 0.5 * cnt("tightsleeve").of && cnt("sleeve") && cnt("sleeve").inside === 0, JSON.stringify(pv && pv.counts));
-  const drawn = await pg.evaluate(() => { const v = window.__clothpinApi.poseView(); let all = 0, on = 0; if (v) v.group.traverse(o => { if (o.isSkinnedMesh) { all++; if ([].concat(o.material).every(m => m.skinning)) on++; } }); return { all, on, fitOwn: window.__clothpin.pieces.filter(p => p.role !== "body").every(p => [].concat(p.mesh.material).every(m => !m.skinning)) }; });
-  check("posedraw: the posed copy is drawn posed (skinning on in its materials) and the fitting's own materials are untouched", drawn.all === 4 && drawn.on === 4 && drawn.fitOwn, JSON.stringify(drawn));
+  const drawn = await pg.evaluate(() => { const v = window.__clothpinApi.poseView(); let all = 0, on = 0; if (v) v.group.traverse(o => { if (o.isSkinnedMesh && o.visible) { all++; if ([].concat(o.material).every(m => m.skinning)) on++; } }); return { all, on, fitOwn: window.__clothpin.pieces.filter(p => p.role !== "body").every(p => [].concat(p.mesh.material).every(m => !m.skinning)) }; });
+  check("posedraw: the posed copy is drawn posed (skinning on in its materials; the skin under the clothes left undrawn) and the fitting's own materials are untouched", drawn.all === 4 && drawn.on === 4 && drawn.fitOwn, JSON.stringify(drawn));
   // a left click in the pose view turns the view and reaches no tool
   const vb = await pg.locator("#view").boundingBox(), cx = vb.x + vb.width / 2, cy = vb.y + vb.height * 0.4;
   const az0 = await pg.evaluate(() => window.__clothpin.orbit.az);

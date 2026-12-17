@@ -255,6 +255,45 @@
     return { side, s: sv };
   }
 
+  /* ---------- the body under the clothes (sleeve plan stage 3, 16 Dec 2026) ---------- */
+  // Studios hide the skin a garment covers, so it can never poke through at an elbow or an armpit. covered(BP, BT, cloths, u):
+  // a skin point is covered when a ray out along its normal meets the cloth within o.reach (20 cm: a long skirt stands off the legs),
+  // or (o.through, for a pose) when the skin has come out through the cloth: a ray in along it meets the cloth within 3 cm (Joel 17 Dec:
+  // "when the arms go overhead ... the shoulder pokes through"; hidden, the cloth under it shows whole); a triangle is covered when its
+  // three points are, and o.erode rings in from any uncovered skin (so nothing near a cuff, neck or hem is hidden).
+  // cloths: [{ X (points), T }]. Returns Uint8Array, 1 a covered triangle
+  function covered(BP, BT, cloths, u, o) {
+    o = o || {}; const reach = (o.reach || 0.2) * u, back = 0.03 * u, cs = 0.03 * u, grid = new Map(), nv = BP.length / 3, nt = BT.length / 3;
+    const tris = []; for (const c of cloths) for (let t = 0; t < c.T.length; t += 3) tris.push([c.X, c.T[t], c.T[t + 1], c.T[t + 2]]);
+    const key = (i, j, k) => i + "," + j + "," + k;
+    tris.forEach((q, ti) => { const X = q[0], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let a = 1; a < 4; a++) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], X[q[a] * 3 + d]); hi[d] = Math.max(hi[d], X[q[a] * 3 + d]); }
+      for (let i = Math.floor(lo[0] / cs); i <= Math.floor(hi[0] / cs); i++) for (let j = Math.floor(lo[1] / cs); j <= Math.floor(hi[1] / cs); j++) for (let k = Math.floor(lo[2] / cs); k <= Math.floor(hi[2] / cs); k++) { const kk = key(i, j, k); let L = grid.get(kk); if (!L) grid.set(kk, L = []); L.push(ti); } });
+    const N = new Float64Array(nv * 3); for (let t = 0; t < BT.length; t += 3) { const a = BT[t], b = BT[t + 1], c = BT[t + 2], ux = BP[b * 3] - BP[a * 3], uy = BP[b * 3 + 1] - BP[a * 3 + 1], uz = BP[b * 3 + 2] - BP[a * 3 + 2], vx = BP[c * 3] - BP[a * 3], vy = BP[c * 3 + 1] - BP[a * 3 + 1], vz = BP[c * 3 + 2] - BP[a * 3 + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; for (const w of [a, b, c]) { N[w * 3] += nx; N[w * 3 + 1] += ny; N[w * 3 + 2] += nz; } }
+    // the skin's outside: the normals point away from the body's middle on most points (either winding)
+    let cx = 0, cy = 0, cz = 0; for (let v = 0; v < nv; v++) { cx += BP[v * 3] / nv; cy += BP[v * 3 + 1] / nv; cz += BP[v * 3 + 2] / nv; }
+    let sg = 0; for (let v = 0; v < nv; v++) sg += Math.sign(N[v * 3] * (BP[v * 3] - cx) + N[v * 3 + 2] * (BP[v * 3 + 2] - cz)); const fl = sg >= 0 ? 1 : -1;
+    const hit = (p, d, q) => { const X = q[0], a = q[1] * 3, b = q[2] * 3, c = q[3] * 3, e1 = [X[b] - X[a], X[b + 1] - X[a + 1], X[b + 2] - X[a + 2]], e2 = [X[c] - X[a], X[c + 1] - X[a + 1], X[c + 2] - X[a + 2]];
+      const h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], A = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (Math.abs(A) < 1e-14) return false;
+      const f = 1 / A, sv = [p[0] - X[a], p[1] - X[a + 1], p[2] - X[a + 2]], uu = f * (sv[0] * h[0] + sv[1] * h[1] + sv[2] * h[2]); if (uu < 0 || uu > 1) return false;
+      const qq = [sv[1] * e1[2] - sv[2] * e1[1], sv[2] * e1[0] - sv[0] * e1[2], sv[0] * e1[1] - sv[1] * e1[0]], vv = f * (d[0] * qq[0] + d[1] * qq[1] + d[2] * qq[2]); if (vv < 0 || uu + vv > 1) return false;
+      const t = f * (e2[0] * qq[0] + e2[1] * qq[1] + e2[2] * qq[2]); return t > -0.002 * u && t <= reach || o.through && t < 0 && t >= -back; };
+    const cov = new Uint8Array(nv);
+    for (let v = 0; v < nv; v++) { const l = Math.hypot(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]) || 1, d = [fl * N[v * 3] / l, fl * N[v * 3 + 1] / l, fl * N[v * 3 + 2] / l], p = [BP[v * 3], BP[v * 3 + 1], BP[v * 3 + 2]], seen = new Set();
+      outer: for (let s2 = o.through ? -back - cs : 0; s2 <= reach + cs; s2 += cs * 0.5) { const kk = key(Math.floor((p[0] + d[0] * s2) / cs), Math.floor((p[1] + d[1] * s2) / cs), Math.floor((p[2] + d[2] * s2) / cs)), L = grid.get(kk); if (!L) continue;
+        for (const ti of L) { if (seen.has(ti)) continue; seen.add(ti); if (hit(p, d, tris[ti])) { cov[v] = 1; break outer; } } } }
+    // eroded: a covered point next to an uncovered one is taken off, o.erode times (welded by place, so seams count as one)
+    const tol = 1e-4 * u, wk = new Map(), weld = new Int32Array(nv); for (let v = 0; v < nv; v++) { const k2 = Math.round(BP[v * 3] / tol) + "," + Math.round(BP[v * 3 + 1] / tol) + "," + Math.round(BP[v * 3 + 2] / tol); if (!wk.has(k2)) wk.set(k2, v); weld[v] = wk.get(k2); }
+    for (let v = 0; v < nv; v++) if (!cov[v]) cov[weld[v]] = 0; for (let v = 0; v < nv; v++) cov[v] = cov[weld[v]];
+    if (o.never) for (let v = 0; v < nv; v++) if (o.never[v]) cov[weld[v]] = 0;
+    for (let r = 0; r < (o.erode === undefined ? 2 : o.erode); r++) { const off = new Uint8Array(nv); for (let t = 0; t < BT.length; t += 3) { const a = weld[BT[t]], b = weld[BT[t + 1]], c = weld[BT[t + 2]]; if (!cov[a] || !cov[b] || !cov[c]) { off[a] = off[b] = off[c] = 1; } }
+      for (let v = 0; v < nv; v++) if (off[weld[v]]) cov[v] = 0; }
+    // (o.never: skin that is never hidden, the hands, feet and head, whatever covers it: a hem or cuff swings off them in a game's own moves)
+    if (o.never) for (let v = 0; v < nv; v++) if (o.never[v]) cov[v] = 0;
+    const out = new Uint8Array(nt); for (let t = 0; t < nt; t++) out[t] = cov[BT[t * 3]] && cov[BT[t * 3 + 1]] && cov[BT[t * 3 + 2]] ? 1 : 0;
+    return out;
+  }
+
   /* ---------- skinning on the processor (for the pose check's count) ---------- */
   // P: rest points, idx/w: K a point (4 unless given), M: one 4x4 (column major) a bone, already bone-world * inverse-bind
   function skin(P, idx, w, M, K) {
@@ -457,6 +496,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, limbChains, armParts, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, limbChains, armParts, covered, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
