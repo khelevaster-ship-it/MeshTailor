@@ -9,6 +9,7 @@
 //   clothedress: picking a dress makes nothing   patternlabel: a figure whose garment is labelled Dress is offered the tunic first
 //   clotherobe: picking a long robe makes nothing   robelabel: a figure whose garment is labelled Robe is offered the tunic first
 //   robelabelmake: a cut labelled Robe is made as a plain tunic, not from the robe pattern
+//   wristcuff: the robe's sleeves keep the pattern's length past the wrist
 //   handsout: the drawn robe's faces not kept off the hands (thumbs through the sleeves, Joel 4 Dec)
 //   paintplace: the paint carried by nearest point, not by place   paintmirror: holes filled with the nearest spot's colour (flat)
 "use strict";
@@ -27,6 +28,7 @@ const BREAKS = {
   paintplace: ["garment_core.js", 'inp.paint.ref && BRK !== "paintplace"', "inp.paint.ref && false"],
   paintover: ["garment_core.js", 'if (BRK !== "paintover") { let w = 0;', "if (false) { let w = 0;"],
   placeband: ["garment_core.js", 'if (pk.placed && BRK !== "placeband")', "if (false)"],
+  wristcuff: ["garment_core.js", 'if (!m.sleeve || BRK === "wristcuff") return m;', "return m;"],
   clotherobe: ["app.js", '$("clotheRobe").onclick = () => done("robe");', '$("clotheRobe").onclick = () => done(null);'],
   robelabel: ["app.js", "/robe/.test(g.label) && !S.noRobeLabel", "false"],
   handsout: ["drape_core.js", 'if (BRK.includes("edgesout") || !edges', "if (true || !edges"],
@@ -60,7 +62,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         const lum = (x, y) => { x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(W - 1, y | 0)); const o = (y * W + x) * 4; return 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; };
         for (let t = 0; t < I.length; t += 21) { const uu = (UV[I[t] * 2] + UV[I[t + 1] * 2] + UV[I[t + 2] * 2]) / 3 * W, vv = (UV[I[t] * 2 + 1] + UV[I[t + 1] * 2 + 1] + UV[I[t + 2] * 2 + 1]) / 3 * W; let a1 = 0, a2 = 0;
           for (let a = -2; a <= 2; a++) for (let b2 = -2; b2 <= 2; b2++) { const l = lum(uu + a, vv + b2); a1 += l; a2 += l * l; } nf++; if (Math.sqrt(Math.max(0, a2 / 25 - (a1 / 25) ** 2)) < 1) flat++; } }
-      return { flat: nf ? +(flat / nf).toFixed(3) : 1, placed: g.garment.paintPlaced, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), w: +((q.max.x - q.min.x) / (b.max.x - b.min.x)).toFixed(2), pattern: (g.garment.report.type || {}).pattern || null, size: (g.garment.report.type || {}).sizeFrom || null, y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
+      return { flat: nf ? +(flat / nf).toFixed(3) : 1, placed: g.garment.paintPlaced, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), w: +((q.max.x - q.min.x) / (b.max.x - b.min.x)).toFixed(2), sleeveEnd: g.garment.report.sleeveEnd || null, pattern: (g.garment.report.type || {}).pattern || null, size: (g.garment.report.type || {}).sizeFrom || null, y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
         hands: (() => { // counted here on its own (segment against triangle), not with the tool's edgesOut
           const F = S.field, gi = g.mesh.geometry; if (!F || !gi.index) return null; const X = gi.attributes.position.array, T = gi.index.array, BP = F.P, E = GarmentCore.handEdges(GarmentCore.bodyLandmarks(F, S.unit, F.P), F.P, F.T), P = (A, i) => [A[i * 3], A[i * 3 + 1], A[i * 3 + 2]];
           const st = (p, q, a, b, c) => { const e1 = [0, 1, 2].map(k => b[k] - a[k]), e2 = [0, 1, 2].map(k => c[k] - a[k]), d = [0, 1, 2].map(k => q[k] - p[k]), h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], A = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (Math.abs(A) < 1e-14) return false;
@@ -111,8 +113,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   // (the body is set as a child's in its Who-is-this list, as a user would: by height alone this generated child passes for a man)
   await pg.evaluate(() => { window.__clothpin.pieces.find(q => q.role === "body").opts.wearer = "child"; });
   let robe = null; if (card) { await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheRobe"); robe = await made("Robe"); }
-  check("robe: picking a long robe makes the index's long robe from a child's size: to the floor (hem under 6% of the height over it), sleeves to the wrists (as wide as the body with its arms, 90% or more), nothing inside or folded through, no thumb or finger through the sleeves (breaks clotherobe, handsout)",
-    !!robe && robe.pattern === "long_robe" && /^(child|teen|toddler|infant)/.test(robe.size || "") && robe.hem < 0.06 && robe.w > 0.9 && robe.inside === 0 && robe.cross <= 5 && robe.hands === 0, JSON.stringify(robe));
+  check("robe: picking a long robe makes the index's long robe from a child's size: to the floor (hem under 6% of the height over it), sleeves ending at the wrists (Joel's card 16 Dec: the cuff at the wrist, the robe 80% or more as wide as the body with its arms), nothing inside or folded through, no thumb or finger through the sleeves (breaks clotherobe, handsout, wristcuff)",
+    !!robe && robe.pattern === "long_robe" && /^(child|teen|toddler|infant)/.test(robe.size || "") && robe.hem < 0.06 && robe.w > 0.8 && !!robe.sleeveEnd && robe.sleeveEnd.now <= robe.sleeveEnd.wrist + 0.005 && robe.inside === 0 && robe.cross <= 5 && robe.hands === 0, JSON.stringify(robe));
   await pg.screenshot({ path: path.join(tmp, "clothe.png") }); if (process.env.SHOT) fs.copyFileSync(path.join(tmp, "clothe.png"), process.env.SHOT);
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   await browser.close(); console.log(fails ? fails + " clothe page check(s) FAILED" + (B ? " (BREAK=" + B + ")" : "") : "all clothe page checks pass" + (B ? " (BREAK=" + B + ")" : "")); process.exit(fails ? 1 : 0);
