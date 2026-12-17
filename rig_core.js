@@ -263,7 +263,7 @@
   // three points are, and o.erode rings in from any uncovered skin (so nothing near a cuff, neck or hem is hidden).
   // cloths: [{ X (points), T }]. Returns Uint8Array, 1 a covered triangle
   function covered(BP, BT, cloths, u, o) {
-    o = o || {}; const reach = (o.reach || 0.2) * u, back = 0.03 * u, cs = 0.03 * u, grid = new Map(), nv = BP.length / 3, nt = BT.length / 3;
+    o = o || {}; const reach = (o.reach || 0.2) * u, back = (o.back || 0.03) * u, cs = 0.03 * u, grid = new Map(), nv = BP.length / 3, nt = BT.length / 3;
     const tris = []; for (const c of cloths) for (let t = 0; t < c.T.length; t += 3) tris.push([c.X, c.T[t], c.T[t + 1], c.T[t + 2]]);
     const key = (i, j, k) => i + "," + j + "," + k;
     tris.forEach((q, ti) => { const X = q[0], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let a = 1; a < 4; a++) for (let d = 0; d < 3; d++) { lo[d] = Math.min(lo[d], X[q[a] * 3 + d]); hi[d] = Math.max(hi[d], X[q[a] * 3 + d]); }
@@ -277,11 +277,12 @@
       const h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], A = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (Math.abs(A) < 1e-14) return false;
       const f = 1 / A, sv = [p[0] - X[a], p[1] - X[a + 1], p[2] - X[a + 2]], uu = f * (sv[0] * h[0] + sv[1] * h[1] + sv[2] * h[2]); if (uu < 0 || uu > 1) return false;
       const qq = [sv[1] * e1[2] - sv[2] * e1[1], sv[2] * e1[0] - sv[0] * e1[2], sv[0] * e1[1] - sv[1] * e1[0]], vv = f * (d[0] * qq[0] + d[1] * qq[1] + d[2] * qq[2]); if (vv < 0 || uu + vv > 1) return false;
-      const t = f * (e2[0] * qq[0] + e2[1] * qq[1] + e2[2] * qq[2]); return t > -0.002 * u && t <= reach || o.through && t < 0 && t >= -back; };
+      const t = f * (e2[0] * qq[0] + e2[1] * qq[1] + e2[2] * qq[2]); const ok = t > -0.002 * u && t <= reach || o.through && t < 0 && t >= -back; if (ok) lastT = Math.max(0, t); return ok; };
+    let lastT = 0; const gapAt = new Float32Array(nv).fill(1e9);
     const cov = new Uint8Array(nv);
     for (let v = 0; v < nv; v++) { const l = Math.hypot(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]) || 1, d = [fl * N[v * 3] / l, fl * N[v * 3 + 1] / l, fl * N[v * 3 + 2] / l], p = [BP[v * 3], BP[v * 3 + 1], BP[v * 3 + 2]], seen = new Set();
       outer: for (let s2 = o.through ? -back - cs : 0; s2 <= reach + cs; s2 += cs * 0.5) { const kk = key(Math.floor((p[0] + d[0] * s2) / cs), Math.floor((p[1] + d[1] * s2) / cs), Math.floor((p[2] + d[2] * s2) / cs)), L = grid.get(kk); if (!L) continue;
-        for (const ti of L) { if (seen.has(ti)) continue; seen.add(ti); if (hit(p, d, tris[ti])) { cov[v] = 1; break outer; } } } }
+        for (const ti of L) { if (seen.has(ti)) continue; seen.add(ti); if (hit(p, d, tris[ti])) { cov[v] = 1; gapAt[v] = lastT; break outer; } } } }
     // eroded: a covered point next to an uncovered one is taken off, o.erode times (welded by place, so seams count as one)
     const tol = 1e-4 * u, wk = new Map(), weld = new Int32Array(nv); for (let v = 0; v < nv; v++) { const k2 = Math.round(BP[v * 3] / tol) + "," + Math.round(BP[v * 3 + 1] / tol) + "," + Math.round(BP[v * 3 + 2] / tol); if (!wk.has(k2)) wk.set(k2, v); weld[v] = wk.get(k2); }
     for (let v = 0; v < nv; v++) if (!cov[v]) cov[weld[v]] = 0; for (let v = 0; v < nv; v++) cov[v] = cov[weld[v]];
@@ -297,10 +298,21 @@
         if (!big) for (const a of comp) cov[a] = 1; }
       for (let v = 0; v < nv; v++) cov[v] = cov[weld[v]]; }
     if (o.never) for (let v = 0; v < nv; v++) if (o.never[v]) cov[weld[v]] = 0;
+    // (the band left drawn round an opening, so the cut edge of the hidden skin can't be seen into: the first ring always, then
+    // further rings only within o.erodeDist of the bare skin (1.2 cm). Two whole rings reached 5-8 cm out along the shoulders,
+    // where the body's triangles are big, and that skin came through the cloth with the arms up; o.erodeDist 0 = whole rings)
+    const bare = []; if (o.erodeDist !== 0) for (let v = 0; v < nv; v++) if (weld[v] === v && !cov[v]) bare.push(v);
+    const eg = new Map(), ec = 0.02 * u, ek = (x, y, z) => Math.floor(x / ec) + "," + Math.floor(y / ec) + "," + Math.floor(z / ec); for (const v of bare) { const k = ek(BP[v * 3], BP[v * 3 + 1], BP[v * 3 + 2]); let L = eg.get(k); if (!L) eg.set(k, L = []); L.push(v); }
+    const ed = (o.erodeDist === undefined ? 0.012 : o.erodeDist) * u, nearBare = v => { const x = BP[v * 3], y = BP[v * 3 + 1], z = BP[v * 3 + 2], i = Math.floor(x / ec), j = Math.floor(y / ec), k = Math.floor(z / ec);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) for (const q of eg.get((i + a) + "," + (j + b) + "," + (k + c)) || []) if (Math.hypot(BP[q * 3] - x, BP[q * 3 + 1] - y, BP[q * 3 + 2] - z) <= ed) return true; return false; };
+    // (and none where the cloth lies within o.tight of the skin (1 cm): with no gap under the cloth's edge the cut can't be seen,
+    // and that tight skin is what came through the cloth at the shoulder with the arms up)
+    const tight = (o.tight === undefined ? 0.01 : o.tight) * u;
     for (let r = 0; r < (o.erode === undefined ? 2 : o.erode); r++) { const off = new Uint8Array(nv); for (let t = 0; t < BT.length; t += 3) { const a = weld[BT[t]], b = weld[BT[t + 1]], c = weld[BT[t + 2]]; if (!cov[a] || !cov[b] || !cov[c]) { off[a] = off[b] = off[c] = 1; } }
-      for (let v = 0; v < nv; v++) if (off[weld[v]]) cov[v] = 0; }
+      for (let v = 0; v < nv; v++) if (off[weld[v]] && (o.erodeDist === 0 || gapAt[weld[v]] > tight && (r === 0 || nearBare(weld[v])))) cov[v] = 0; }
     // (o.never: skin that is never hidden, the hands, feet and head, whatever covers it: a hem or cuff swings off them in a game's own moves)
     if (o.never) for (let v = 0; v < nv; v++) if (o.never[v]) cov[v] = 0;
+    if (o.gapOut) for (let v = 0; v < nv; v++) o.gapOut[v] = gapAt[weld[v]];
     const out = new Uint8Array(nt); for (let t = 0; t < nt; t++) out[t] = cov[BT[t * 3]] && cov[BT[t * 3 + 1]] && cov[BT[t * 3 + 2]] ? 1 : 0;
     return out;
   }
