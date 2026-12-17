@@ -1,0 +1,64 @@
+// Every garment in the walk (Chromium, opened from disk): node test/walk_garments_page_checks.js
+//   BREAK=<name> copies the tool with one part broken on purpose; each must fail its check:
+//   skirtbridge (below the hips each skirt point keeps the weights of the nearer leg: the cloth tears where the nearer leg changes,
+//   across the back of the hem)   bridgein (the cloth in front of and behind a leg is shared with the other leg too: the leg
+//   stepping forward comes through the front of the skirt)
+// Joel 17 Dec 2026, his card "Test every garment in motion": the fixes of the week were measured on the elder's robe; here a man in
+// Clothe's tunic and a woman in Clothe's dress walk two steps (A pose, stride, A pose, the other stride, 8 frames between each).
+// Over every frame: the skirt's edges below the hips pulled past three times their length, and skirt cloth inside the body.
+"use strict";
+const fs = require("fs"), path = require("path"), os = require("os");
+const { chromium } = require("playwright");
+const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
+const BREAKS = {
+  skirtbridge: ["rig_core.js", "bridge: 0.15, bridgeIn: 0.5,", "bridge: 0, bridgeIn: 0.5,"],
+  bridgein: ["rig_core.js", "bridge: 0.15, bridgeIn: 0.5,", "bridge: 0.15, bridgeIn: 0,"],
+};
+// [label, body, Clothe button, most over-stretched edges over the walk, measured 17 Dec: with the fix / without]
+const CASES = [
+  ["man in the tunic", { gender: 1, age: 0.55, muscle: 0.5, weight: 0.5, height: 0.45 }, "clotheTunic", 1500],
+  ["woman in the dress", { gender: 0.05, age: 0.6, muscle: 0.45, weight: 0.45, height: 0.45 }, "clotheDress", 5000],
+];
+let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
+
+(async () => {
+  const t0 = Date.now(), tmp = fs.mkdtempSync(path.join(os.tmpdir(), "meshtailor-walk-"));
+  fs.cpSync(DIR, tmp, { recursive: true, filter: f => !/[\\/](\.git)([\\/]|$)/.test(f) && !/[\\/]test[\\/].*\.(glb|f32)$/.test(f) });
+  if (B) { const br = BREAKS[B]; if (!br) throw new Error("unknown BREAK " + B); const f = path.join(tmp, br[0]), s = fs.readFileSync(f, "utf8"); if (!s.includes(br[1])) throw new Error("BREAK " + B + " no longer matches"); fs.writeFileSync(f, s.replace(br[1], br[2])); }
+  const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--allow-file-access-from-files"] });
+  const errs = [], res = [];
+  for (const [label, body, btn, most] of CASES) {
+    const pg = await (await browser.newContext({ viewport: { width: 800, height: 800 } })).newPage(); pg.on("pageerror", e => errs.push(e.message));
+    await pg.goto("file://" + path.join(tmp, "index.html")); await pg.evaluate(() => { try { localStorage.clear(); localStorage.setItem("clothpin:guide", "1"); } catch (e) {} });
+    await pg.waitForTimeout(1500);
+    await pg.evaluate(b => window.__clothpinApi.newBody(b, "walker"), body);
+    await pg.waitForFunction(() => window.__clothpin.pieces.some(p => p.role === "body") && document.getElementById("loading").hidden, null, { timeout: 180000 });
+    await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#" + btn);
+    await pg.waitForFunction(() => window.__clothpin.pieces.find(q => q.garment) && !window.__clothpin.garmentBusy, null, { timeout: 900000, polling: 1000 });
+    const r = await pg.evaluate(() => {
+      const S = window.__clothpin, A = window.__clothpinApi, P = RigCore.POSES, A0 = P.a.all, st = P.stride, parts = ["upperarm", "forearm", "thigh", "shin"];
+      const K = [{ L: A0, R: A0 }, { L: st.L, R: st.R }, { L: A0, R: A0 }, { L: st.R, R: st.L }], mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t); let n = 0;
+      for (let s = 0; s < 4; s++) for (let j = 0; j < 8; j++) { const t = 0.5 - 0.5 * Math.cos(Math.PI * j / 8), a = K[s], b = K[(s + 1) % 4], pose = { label: "walk", floor: true, L: {}, R: {} };
+        for (const sd of ["L", "R"]) for (const p of parts) pose[sd][p] = mix(Object.assign({}, A0, a[sd])[p], Object.assign({}, A0, b[sd])[p], t); P["__walk" + n++] = pose; }
+      let over = 0, edges = 0, ins = 0, insMax = 0, how = "";
+      for (let k = 0; k < n; k++) { const v = A.showPose("__walk" + k), rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements), bp = rg.parts.find(x => x.p === rg.body), q = rg.parts.find(x => x.p.role === "cloth");
+        const map = A.boneRoles(rg.body.rig.skel).map, F = RigCore.bodyFrame(map, rg.heads), hc = rg.heads[map.thigh_L].clone().add(rg.heads[map.thigh_R]).multiplyScalar(0.5); how = q.how;
+        const X = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), BP = RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), R = q.rest, T = q.T;
+        const up = i => (R[i * 3] - hc.x) * F.up.x + (R[i * 3 + 1] - hc.y) * F.up.y + (R[i * 3 + 2] - hc.z) * F.up.z;
+        const ii = RigCore.insidePoints(BP, rg.bodyT, X, 0.002 * S.unit).filter(i => up(i) < 0).length; ins += ii; insMax = Math.max(insMax, ii);
+        for (let t = 0; t < T.length; t += 3) for (const [a, b] of [[T[t], T[t + 1]], [T[t + 1], T[t + 2]], [T[t], T[t + 2]]]) { if (up(a) >= -0.05 * S.unit || up(b) >= -0.05 * S.unit) continue; const l0 = Math.hypot(R[a * 3] - R[b * 3], R[a * 3 + 1] - R[b * 3 + 1], R[a * 3 + 2] - R[b * 3 + 2]); if (l0 < 0.003 * S.unit) continue; edges++;
+          if (Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / l0 > 3) over++; }
+        A.closePose(); }
+      for (let k = 0; k < n; k++) delete P["__walk" + k];
+      return { frames: n, over, edges, ins, insMax, how };
+    });
+    res.push([label, most, r]); await pg.close();
+  }
+  for (const [label, most, r] of res) {
+    check("walk, " + label + ": the skirt below the hips tears nowhere: " + most + " or fewer edge-frames pulled past three times their length over the walk (break skirtbridge)", r.over <= most, r.over + " of " + r.edges + " over " + r.frames + " frames; weights " + r.how);
+    check("walk, " + label + ": no skirt cloth below the hip joints goes into the body in any frame (break bridgein)", r.ins === 0, r.ins + " in all, at most " + r.insMax + " in a frame");
+  }
+  check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
+  console.log("walk: " + res.map(([l, , r]) => l + " " + r.over).join(", ") + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");
+  await browser.close(); process.exit(fails ? 1 : 0);
+})();

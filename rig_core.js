@@ -407,7 +407,7 @@
   // and pushed out of capsules round the thighs, shins, hips and trunk (each the body's skin round that bone, its
   // SWINGSET.capPct percentile distance, plus SWINGSET.margin), SWINGSET.iters steps. The game does the same with a spring
   // (the export carries these settings and capsules: swingExport).
-  const SWINGSET = { noSleeves: true, minShare: 0.05, free: [0.01, 0.03], hipFade: 0.08, sleeveFrom: [0.3, 0.5], sleeveAt: [0.5, 1.25, 1.65], stiff: 0.15, grav: 0, iters: 60, capPct: 0.95, margin: 0.012, damping: 0.1, acrossBand: 0.03, keepGap: 0.08, skirtFree: [0.02, 0.06], shareSmooth: 100, extra: 0.015, legSide: 0.04, sleeveExtra: 0.08 };
+  const SWINGSET = { noSleeves: true, minShare: 0.05, bridge: 0.15, bridgeIn: 0.5, free: [0.01, 0.03], hipFade: 0.08, sleeveFrom: [0.3, 0.5], sleeveAt: [0.5, 1.25, 1.65], stiff: 0.15, grav: 0, iters: 60, capPct: 0.95, margin: 0.012, damping: 0.1, acrossBand: 0.03, keepGap: 0.08, skirtFree: [0.02, 0.06], shareSmooth: 100, extra: 0.015, legSide: 0.04, sleeveExtra: 0.08 };
   const SWING_DIRS = ["f", "fl", "l", "bl", "b", "br", "r", "fr"];
   // the swing chains of a skeleton (bones: [{ name, parent, kind, swing? }], heads: Vector3 a bone at rest), the capsules
   // round the body (body: { P, idx, w, k }, map: bone roles), and the frame. Returns null when there are none.
@@ -454,7 +454,12 @@
         return Math.min(x.distanceTo(A.clone().addScaledVector(ab, t)), c.r + SWINGSET.keepGap * u); })); }
     // which arm a point of the skin is on: bones under each upper arm
     const armOf = bones.map((b, i) => { let k = i; while (k >= 0) { if (k === map.upperarm_L) return "L"; if (k === map.upperarm_R) return "R"; k = bones[k].parent; } return null; });
-    return { chains, caps, F, hc, z, armOf, arms: { L: [map.upperarm_L, map.forearm_L, map.hand_L], R: [map.upperarm_R, map.forearm_R, map.hand_R] }, heads };
+    const legOf = bones.map((b, i) => { let k = i; while (k >= 0) { if (k === map.thigh_L) return "L"; if (k === map.thigh_R) return "R"; k = bones[k].parent; } return null; });
+    const twin = bones.map(b => { const nm = b.name, o = /_l$/.test(nm) ? nm.replace(/_l$/, "_r") : /_r$/.test(nm) ? nm.replace(/_r$/, "_l") : /_L$/.test(nm) ? nm.replace(/_L$/, "_R") : /_R$/.test(nm) ? nm.replace(/_R$/, "_L") : null; return o ? bones.findIndex(x => x.name === o) : -1; });
+    // (each leg's middle across the body and its thickness, at the hip joint and at the knee, for the skirt between the legs)
+    const capR = nm => (caps.find(c => c.name === nm) || { r: 0.06 * u }).r, at = (k) => ({ s: heads[k].clone().sub(hc).dot(F.side), h: heads[k].clone().sub(hc).dot(F.up) });
+    const legSide = { L: { top: at(map.thigh_L), knee: at(map.shin_L), rTop: capR("thigh_L"), rKnee: capR("shin_L") }, R: { top: at(map.thigh_R), knee: at(map.shin_R), rTop: capR("thigh_R"), rKnee: capR("shin_R") } };
+    return { chains, caps, F, hc, z, armOf, legOf, twin, legSide, arms: { L: [map.upperarm_L, map.forearm_L, map.hand_L], R: [map.upperarm_R, map.forearm_R, map.hand_R] }, heads };
   }
   // a garment's weights with its free cloth on the swing bones. G: its points at rest (flat xyz, same frame as the heads),
   // wt: { idx, w, k }, rig: swingRig's, surf: the body's surface (surface()). Returns { idx, w, k: 4, swung: points moved }
@@ -498,6 +503,19 @@
             const t0 = seg(a0, a1), t1 = seg(a1, a2), d0 = p.distanceTo(a0.clone().lerp(a1, t0)), d1 = p.distanceTo(a1.clone().lerp(a2, t1)), at = d0 <= d1 ? t0 : 1 + t1;
             al = free * sm((at - o.sleeveFrom[0]) / (o.sleeveFrom[1] - o.sleeveFrom[0])); const ids = [up.ids[0], lo.ids[0], lo.ids[1]]; list = along(o.sleeveAt, at).map(([k, f]) => [ids[k], f]); } }
         put(arm[s], 1 - al); if (list && al > 0) { give(list, share * al); did = true; } }
+      // the skirt between the legs (17 Dec 2026, every garment in motion: a fitted dress lies in front of and behind the legs, so
+      // little of it can swing, and its cloth copied from the nearer leg tore where the nearer leg changes, across the back of the
+      // hem in the stride): below the hips the legs' share is split between the two legs by where the point lies between them, in
+      // the same proportions down each leg, so the cloth passes smoothly from one leg to the other; SWINGSET.bridge, 0 = off)
+      if (skirt && o.bridge > 0 && rig.legOf) { p.set(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]); const q0 = p.clone().sub(rig.hc), hgt = q0.dot(F.up), sd = q0.dot(F.side), f = sm(-hgt / (o.bridge * u));
+        // (only the cloth between the legs' inner sides is shared: cloth in front of or behind a leg stays with that leg, or the leg
+        // stepping forward comes through it; o.bridgeIn: how far into each leg's thickness the sharing reaches, as a share of it)
+        const lerp = (L, h) => { const t = Math.min(1, Math.max(0, (h - L.top.h) / (L.knee.h - L.top.h || -1e-9))); return { s: L.top.s + (L.knee.s - L.top.s) * t, r: L.rTop + (L.rKnee - L.rTop) * t }; };
+        const gl = lerp(rig.legSide.L, hgt), gr = lerp(rig.legSide.R, hgt), dir = Math.sign(gl.s - gr.s) || 1, mid = (gl.s + gr.s) / 2;
+        let sL = gl.s - dir * o.bridgeIn * gl.r, sR = gr.s + dir * o.bridgeIn * gr.r; if ((sL - sR) * dir < 0.02 * u) { sL = mid + dir * 0.01 * u; sR = mid - dir * 0.01 * u; }
+        if (f > 0) { const pro = new Map(); let mL = 0, mR = 0; for (const [b, x] of rest) { const lg = rig.legOf[b]; if (!lg) continue; const key = lg === "L" ? b : rig.twin[b]; if (key < 0) continue; pro.set(key, (pro.get(key) || 0) + x); if (lg === "L") mL += x; else mR += x; }
+          const tot = mL + mR; if (tot > 0 && pro.size) { const tL = Math.min(1, Math.max(0, (sd - sR) / (sL - sR || 1e-9))), nL = (1 - f) * mL + f * tot * tL, nR = (1 - f) * mR + f * tot * (1 - tL);
+            for (const b of [...rest.keys()]) if (rig.legOf[b]) rest.delete(b); for (const [b, x] of pro) { const sh = x / tot; if (nL * sh > 0) rest.set(b, (rest.get(b) || 0) + nL * sh); const r2 = rig.twin[b]; if (r2 >= 0 && nR * sh > 0) rest.set(r2, (rest.get(r2) || 0) + nR * sh); } } } }
       // the skirt: below the hip joints the rest moves onto the two nearest chains, by height
       const restSum = [...rest.values()].reduce((a, x) => a + x, 0); let al = 0, list = null;
       if (skirt && restSum > 0) { const q = p.clone().sub(rig.hc), hgt = q.dot(F.up); al = share[i];
