@@ -3424,7 +3424,7 @@
         // (the filled weights are kept with the piece until it, the body or its bones change: the fill takes some seconds)
         const ck = inpaint ? wtKey(p, body) : null;
         if (ck && p.wtCache && p.wtCache.key === ck) wt = p.wtCache.wt;
-        else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : (inpaint && S.clothSmooth) || 6, surf, inpaint, k: inpaint && !S.noCloth8 && (body.rig.k || 4) === 8 ? 8 : 4 }); if (ck) p.wtCache = { key: ck, wt }; }
+        else { wt = RigCore.transferWeights(bodyW, G, geo.index ? geo.index.array : null, { rigid, smooth: S.noWeightSmooth ? 0 : 6, surf, inpaint, k: inpaint && !S.noCloth8 && (body.rig.k || 4) === 8 ? 8 : 4 }); if (ck) p.wtCache = { key: ck, wt }; }
         how = rigid ? "one bone" : inpaint ? "copied, filled" + (wt.k === 8 ? ", 8 a point" : "") : "copied";
         // (a fitted soft piece: a belt or strap is worn on the trunk, so what it read off the thighs and upper arms goes to the
         // bone above them (Tobb's belt pulled 71% out of shape down his thighs in a crouch, 4 Dec; flag noFitFold, break fitfold))
@@ -3493,7 +3493,7 @@
   function wtKey(p, body) {
     const A = p.mesh.geometry.attributes.position; let h = 0; for (let i = 0; i < A.array.length; i++) h = (h * 31 + Math.round(A.array[i] * 1e5)) | 0;
     body.mesh.updateMatrixWorld(); let hb = 0; for (const b of body.rig.skel.bones) for (const x of b.world) hb = (hb * 31 + Math.round(x * 1e5)) | 0;
-    return [A.count, h, p.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), body.mesh.uuid, body.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), hb, S.unit, S.noCloth8 ? 0 : 1, S.clothSmooth || 6].join("|");
+    return [A.count, h, p.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), body.mesh.uuid, body.mesh.matrixWorld.elements.map(x => x.toFixed(5)).join(","), hb, S.unit, S.noCloth8 ? 0 : 1].join("|");
   }
   // which bone is which: from the names, then whatever the user clicked (by bone name, saved with the work)
   function boneRoles(sk) {
