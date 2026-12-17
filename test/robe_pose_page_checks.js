@@ -47,9 +47,9 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     out.t = sleeve("t"); out.armsup = sleeve("armsup"); out.crouch = sleeve("crouch"); out.stride = sleeve("stride"); A.closePose();
     // below the hip joints: the weights as the plain copy would give them
     const rg = A.riggedGroup(true), q = rg.parts.find(x => x.p === g), map = A.boneRoles(rg.body.rig.skel).map, F = RigCore.bodyFrame(map, rg.heads), hj = rg.heads[map.thigh_L].clone().add(rg.heads[map.thigh_R]).multiplyScalar(0.5);
-    const bp = rg.parts.find(x => x.p === rg.body), plain = RigCore.transferWeights({ P: rg.bodyRest, T: rg.bodyT, idx: bp.idx, w: bp.w, k: bp.k }, q.rest, q.T, { smooth: 6 });
+    const bp = rg.parts.find(x => x.p === rg.body), plain = RigCore.transferWeights({ P: rg.bodyRest, T: rg.bodyT, idx: bp.idx, w: bp.w, k: bp.k }, q.rest, q.T, { smooth: 6, k: q.k || 4 });
     let below = 0, diff = 0; for (let i = 0; i < q.rest.length / 3; i++) { if ((q.rest[i * 3] - hj.x) * F.up.x + (q.rest[i * 3 + 1] - hj.y) * F.up.y + (q.rest[i * 3 + 2] - hj.z) * F.up.z >= -0.05 * S.unit) continue; below++;
-      let d = 0; for (let k = 0; k < 4; k++) { const b = plain.idx[i * 4 + k]; let w2 = 0; for (let k2 = 0; k2 < 4; k2++) if (q.idx[i * 4 + k2] === b) w2 = q.w[i * 4 + k2]; d += Math.abs(plain.w[i * 4 + k] - w2); } if (d > 0.05) diff++; }
+      const K = q.k || 4, PK = plain.k || 4; let d = 0; for (let k = 0; k < PK; k++) { const b = plain.idx[i * PK + k]; let w2 = 0; for (let k2 = 0; k2 < K; k2++) if (q.idx[i * K + k2] === b) w2 = q.w[i * K + k2]; d += Math.abs(plain.w[i * PK + k] - w2); } if (d > 0.05) diff++; }
     out.skirt = { below, diff };
     // the export names the ruled-out pose
     const ex = A.riggedGroup(true, null, true), em = ex.parts.find(x => x.p === g); out.exportRuled = em && em.mesh.userData.ruledOutPoses || null;

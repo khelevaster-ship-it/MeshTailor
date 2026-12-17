@@ -160,9 +160,9 @@
     return [nx / l, ny / l, nz / l];
   }
   // four (bone, weight) pairs a point, kept as the four biggest and summing to 1
-  function top4(m, idx, w, o) {
-    const e = [...m.entries()].filter(a => a[1] > 1e-6).sort((a, b) => b[1] - a[1]).slice(0, 4); let s = 0; for (const a of e) s += a[1];
-    for (let k = 0; k < 4; k++) { idx[o + k] = k < e.length ? e[k][0] : 0; w[o + k] = k < e.length && s > 0 ? e[k][1] / s : 0; }
+  function top4(m, idx, w, o, K) {
+    K = K || 4; const e = [...m.entries()].filter(a => a[1] > 1e-6).sort((a, b) => b[1] - a[1]).slice(0, K); let s = 0; for (const a of e) s += a[1];
+    for (let k = 0; k < K; k++) { idx[o + k] = k < e.length ? e[k][0] : 0; w[o + k] = k < e.length && s > 0 ? e[k][1] / s : 0; }
     if (!e.length) w[o] = 1;
   }
   // body: { P, T, idx (4 a point), w (4 a point) } in the same space as the garment's points G (flat xyz), whose
@@ -208,8 +208,51 @@
       }
       for (let i = 0; i < n; i++) maps[i] = cur.get(weld[i]);
     }
+    // (opts.k 8: eight weights a point, as the body has, so cloth on the skin bends with every bone the skin does)
+    if (opts.k === 8) { const i8 = new Uint16Array(n * 8), w8 = new Float32Array(n * 8); for (let i = 0; i < n; i++) top4(maps[i], i8, w8, i * 8, 8); return { idx: i8, w: w8, k: 8 }; }
     for (let i = 0; i < n; i++) top4(maps[i], idx, w, i * 4);
     return { idx, w };
+  }
+
+  /* ---------- arms and sleeves (sleeve plan, 16 Dec 2026) ---------- */
+  // For the sleeve checks: which cloth is a sleeve and how far along its arm. (Stage 2 of the plan, a sleeve weighted as a tube
+  // round its arm, was built and measured: no better than the copy and fill once the cloth keeps eight weights as the skin does,
+  // so it was left out; see the checks' notes.)
+  // limbChains: each arm as a line (shoulder joint, elbow, wrist, an estimated hand end) and the trunk and legs as segments,
+  // from the bone heads (THREE vectors or [x,y,z]) and the role map
+  function limbChains(heads, map) {
+    const h = i => { const v = heads[i]; return v === undefined ? null : Array.isArray(v) ? v : [v.x, v.y, v.z]; };
+    const arms = {}, core = [], seg = (a, b) => { if (a && b) core.push([a, b]); };
+    for (const s of SIDES) { const u = h(map["upperarm_" + s]), f = h(map["forearm_" + s]), w = h(map["hand_" + s]); if (!u || !f || !w) return null;
+      const lf = Math.hypot(w[0] - f[0], w[1] - f[1], w[2] - f[2]), d = [w[0] - f[0], w[1] - f[1], w[2] - f[2]].map(q => q / (lf || 1));
+      const e = w.map((q, k) => q + d[k] * 0.75 * lf), pts = [u, f, w, e], cum = [0]; for (let k = 1; k < 4; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1], pts[k][2] - pts[k - 1][2]));
+      arms[s] = { pts, cum, len: cum[3] }; }
+    const mid = (a, b) => a && b ? a.map((q, k) => (q + b[k]) / 2) : null, hips = h(map.hips) || mid(h(map.thigh_L), h(map.thigh_R)), chest = h(map.chest) || mid(h(map.upperarm_L), h(map.upperarm_R));
+    seg(hips, chest); seg(chest, h(map.head)); for (const s of SIDES) { seg(hips, h(map["thigh_" + s])); seg(h(map["thigh_" + s]), h(map["shin_" + s])); seg(h(map["shin_" + s]), h(map["foot_" + s])); }
+    return { arms, core };
+  }
+  // nearest point on a polyline: [distance, distance along it (s), segment]
+  function onLine(pts, cum, x, y, z) { let best = [Infinity, 0, 0];
+    for (let k = 0; k + 1 < pts.length; k++) { const a = pts[k], b = pts[k + 1], ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2] || 1e-12;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * ab[0] + (y - a[1]) * ab[1] + (z - a[2]) * ab[2]) / l2)), d = Math.hypot(a[0] + ab[0] * t - x, a[1] + ab[1] * t - y, a[2] + ab[2] * t - z);
+      if (d < best[0]) best = [d, cum[k] + t * (cum[k + 1] - cum[k]), k]; }
+    return best; }
+  // which points belong to an arm (or its sleeve): nearer that arm's line than the trunk's and the legs' and out past the shoulder
+  // joint; for cloth (T given) only what joins up over the cloth with the sleeve's middle (so a skirt beside a hanging hand is
+  // not taken for a sleeve). Returns { side: Int8Array (0 none, 1 L, 2 R), s: Float32Array (distance along the arm) }
+  function armParts(P, T, ch) {
+    const n = P.length / 3, side = new Int8Array(n), sv = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2]; let dc = Infinity; for (const [a, b] of ch.core) dc = Math.min(dc, onLine([a, b], [0, 1], x, y, z)[0]);
+      let bs = 0, bd = Infinity, bsv = 0; SIDES.forEach((s, k) => { const A = ch.arms[s], r = onLine(A.pts, A.cum, x, y, z); if (r[0] < bd) { bd = r[0]; bs = k + 1; bsv = r[1]; } });
+      if (bd < dc && bsv > 0.02 * ch.arms[SIDES[bs - 1]].len) { side[i] = bs; sv[i] = bsv; } }
+    if (T && T.length) { const tol = 1e-7, weld = new Int32Array(n), first = new Map();
+      for (let i = 0; i < n; i++) { const k = Math.round(P[i * 3] / tol * 1e-3) + "," + Math.round(P[i * 3 + 1] / tol * 1e-3) + "," + Math.round(P[i * 3 + 2] / tol * 1e-3); if (!first.has(k)) first.set(k, i); weld[i] = first.get(k); }
+      const nb = new Map(), link = (a, b) => { if (a === b) return; let q = nb.get(a); if (!q) nb.set(a, q = []); q.push(b); };
+      for (let t = 0; t < T.length; t += 3) { const a = weld[T[t]], b = weld[T[t + 1]], c = weld[T[t + 2]]; link(a, b); link(b, a); link(b, c); link(c, b); link(a, c); link(c, a); }
+      const keep = new Uint8Array(n), st = []; for (let i = 0; i < n; i++) { const w = weld[i]; if (side[w] && !keep[w]) { const L = ch.arms[SIDES[side[w] - 1]], f = sv[w] / L.len; if (f > 0.35 && f < 0.6) { keep[w] = 1; st.push(w); } } }
+      while (st.length) { const i = st.pop(); for (const j of nb.get(i) || []) if (!keep[j] && side[j] === side[i]) { keep[j] = 1; st.push(j); } }
+      for (let i = 0; i < n; i++) if (!keep[weld[i]]) side[i] = 0; }
+    return { side, s: sv };
   }
 
   /* ---------- skinning on the processor (for the pose check's count) ---------- */
@@ -301,6 +344,14 @@
     stride: { label: "Stride", floor: true,
       L: { upperarm: [0.18, -1, -0.38], forearm: [0.14, -1, -0.1], thigh: [0.04, -1, 0.5], shin: [0.04, -1, 0.08] },
       R: { upperarm: [0.18, -1, 0.42], forearm: [0.12, -0.75, 0.75], thigh: [0.04, -1, -0.32], shin: [0.04, -1, -0.62] } },
+    // the sleeve range (16 Dec 2026, Joel: "thumb is through cloth, arm looks broken at some angles"): the arm poses a sleeve
+    // must survive, as studios test them: the elbow bent square and bent far, reaching forward, across the chest, and the
+    // arms hanging straight down at the sides (the legs stand)
+    elbow90: { label: "Elbow bent", range: "sleeve", all: { upperarm: [0.15, -1, 0], forearm: [0.1, 0, 1], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
+    elbow130: { label: "Elbow bent far", range: "sleeve", all: { upperarm: [0.15, -1, 0.1], forearm: [0.05, 0.6, 0.8], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
+    reach: { label: "Reach forward", range: "sleeve", all: { upperarm: [0.2, -0.1, 1], forearm: [0.15, 0, 1], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
+    across: { label: "Arms across", range: "sleeve", all: { upperarm: [-0.5, -0.4, 0.8], forearm: [-0.9, 0, 0.4], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
+    armsdown: { label: "Arms down", range: "sleeve", all: { upperarm: [0.05, -1, 0], forearm: [0.05, -1, 0], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
   };
   // how far a pose folds each knee (degrees between the thigh's and the shin's directions in the pose; a part the pose leaves
   // alone counts as straight): { L, R }
@@ -406,6 +457,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, limbChains, armParts, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

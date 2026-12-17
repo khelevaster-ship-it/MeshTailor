@@ -781,6 +781,29 @@
     const sides = m.sides.map(q => Math.abs(q[0] - m.armholeY) < 1e-9 ? [ay, q[1]] : q).filter((q, k, a) => k === 0 || q[0] < a[0][0] - 1e-6);
     return Object.assign({}, m, { armholeY: ay, sides, sleeve: Object.assign({}, m.sleeve, { width: w }), sleeveFit: { upper: G.upper, hand: G.hand, depth: [d0, d], cuff: [w0, w] } });
   }
+  // Sleeves end at the wrist (16 Dec 2026, Joel's card: "End sleeves at the wrist", after "thumb is through cloth"): the robe's
+  // cuff reached past the wrist, so the hand stood inside the sleeve and its thumb came through the cloth in every arm pose.
+  // Studios end a sleeve at the wrist with its cuff on the forearm's last twist bone; a sleeve longer than that is cut back so
+  // its cuff sits at the wrist: the arm's narrowest round between 55% and 88% of its reach (measured across its own line);
+  // a shorter sleeve is left as it is. Break wristcuff
+  function armWrist(L, P, arms) {
+    const H = L.H, mA = L.mid(L.armpit), hw = 1.1 * L.half(L.armpit + 0.01 * H); let best = Infinity;
+    for (const sd of [1, -1]) { const A = arms && arms[sd]; if (!A) return null; const pts = [];
+      for (let i = 0; i < P.length; i += 3) if (sd * (P[i] - mA[0]) > hw && P[i + 1] > L.crotch) { const d = [P[i] - A.o[0], P[i + 1] - A.o[1], P[i + 2] - A.o[2]];
+        pts.push([d[0] * A.a[0] + d[1] * A.a[1] + d[2] * A.a[2], d[0] * A.up[0] + d[1] * A.up[1] + d[2] * A.up[2], d[0] * A.fw[0] + d[1] * A.fw[1] + d[2] * A.fw[2]]); }
+      let len = 0; for (const q of pts) len = Math.max(len, q[0]); if (len <= 0) return null;
+      const g = (t0, t1) => { const h = pts.filter(q => q[0] >= t0 * len && q[0] <= t1 * len).map(q => [q[1], q[2]]); return h.length >= 12 ? perim(hull2(h)) : Infinity; };
+      let mn = Infinity, at = 0; for (let t = 0.55; t < 0.88; t += 0.01) { const v = g(t, t + 0.02); if (v < mn) { mn = v; at = (t + 0.01) * len; } }
+      if (isFinite(mn)) best = Math.min(best, at); }
+    return isFinite(best) ? best : null;
+  }
+  function wristCuff(m, L, P, arms) {
+    if (!m.sleeve || BRK === "wristcuff") return m; const wr = armWrist(L, P, arms); if (!wr) return m;
+    const tip = m.top[m.top.length - 1], a = m.top[m.top.length - 2], half = m.sides[0][1], want = half + wr;
+    if (!(tip[0] > want + 1e-6) || !(a[0] < want)) return Object.assign({}, m, { sleeveEnd: { wrist: wr, was: tip[0] - half, now: tip[0] - half } });
+    const k = (want - a[0]) / (tip[0] - a[0]), nt = [want, a[1] + (tip[1] - a[1]) * k];
+    return Object.assign({}, m, { top: m.top.slice(0, -1).concat([nt]), sleeveEnd: { wrist: wr, was: tip[0] - half, now: want - half } });
+  }
   // pf.sizes: the same garment at several index bodies; the one nearest this body (its shoulder height and chest) is used
   function indexPatternM(pf, L, bodyP, u) {
     if (pf.sizes) { const H0 = L.H, y = shoulderTop(L, bodyP, u), ch = trunkGirth(L, L.armpit - 0.03 * H0), mm = u / 1000; let best = null, bs = Infinity;
@@ -985,6 +1008,7 @@
       m = rd.belt && wt ? Object.assign({}, pr.m, { sides: pr.m.sides.filter(q => Math.abs(q[0] - wt[0]) > 1e-6) }) : pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
     if (inp.fit) m = fitPattern(m, rd.readings || {}, +inp.fit, { belted: !!rd.belt });
     if (inp.fit && m.sleeve) m = fitSleeve(m, L, B.P, +inp.fit, armLines(L, B.P));
+    if (m.sleeve) m = wristCuff(m, L, B.P, armLines(L, B.P));
     const fine = inp.fine === undefined ? 1 : inp.fine;
     // progress for the page's bar (inp.onStep(text, share done)): each hanging frame weighed by its cost (a trial
     // round's 3 cm cloth 1, the garment's own cloth 2.25, the full-detail cloth after it 9); the finishing takes the last 12%
@@ -997,7 +1021,7 @@
     const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
     return { x: new Float32Array(x), T: new Uint32Array(M.T), uv: new Float32Array(M.uv), side: new Int8Array(M.side), kind: M.kind, inBand: r.band ? new Uint8Array(r.band.inBand) : null,
       pattern: r.pattern, belt: rd.belt, type: rd.type,
-      report: { sleeveFit: m.sleeveFit || null, fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
+      report: { sleeveFit: m.sleeveFit || null, sleeveEnd: m.sleeveEnd || null, fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
   }
 
   // ---------- Stage 6: picture, paint, belt, boots, gear ----------
@@ -1473,7 +1497,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { indexPatternM, armLines, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
+  const api = { indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);
