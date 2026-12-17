@@ -285,6 +285,17 @@
     // eroded: a covered point next to an uncovered one is taken off, o.erode times (welded by place, so seams count as one)
     const tol = 1e-4 * u, wk = new Map(), weld = new Int32Array(nv); for (let v = 0; v < nv; v++) { const k2 = Math.round(BP[v * 3] / tol) + "," + Math.round(BP[v * 3 + 1] / tol) + "," + Math.round(BP[v * 3 + 2] / tol); if (!wk.has(k2)) wk.set(k2, v); weld[v] = wk.get(k2); }
     for (let v = 0; v < nv; v++) if (!cov[v]) cov[weld[v]] = 0; for (let v = 0; v < nv; v++) cov[v] = cov[weld[v]];
+    // (specks: a ray can slip through the cloth between its triangles' edges, leaving a few skin points "bare" deep under the
+    // cloth; each speck was then eroded two rings in every pose, so holes of skin stayed drawn under the cloth and showed through
+    // it, the arms-up shoulder most. The cloth has no holes but its openings, so a small bare patch walled in by covered skin is
+    // covered; o.speck: the most points a speck can have, 0 = off)
+    const speck = o.speck === undefined ? 40 : o.speck;
+    if (speck > 0) { const nbr = new Map(), add = (a, b) => { let L = nbr.get(a); if (!L) nbr.set(a, L = []); L.push(b); };
+      for (let t = 0; t < BT.length; t += 3) { const a = weld[BT[t]], b = weld[BT[t + 1]], c = weld[BT[t + 2]]; add(a, b); add(b, a); add(b, c); add(c, b); add(c, a); add(a, c); }
+      const seen = new Uint8Array(nv); for (let v = 0; v < nv; v++) { if (weld[v] !== v || cov[v] || seen[v] || (o.never && o.never[v])) continue; const comp = [v], st = [v]; seen[v] = 1; let big = false;
+        while (st.length) { const a = st.pop(); for (const b of nbr.get(a) || []) if (!cov[b] && !seen[b]) { seen[b] = 1; if (o.never && o.never[b]) big = true; comp.push(b); st.push(b); } if (comp.length > speck) big = true; }
+        if (!big) for (const a of comp) cov[a] = 1; }
+      for (let v = 0; v < nv; v++) cov[v] = cov[weld[v]]; }
     if (o.never) for (let v = 0; v < nv; v++) if (o.never[v]) cov[weld[v]] = 0;
     for (let r = 0; r < (o.erode === undefined ? 2 : o.erode); r++) { const off = new Uint8Array(nv); for (let t = 0; t < BT.length; t += 3) { const a = weld[BT[t]], b = weld[BT[t + 1]], c = weld[BT[t + 2]]; if (!cov[a] || !cov[b] || !cov[c]) { off[a] = off[b] = off[c] = 1; } }
       for (let v = 0; v < nv; v++) if (off[weld[v]]) cov[v] = 0; }
