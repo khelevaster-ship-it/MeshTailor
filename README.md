@@ -115,7 +115,8 @@ watching that check fail. The results are AI-made and checked by their author.
 | New garment: pattern and cloth | `node test/garment_checks.js`, `cloth_quality_checks.js` | 13 and 6 pass |
 | New garment: reading a cut | `node test/read_checks.js` | 13 pass |
 | Reading a cut under a pelt, a strap or with a standing collar | `node test/read_cover_checks.js` | 4 pass; 3 breaks each fail |
-| Labels, the type and kinds cards | `node test/type_card_checks.js` | 8 pass; 4 breaks each fail |
+| Labels, the type and kinds cards (the card also says the cut reads as a tunic or dress) | `node test/type_card_checks.js` | 9 pass; 5 breaks each fail |
+| The garment's family read from an unlabelled cut by itself (cloth plan stage 5, 18 Dec 2026): tunic family (tunics, shirts, dresses, togas, robes) when the top is above the armpits and closed; open front when a gap of 35 degrees or more runs down the waist; a skirt when the top is at the waist and the cloth crosses between the legs at mid-thigh; trousers when it doesn't (the plan's crotch rule). Only the tunic family has patterns: any other family is said so and nothing is made, as for a label with no pattern | `node test/family_checks.js` | 6 pass on made-up garments; 2 breaks (DRAPE_BREAK=crotchrule, openfront) each fail |
 | What each accessory is (kinds; a garment such as a tunic or underwear is known by its name and left alone) | `node test/fit_kind_checks.js` | 7 pass; 5 breaks each fail |
 | How well an accessory sits (the fit measures) | `node test/fit_measure_checks.js` | 6 pass; 4 breaks each fail |
 | A soft piece seated smoothly (pelt, strap: walls kept, floating pulled in, sunk pushed out, refit agrees, a worse fit falls back) | `node test/fit_seat_checks.js` | 6 pass; 5 breaks each fail |

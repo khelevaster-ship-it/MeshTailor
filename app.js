@@ -1700,6 +1700,11 @@
         makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
         const rd = (await runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; S.lastTypeRead = { secs: +((performance.now() - tr) / 1000).toFixed(1), type: rd.type, notes: rd.notes };
         $("making").hidden = true;
+        // (the family comes first: the tunic family (tunics, shirts, dresses, togas, robes) is made; a skirt, trousers or an open
+        // front is said so and nothing is made, as for a label with no pattern yet (cloth plan stage 5; flag noFamilyRead, break familyread))
+        const fam = rd.family; S.lastFamily = fam;
+        if (fam && fam.family !== "tunic" && !S.noFamilyRead) { const nm = { skirt: "skirt", trousers: "trousers", open: "open-front garment (a coat or open robe)" }[fam.family] || fam.family;
+          toast("The " + p.name + " reads as a " + nm + ": " + fam.why.join("; ") + ". MeshTailor has no pattern for that yet (only tunics, shirts, dresses, togas and robes), so nothing was made. If it is one of those, name it so in MeshShears.", 7000); return null; }
         const pick = await typeCard(p, rd); if (!pick) { toast("Nothing was made. The " + p.name + " is as it was.", 2500); return null; }
         if (!S.pieces.includes(p)) return null;
         p.opts.gType = pick; p.opts.gTypeConfirmed = true; inp.shoulders = pick; if (S.sel === p) $("gType").value = pick; markDirty();
@@ -1949,7 +1954,7 @@
       const box = $("typeCard"), t = rd.type, two = t.shoulders === "two";
       $("typeCardTitle").textContent = "New " + p.name + ": " + (two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
       const why = (rd.notes || []).filter(n => /under another piece/.test(n));
-      $("typeCardWhy").textContent = (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
+      $("typeCardWhy").textContent = (rd.family ? "It reads as a tunic or dress (" + rd.family.why.join("; ") + "). " : "") + (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
       const ks = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment).map(q => q.name + ": " + FitCore.KIND_TEXT[pieceKind(q)].toLowerCase() + (q.opts.kind || FitCore.kindByName(q.name) ? "" : " (guessed)"));
       $("typeCardKinds").textContent = ks.length ? "The other pieces will be fitted as: " + ks.join("; ") + ". Change any in its piece card." : "";
       $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two);

@@ -482,6 +482,30 @@
     }
     return parts.sort((a, b) => b.n - a.n);
   }
+  // the garment's family, read from a cut as it lies on the body (cloth plan stage 5, the type chooser; the crotch rule): its top
+  // above the armpits or at the waist, and at mid-thigh whether the cloth bridges the gap between the legs (a skirt, or a tunic's
+  // or dress's skirt) or wraps each leg alone (trousers); at the waist, a gap of o.gap or more in the cloth round the trunk is an
+  // open front (a coat or open robe). Returns { family: "tunic" | "skirt" | "trousers" | "open", why: [...] }: "tunic" covers
+  // dresses and robes too (their length is read later); a wrap from the waist that stops above mid-thigh is a short skirt
+  function readFamily(field, u, bodyP, G, o) {
+    o = Object.assign({ gap: 35, near: 0.012, band: 0.25 }, o || {}); const L = bodyLandmarks(field, u, bodyP), H = L.H, n = G.length / 3, why = [];
+    let top = -Infinity, bot = Infinity; for (let i = 0; i < n; i++) { top = Math.max(top, G[i * 3 + 1]); bot = Math.min(bot, G[i * 3 + 1]); }
+    const upper = top > L.armpit - 0.05 * H, yT = L.crotch - 0.12 * H, yW = (L.crotch + L.armpit) / 2; why.push("top " + (upper ? "above the armpits" : "at or below the waist"));
+    // mid-thigh: the two legs, and the cloth in the gap between their inner sides
+    let legs = null, bridge = null;
+    if (bot < yT) { const ps = sliceParts(field, yT, 0.0065 * u).slice(0, 2);
+      if (ps.length === 2) { const [A, B] = ps[0].cx < ps[1].cx ? ps : [ps[1], ps[0]], inL = A.hx, inR = B.lx, mx = (inL + inR) / 2, half = Math.max(0.004 * u, o.band * (inR - inL) / 2);
+        let k = 0; for (let i = 0; i < n; i++) if (Math.abs(G[i * 3 + 1] - yT) < o.near * u && Math.abs(G[i * 3] - mx) < half) k++;
+        bridge = BRK === "crotchrule" ? true : k > 0; legs = { gap: +((inR - inL) / u).toFixed(3) }; why.push(bridge ? "at mid-thigh the cloth crosses between the legs (" + k + " points)" : "at mid-thigh each leg is wrapped alone"); } }
+    else why.push("ends above mid-thigh");
+    // the waist: the cloth's turn round the trunk, in 10 degree bins; the widest empty run
+    let open = false; { const md = L.mid(yW), bins = new Uint8Array(36);
+      for (let i = 0; i < n; i++) if (Math.abs(G[i * 3 + 1] - yW) < o.near * u) { const a = Math.atan2(G[i * 3 + 2] - md[1], G[i * 3] - md[0]); bins[((Math.floor((a + Math.PI) / (2 * Math.PI) * 36) % 36) + 36) % 36] = 1; }
+      const any = bins.some(b => b); let run = 0, best = 0; if (any) for (let k = 0; k < 72; k++) { if (!bins[k % 36]) { run++; best = Math.max(best, run); } else run = 0; }
+      if (any && best * 10 >= o.gap && BRK !== "openfront") { open = true; why.push("open at the waist (" + best * 10 + " degrees with no cloth)"); } else if (any) why.push("closed round the waist"); }
+    const family = upper ? (open ? "open" : "tunic") : bridge === false ? "trousers" : "skirt";
+    return { family, why, legs };
+  }
   // landmarks from the body's slices: crotch (the legs join), armpit (the arms join the trunk), shoulder top, neck, and
   // the trunk's middle and half-width at each height
   function bodyLandmarks(field, u, P) {
@@ -1019,7 +1043,8 @@
     else rd = readTunic(B.F, u, B.P, inp.cut, ex, Object.assign({ source: own ? { P: own.P, field: own.F } : null }, ro));
     const L = rd.L;
     // read only (the type card asks before anything is hung): the type, how sure, why, and the belt band
-    if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers };
+    // (the family, by the crotch rule: a cut that reads as a skirt, trousers or an open front has no pattern here yet; cloth plan stage 5)
+    if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers, family: inp.cut && !inp.pattern ? readFamily(B.F, u, B.P, inp.cut) : null };
     const girths = rd.m.sides.map(q => [q[0], q[1] * 4]);
     let m = rd.m; if (own && rdRef) m = BRK === "gradeside" ? gradeSides(rdRef, rd) : gradePattern(rdRef, rd);
     // (a pattern from the index has no cut to take its tape from: its own widths are read at the body's chest, waist, hip and
@@ -1526,7 +1551,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2 };
+  const api = { indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);
