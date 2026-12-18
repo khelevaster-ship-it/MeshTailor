@@ -2,10 +2,13 @@
 //   BREAK=<name> copies the tool with one part broken on purpose; each must fail its check:
 //   skirtbridge (below the hips each skirt point keeps the weights of the nearer leg: the cloth tears where the nearer leg changes,
 //   across the back of the hem)   bridgein (the cloth in front of and behind a leg is shared with the other leg too: the leg
-//   stepping forward comes through the front of the skirt)
+//   stepping forward comes through the front of the skirt)   underarm (the cloth under the arms is not drawn in to the trunk's
+//   side as the garment hangs: the upper arm swinging in goes into the armhole's edge)
 // Joel 17 Dec 2026, his card "Test every garment in motion": the fixes of the week were measured on the elder's robe; here a man in
 // Clothe's tunic and a woman in Clothe's dress walk two steps (A pose, stride, A pose, the other stride, 8 frames between each).
-// Over every frame: the skirt's edges below the hips pulled past three times their length, and skirt cloth inside the body.
+// Over every frame: the skirt's edges below the hips pulled past three times their length, and skirt cloth inside the body; and
+// above the hips, the most cloth points in the body (the upper arm in the armhole's edge) in any frame, with the cloth drawn in
+// under the arm stretched no more than the rest (Joel's card 17 Dec "Fit tighter under the arm").
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
 const { chromium } = require("playwright");
@@ -13,11 +16,14 @@ const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
 const BREAKS = {
   skirtbridge: ["rig_core.js", "bridge: 0.15, bridgeIn: 0.5,", "bridge: 0, bridgeIn: 0.5,"],
   bridgein: ["rig_core.js", "bridge: 0.15, bridgeIn: 0.5,", "bridge: 0.15, bridgeIn: 0,"],
+  underarm: ["garment_core.js", "gap: 0.004, rate: 0.3 }, o || {});", "gap: 0.004, rate: 0 }, o || {});"],
 };
-// [label, body, Clothe button, most over-stretched edges over the walk, measured 17 Dec: with the fix / without]
+// [label, body, Clothe button, most over-stretched edges over the walk (measured 17 Dec: tunic 0, 4,886 without the fix; dress
+// 2,541, 17,048 without), most cloth points above the hips in the body in a frame (dress 3, 23 without the underarm draw; the tunic
+// 21, 24 without, only reported: its arm still meets it, see the README)]
 const CASES = [
-  ["man in the tunic", { gender: 1, age: 0.55, muscle: 0.5, weight: 0.5, height: 0.45 }, "clotheTunic", 1500],
-  ["woman in the dress", { gender: 0.05, age: 0.6, muscle: 0.45, weight: 0.45, height: 0.45 }, "clotheDress", 5000],
+  ["man in the tunic", { gender: 1, age: 0.55, muscle: 0.5, weight: 0.5, height: 0.45 }, "clotheTunic", 1500, null],
+  ["woman in the dress", { gender: 0.05, age: 0.6, muscle: 0.45, weight: 0.45, height: 0.45 }, "clotheDress", 5000, 5],
 ];
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 
@@ -27,7 +33,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   if (B) { const br = BREAKS[B]; if (!br) throw new Error("unknown BREAK " + B); const f = path.join(tmp, br[0]), s = fs.readFileSync(f, "utf8"); if (!s.includes(br[1])) throw new Error("BREAK " + B + " no longer matches"); fs.writeFileSync(f, s.replace(br[1], br[2])); }
   const browser = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--allow-file-access-from-files"] });
   const errs = [], res = [];
-  for (const [label, body, btn, most] of CASES) {
+  for (const [label, body, btn, most, armMost] of CASES) {
     const pg = await (await browser.newContext({ viewport: { width: 800, height: 800 } })).newPage(); pg.on("pageerror", e => errs.push(e.message));
     await pg.goto("file://" + path.join(tmp, "index.html")); await pg.evaluate(() => { try { localStorage.clear(); localStorage.setItem("clothpin:guide", "1"); } catch (e) {} });
     await pg.waitForTimeout(1500);
@@ -40,23 +46,26 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       const K = [{ L: A0, R: A0 }, { L: st.L, R: st.R }, { L: A0, R: A0 }, { L: st.R, R: st.L }], mix = (a, b, t) => a.map((x, i) => x + (b[i] - x) * t); let n = 0;
       for (let s = 0; s < 4; s++) for (let j = 0; j < 8; j++) { const t = 0.5 - 0.5 * Math.cos(Math.PI * j / 8), a = K[s], b = K[(s + 1) % 4], pose = { label: "walk", floor: true, L: {}, R: {} };
         for (const sd of ["L", "R"]) for (const p of parts) pose[sd][p] = mix(Object.assign({}, A0, a[sd])[p], Object.assign({}, A0, b[sd])[p], t); P["__walk" + n++] = pose; }
-      let over = 0, edges = 0, ins = 0, insMax = 0, how = "";
+      let over = 0, edges = 0, ins = 0, insMax = 0, armMax = 0, how = "";
       for (let k = 0; k < n; k++) { const v = A.showPose("__walk" + k), rg = v.rg, Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements), bp = rg.parts.find(x => x.p === rg.body), q = rg.parts.find(x => x.p.role === "cloth");
         const map = A.boneRoles(rg.body.rig.skel).map, F = RigCore.bodyFrame(map, rg.heads), hc = rg.heads[map.thigh_L].clone().add(rg.heads[map.thigh_R]).multiplyScalar(0.5); how = q.how;
         const X = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), BP = RigCore.skin(bp.rest, bp.idx, bp.w, Ms, bp.k), R = q.rest, T = q.T;
         const up = i => (R[i * 3] - hc.x) * F.up.x + (R[i * 3 + 1] - hc.y) * F.up.y + (R[i * 3 + 2] - hc.z) * F.up.z;
-        const ii = RigCore.insidePoints(BP, rg.bodyT, X, 0.002 * S.unit).filter(i => up(i) < 0).length; ins += ii; insMax = Math.max(insMax, ii);
+        const all = RigCore.insidePoints(BP, rg.bodyT, X, 0.002 * S.unit), ii = all.filter(i => up(i) < 0).length; ins += ii; insMax = Math.max(insMax, ii); armMax = Math.max(armMax, all.length - ii);
         for (let t = 0; t < T.length; t += 3) for (const [a, b] of [[T[t], T[t + 1]], [T[t + 1], T[t + 2]], [T[t], T[t + 2]]]) { if (up(a) >= -0.05 * S.unit || up(b) >= -0.05 * S.unit) continue; const l0 = Math.hypot(R[a * 3] - R[b * 3], R[a * 3 + 1] - R[b * 3 + 1], R[a * 3 + 2] - R[b * 3 + 2]); if (l0 < 0.003 * S.unit) continue; edges++;
           if (Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / l0 > 3) over++; }
         A.closePose(); }
       for (let k = 0; k < n; k++) delete P["__walk" + k];
-      return { frames: n, over, edges, ins, insMax, how };
+      const rep = S.pieces.find(x => x.garment).garment.report; return { frames: n, over, edges, ins, insMax, armMax, how, st: rep.strain95, stOut: rep.strain95Out, stUA: rep.strainUA95 };
     });
-    res.push([label, most, r]); await pg.close();
+    res.push([label, most, r, armMost]); await pg.close();
   }
-  for (const [label, most, r] of res) {
+  for (const [label, most, r, armMost] of res) {
     check("walk, " + label + ": the skirt below the hips tears nowhere: " + most + " or fewer edge-frames pulled past three times their length over the walk (break skirtbridge)", r.over <= most, r.over + " of " + r.edges + " over " + r.frames + " frames; weights " + r.how);
     check("walk, " + label + ": no skirt cloth below the hip joints goes into the body in any frame (break bridgein)", r.ins === 0, r.ins + " in all, at most " + r.insMax + " in a frame");
+    if (armMost === null) console.log("reported: " + label + ": at most " + r.armMax + " cloth points above the hips in the body in a frame (the upper arm in the armhole's edge)"); else
+    check("walk, " + label + ": the armhole: the cloth under the arm is drawn in to the trunk's side as it hangs, so at most " + armMost + " cloth points above the hips are in the body in any frame (the upper arm swinging in; break underarm)", r.armMax <= armMost, "at most " + r.armMax + " in a frame");
+    check("walk, " + label + ": the cloth drawn in under the arm is stretched under 6% (95% of its edges; drawn harder it stretched 30-35%), and the garment under 5%", r.stUA < 0.06 && r.st < 0.05, "under the arm " + (100 * r.stUA).toFixed(1) + "%, garment " + (100 * r.st).toFixed(1) + "%");
   }
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   console.log("walk: " + res.map(([l, , r]) => l + " " + r.over).join(", ") + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");

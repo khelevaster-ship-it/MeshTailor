@@ -922,6 +922,25 @@
     }
     out.after = L.length; return out;
   }
+  // the cloth under the arm is drawn in to the side of the trunk (17 Dec 2026, every garment walking; Joel's card "Fit tighter
+  // under the arm"): in the walk the upper arm comes within 0.8 cm of the chest, but a two-panel tunic or dress stood 1 to 2.6 cm
+  // off it there, so the arm went up to 1.5 cm into the armhole's edge; no weights fix that (moved fully with the arm, 20 of 24
+  // points stayed in it). In a band from just under each armpit down o.depth, on the trunk's sides (past o.side of its half-width
+  // from its middle), cloth further than o.gap off the skin is pulled toward it by o.rate of the excess each step, fading out
+  // toward the band's foot. A sleeve's own cloth is left alone. Gentle on purpose: drawn harder (to 1 mm, all the excess each step) the
+  // tunic cleared the arm (24 to 3 points) but the drawn cloth stretched 30-35% into the hollow under the arm; at 4 mm and 0.3 the
+  // dress clears it (19 to 2), the tunic and toga only partly (24 to 17, 17 to 15), and nothing stretches more than before. Returns the cloth points it may pull (and how hard), or null
+  function underArmBand(cl, msh, ua, u, sleeveHalf, o) {
+    o = Object.assign({ depth: 0.09, top: 0.005, side: 0.5, gap: 0.004, rate: 0.3 }, o || {});
+    const ids = [], wts = [], y1 = ua.armpit + o.top * u, y0 = ua.armpit - o.depth * u;
+    for (let i = 0; i < cl.n; i++) { if (sleeveHalf !== null && Math.abs(msh.uv[i * 2]) > sleeveHalf + 1e-9) continue;
+      const y = cl.x[i * 3 + 1]; if (y > y1 || y < y0) continue; const hw = ua.half(y), md = ua.mid(y); if (!(hw > 0)) continue;
+      if (Math.abs(cl.x[i * 3] - md[0]) < o.side * hw) continue; ids.push(i); wts.push(Math.min(1, (y - y0) / (0.5 * (y1 - y0)))); }
+    return ids.length ? { ids, wts, gap: o.gap * u, rate: o.rate } : null;
+  }
+  function drawUnderArm(cl, band, field) { const s = [0, 0, 0, 0];
+    for (let k = 0; k < band.ids.length; k++) { const i = band.ids[k], j = i * 3; if (!field.sample(cl.x[j], cl.x[j + 1], cl.x[j + 2], s)) continue; const ex = s[0] - band.gap; if (!(ex > 0)) continue;
+      const m = ex * band.rate * band.wts[k]; cl.x[j] -= s[1] * m; cl.x[j + 1] -= s[2] * m; cl.x[j + 2] -= s[3] * m; } }
   function dress(field, u, m, opts) {
     const D = opts.D, o = tunicOutline(m), mesh = tunicMesh(o, (opts.h || 0.015) * u);
     const tab = sectionTable(field, m.hemY - 0.05 * u, opts.yRef + 0.02 * u, 0.0075 * u, o.W, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
@@ -942,6 +961,9 @@
     const s0 = new Float32Array(cl.L.length); for (let e = 0; e < cl.L.length; e++) { const a = cl.E[e * 2], b = cl.E[e * 2 + 1]; s0[e] = Math.hypot(P0[a * 3] - P0[b * 3], P0[a * 3 + 1] - P0[b * 3 + 1], P0[a * 3 + 2] - P0[b * 3 + 2]) / cl.L[e]; }
     const belt = opts.belt ? beltRing(field, opts.belt[0], opts.belt[1], { grid: 0.0065 * u, near: 0.15 * u }) : null;
     let band = belt ? beltBand(cl, belt.band[0], belt.band[1]) : null;
+    // (flag opts.noUnderArm, break underarm)
+    const uaOn = opts.underArm && !opts.noUnderArm && BRK !== "underarm", uaHalf = m.sleeve ? m.sides[0][1] : null;
+    let ua = uaOn ? underArmBand(cl, msh, opts.underArm, u, uaHalf) : null;
     const legs = opts.skirtColumn === false ? null : legHull(field, m.hemY - 0.15 * u, opts.belt ? opts.belt[0] : opts.yRef - 0.15 * u, 0.0075 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
     const g = BRK === "nogravity" ? 0 : -9.8 * u, sub = opts.substeps || SOLVER.substeps;
     // opts.fine: seconds more at the fine level (every triangle split in four) after opts.secs at the coarse one
@@ -952,12 +974,14 @@
       const t = f / 60, k = Math.min(1, t / 0.5);
       if (!coarse) for (let e = 0; e < cl.L.length; e++) cl.size[e] = s0[e] + (1 - s0[e]) * k;
       if (belt && f % 6 === 0) band = beltBand(cl, belt.band[0], belt.band[1]);
+      if (uaOn && f % 6 === 0) ua = underArmBand(cl, msh, opts.underArm, u, uaHalf);
       const by = Math.max(0.013 * u, 0.06 * u * (1 - Math.max(0, t - 0.3) / (opts.cinchSecs || 1.0)));
       for (let s = 0; s < sub; s++) {
         // the belt draws the cloth in BEFORE the step, so the step's self-collision sees the gathered folds (drawn in after it,
         // folds were pushed through each other with nothing to stop them; break cinchlate)
         const late = BRK === "cinchlate" || opts.cinchFirst === false;
         if (!late && belt && t > 0.3) { cinchRing(cl, band, belt, by, opts.beltFold === undefined ? 0.012 * u : opts.beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
+        if (ua && t > 0.3) drawUnderArm(cl, ua, field);
         cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: BRK === "bodyhit" ? null : field, steps: 1, selfHit: !opts.noSelf && BRK !== "noself" && ((s === (sub >> 1) || s === sub - 1)) });
         keepOffLegs(cl, legs, 0.004 * u);
         if (late && belt && t > 0.3) { cinchRing(cl, band, belt, by, opts.beltFold === undefined ? 0.012 * u : opts.beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
@@ -968,7 +992,8 @@
     if (BRK !== "bodyhit") { field.exactOut(cl.x, 0.003 * u); if (field.tipsOut && BRK !== "skinexact") { for (let k = 0; k < 3 && field.tipsOut(cl.x, 0.003 * u, 0.012 * u); k++); field.exactOut(cl.x, 0.003 * u); } }
     // and the hands kept inside the sleeves: no face of the cloth through a thumb or a finger (opts.handEdges)
     if (opts.handEdges && field.edgesOut) field.edgesOut(cl.x, msh.T, opts.handEdges, 0.003 * u, 6);
-    return { cloth: cl, mesh: msh, outline: o, P0: coarse ? null : P0, coarse: coarse || { mesh, P0, x: null }, band, belt, tab, legs };
+    if (uaOn) ua = underArmBand(cl, msh, opts.underArm, u, uaHalf);
+    return { cloth: cl, mesh: msh, outline: o, P0: coarse ? null : P0, coarse: coarse || { mesh, P0, x: null }, band, belt, tab, legs, underArm: ua };
   }
 
 
@@ -1015,13 +1040,17 @@
     const say = inp.onStep || null, fr = 150, fF = Math.round(fine * 60), Wt = 2 * fr + fr * 2.25 + fF * 9, top = inp.finish ? 0.88 : 0.98;
     const progress = say ? (ph, rnd, f) => { if (ph === "fit") say("Hanging a trial to set the length (round " + (rnd + 1) + " of 2)", 0.02 + (top - 0.02) * (rnd * fr + f) / Wt);
       else say(f < fr ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (2 * fr + Math.min(f, fr) * 2.25 + Math.max(0, f - fr) * 9) / Wt); } : null;
-    const r = dressFitted(B.F, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress, arms: m.sleeve ? armLines(L, B.P) : null, handEdges: handEdges(L, B.P, B.T) }, inp.extra || {}));
+    const r = dressFitted(B.F, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress, arms: m.sleeve ? armLines(L, B.P) : null, handEdges: handEdges(L, B.P, B.T), underArm: L }, inp.extra || {}));
     if (say) say("Smoothing and measuring the new garment", top);
     const x = r.cloth.x, M = r.mesh, ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(x[i * 3 + 1]); ys.sort((a, b) => a - b);
     const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
+    // (the stretch outside the cloth drawn in under the arms, and inside it, for the walk check)
+    let uaSkip = null; if (r.underArm) { uaSkip = new Uint8Array(M.n); if (r.band) for (let i = 0; i < M.n; i++) uaSkip[i] = r.band.inBand[i]; for (const i of r.underArm.ids) uaSkip[i] = 1; }
+    const stOut = uaSkip ? flatStrain(x, M, uaSkip).map(Math.abs).sort((a, b) => a - b) : st, inUA = uaSkip ? (() => { const sk2 = new Uint8Array(M.n).fill(1); for (const i of r.underArm.ids) sk2[i] = 0; return flatStrain(x, M, sk2).map(Math.abs).sort((a, b) => a - b); })() : [0];
+
     return { x: new Float32Array(x), T: new Uint32Array(M.T), uv: new Float32Array(M.uv), side: new Int8Array(M.side), kind: M.kind, inBand: r.band ? new Uint8Array(r.band.inBand) : null,
       pattern: r.pattern, belt: rd.belt, type: rd.type,
-      report: { sleeveFit: m.sleeveFit || null, sleeveEnd: m.sleeveEnd || null, fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
+      report: { sleeveFit: m.sleeveFit || null, sleeveEnd: m.sleeveEnd || null, fit: +(inp.fit || 0), shoulders: inp.shoulders || null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(x, M.T), inside: B.F.insideCount(x, 0.001 * u), strain95: q(0.95), strain95Out: stOut[Math.floor(0.95 * (stOut.length - 1))], strainUA95: inUA[Math.floor(0.95 * (inUA.length - 1))], type: rd.type, readNotes: rd.readings.notes, crumple: r.crumple } };
   }
 
   // ---------- Stage 6: picture, paint, belt, boots, gear ----------
