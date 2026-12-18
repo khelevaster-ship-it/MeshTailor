@@ -52,6 +52,8 @@ const BREAKS = {
   bonescale: ["app.js", "if (!S.keepBoneScale) for (const m of W)", "if (false) for (const m of W)"],
   eight: ["app.js", "if (exact && K > 4 && !S.noEightWeights) {", "if (false) {"],
   // no swing bones are added (a robe's skirt and sleeves have nothing to hang on but the legs and arms)
+  // the skirt's chains made in another order, so the bones leave the slots the shared hand-off file names
+  swingorder: ["body_core.js", 'dirs: ["f", "fl", "l", "bl", "b", "br", "r", "fr"]', 'dirs: ["fl", "f", "l", "bl", "b", "br", "r", "fr"]'],
   swingslots: ["body_core.js", "if (pin.noSwing || out.some(b => /^sw_/.test(b.name)))", "if (true || out.some(b => /^sw_/.test(b.name)))"],
   // the skirt's chains hang straight down from the hips (not out round the legs: the side chains run inside the legs)
   swingwide: ["body_core.js", "const r = Math.max(widest(d, -dr), k ? 0 : 0);", "const r = widest(d, 0);"],
@@ -249,6 +251,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     for (const [label, v] of [["a man", { gender: 1, age: 0.5 }], ["a woman", { gender: 0, age: 0.5, weight: 0.3 }], ["a child", BC.randomValues("child", 7)], ["an elder", BC.randomValues("elder", 3)]]) {
       const P = BC.makeBody(v).P, f = BC.fitSkeleton(P), sw = f.bones.map((b, i) => [b, i]).filter(([b]) => b.kind === "swing");
       if (sw.length !== 30 || sw[0][1] !== 125 || sw[29][1] !== 154) { bad.push(label + ": " + sw.length + " swing bones from " + (sw[0] || [0, -1])[1]); continue; }
+      // (each in the slot the shared hand-off file names for it, handoff_core.js SWING_SLOTS: the game finds them by number)
+      const HCS = require("../handoff_core.js").SWING_SLOTS, off = sw.filter(([b, i]) => HCS[i - 125] !== b.name).map(([b, i]) => i + " " + b.name); if (off.length) bad.push(label + ": not in their slots: " + off.slice(0, 3).join(", "));
       let on = 0; for (let i = 0; i < f.w.length; i++) if (f.w[i] > 0 && f.idx[i] >= 125) on++; if (on) bad.push(label + ": " + on + " skin weights on swing bones");
       const L = pos(f.bones, "thigh_l").sub(pos(f.bones, "thigh_r")).normalize(), U0 = pos(f.bones, "neck_01").sub(pos(f.bones, "pelvis")), U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize();
       const hc = pos(f.bones, "thigh_l").add(pos(f.bones, "thigh_r")).multiplyScalar(0.5), ank = 0.5 * (pos(f.bones, "foot_l").dot(U) + pos(f.bones, "foot_r").dot(U));
@@ -265,7 +269,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       for (const s of ["l", "r"]) { const up = f.bones.find(b => b.name === "sw_sleeve_up_01_" + s), lo = ["sw_sleeve_lo_01_" + s, "sw_sleeve_lo_02_" + s].map(n => f.bones.find(b => b.name === n));
         if (!up || f.bones[up.parent].name !== "upperarm_" + s || lo.some(b => !b) || f.bones[lo[0].parent].name !== "lowerarm_" + s) bad.push(label + ": sleeve bones " + s + " missing or misplaced"); }
       seen.push(label.split(" ").pop() + " " + chains.size + " chains"); }
-    check("swingslots/swingwide: swing bones on a man, a woman, a child and an elder: 30, numbered 125 to 154, none on the body's skin; 8 skirt chains of 3 under pelvis, every joint outside the skin, each ending at the ankles' height (within 2 cm); 3 sleeve bones a side",
+    check("swingslots/swingwide: swing bones on a man, a woman, a child and an elder: 30, numbered 125 to 154 in the shared slots (handoff_core.js), none on the body's skin; 8 skirt chains of 3 under pelvis, every joint outside the skin, each ending at the ankles' height (within 2 cm); 3 sleeve bones a side",
       !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join(", ")); }
   // every generated child (40 from New body's own random child, girls and boys) gets the shoulder fix: none is left with its
   // joint more than 1 mm (scaled) behind the cap's centre. At the old 20 mm limit 9 of these 40 (all girls) were skipped.

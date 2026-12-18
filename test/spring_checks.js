@@ -9,13 +9,19 @@ const fs = require("fs"), path = require("path"), SC = require("../spring_core.j
 const B = process.env.BREAK || ""; SC.setBreak(B);
 let fails = 0; const check = (n, ok, info) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + n + (info ? "  " + info : "")); };
 const data = JSON.parse(fs.readFileSync(path.join(__dirname, "data", "spring_cases.json"), "utf8"));
-const runCase = (c, ext) => { const ch = new SC.Chain(c.chain.restRot, c.chain.restPos, c.chain.lens, c.params, null, null); if (ext !== undefined ? ext : c.ext) ch.ext = ext !== undefined ? ext : c.ext;
-  ch.init(c.init.R, c.init.t, c.init.gRest); const out = []; for (const f of c.frames) { ch.step(data.step, f.R, f.t, f.down, f.caps); out.push(ch.tail.map(v => v.slice())); } return out; };
+const hairData = JSON.parse(fs.readFileSync(path.join(__dirname, "data", "hair_spring_cases.json"), "utf8"));
+// (a case's chain may carry its capsule limits and bone radii, as MeshBarber's hair cases do; format 1 has none)
+const runCase = (c, ext, D) => { const ch = new SC.Chain(c.chain.restRot, c.chain.restPos, c.chain.lens, c.params, c.chain.capLimit || null, c.chain.boneRadius || null); if (ext !== undefined ? ext : c.ext) ch.ext = ext !== undefined ? ext : c.ext;
+  ch.init(c.init.R, c.init.t, c.init.gRest); const out = []; for (const f of c.frames) { ch.step((D || data).step, f.R, f.t, f.down, f.caps); out.push(ch.tail.map(v => v.slice())); } return out; };
 const diff = (a, b) => { let m = 0; a.forEach((fr, k) => fr.forEach((v, i) => { for (let d = 0; d < 3; d++) m = Math.max(m, Math.abs(v[d] - b[k][i][d])); })); return m; };
 const byName = n => data.cases.find(c => c.name === n), stored = c => c.frames.map(f => f.joints);
 // 1. the cases are this rule's answer (a change to the rule must be a change to the cases, made on purpose)
 { let worst = 0, bad = []; for (const c of data.cases) { const d = diff(runCase(c), stored(c)); worst = Math.max(worst, d); if (!(d < 1e-9)) bad.push(c.name + " " + d.toExponential(1)); }
   check("the shared cases are spring_core.js's own answer: " + data.cases.length + " cases, " + data.cases.reduce((a, c) => a + c.frames.length, 0) + " steps, every joint within a millionth of a millimetre (breaks nocone, nowind, noground, nodrag)", bad.length === 0, bad.length ? bad.join(", ") : "largest difference " + worst.toExponential(1) + " m"); }
+// 1b. MeshBarber's 6 hair cases (test/data/hair_spring_cases.json, copied from MeshBarber cf310d3, tools/make_spring_cases.js
+// there): the same rule gives the same answer here, so the game's C++ check runs both files against one rule
+{ let worst = 0, bad = []; for (const c of hairData.cases) { const d = diff(runCase(c, undefined, hairData), stored(c)); worst = Math.max(worst, d); if (!(d < 1e-9)) bad.push(c.name + " " + d.toExponential(1)); }
+  check("MeshBarber's hair cases are this spring_core.js's answer too: " + hairData.cases.length + " cases (" + hairData.cases.map(c => c.name).join(", ") + "), " + hairData.cases.reduce((a, c) => a + c.frames.length, 0) + " steps, with their capsule limits and bone radii (break nodrag)", hairData.cases.length === 6 && hairData.step === data.step && bad.length === 0, bad.length ? bad.join(", ") : "largest difference " + worst.toExponential(1) + " m"); }
 // 2. every case keeps each bone's length (within 0.1%) and every number finite
 { let worst = 0, nan = 0; for (const c of data.cases) for (const f of c.frames) { const h0 = SC.add(f.t, SC.rot(f.R, c.chain.restPos[0]));
     f.joints.forEach((j, i) => { if (j.some(v => !isFinite(v))) nan++; const h = i ? f.joints[i - 1] : h0; worst = Math.max(worst, Math.abs(SC.len(SC.sub(j, h)) / c.chain.lens[i] - 1)); }); }

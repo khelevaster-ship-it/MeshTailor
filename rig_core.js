@@ -578,27 +578,10 @@
       spring: { stiffness: SWINGSET.stiff, damping: SWINGSET.damping, gravity: SWINGSET.grav } };
     return out;
   }
-  // a hand-off's own check (the importer's data check, written once here so both tools and the game's importer agree): returns the
-  // problems found, none for a good version 2 file
-  function checkHandoff(h) {
-    const bad = [], num = v => typeof v === "number" && isFinite(v), len2 = v => v && num(v.m) && num(v.body) && v.m > 0 && v.body > 0;
-    if (!h || h.version !== 2) return ["not version 2"];
-    if (!num(h.bodyUnit) || h.bodyUnit <= 0) bad.push("bodyUnit");
-    if (!h.frame || h.frame.front !== "+x" || h.frame.left !== "+y" || h.frame.up !== "+z") bad.push("frame");
-    const caps = h.capsules || []; if (!caps.length) bad.push("no capsules");
-    caps.forEach(c => { if (!c.name || !c.from || !c.to || !len2(c.radius)) bad.push("capsule " + c.name); });
-    const groups = new Set(["skirt", "sleeve", "hair", "beard"]), seen = new Set();
-    (h.chains || []).forEach(c => { const w = "chain " + c.name;
-      if (!c.name || seen.has(c.name)) bad.push(w + ": name"); seen.add(c.name);
-      if (!groups.has(c.group)) bad.push(w + ": group");
-      if (!Array.isArray(c.bones) || !c.bones.length || c.bones.some(b => typeof b !== "string")) bad.push(w + ": bones");
-      for (const k of ["stiffness", "damping", "gravity", "wind", "cone"]) if (!num(c[k]) || c[k] < 0) bad.push(w + ": " + k);
-      if (num(c.cone) && (c.cone <= 0 || c.cone > 180)) bad.push(w + ": cone range");
-      if (!Array.isArray(c.joints) || c.joints.length !== (c.bones || []).length) bad.push(w + ": joints");
-      else c.joints.forEach((j, k) => { if (!len2(j.radius)) bad.push(w + ": joint " + k + " radius"); if (j.clearance !== null && (!Array.isArray(j.clearance) || j.clearance.length !== caps.length)) bad.push(w + ": joint " + k + " clearance"); }); });
-    if (!(h.chains || []).length) bad.push("no chains");
-    return bad;
-  }
+  // a hand-off's own check (the importer's data check): it lives in handoff_core.js, the suite's shared file, so both tools
+  // and the game's importer run the very same one
+  const HC = () => root.HandoffCore || (typeof require === "function" ? require("./handoff_core.js") : null);
+  function checkHandoff(h) { return HC().checkHandoff(h); }
   /* ---------- poses ---------- */
   // each limb part's direction as [out to its own side, up the body, forward]; L and R may differ (a stride)
   const POSES = {
