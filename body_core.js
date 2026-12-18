@@ -273,7 +273,7 @@
   // as if it had an extra joint. Where measured thumbs have their joints, from ContactPose (2,597 measured hands; MIT;
   // the median), in a frame on the hand: the wrist; x toward the middle finger's knuckle; y across the palm toward the
   // index knuckle; z out of the back of the hand; lengths in units of the wrist to the middle knuckle:
-  const THUMB = { base: [0.255, 0.210, -0.250], knuckle: 0.389, end: 0.729 };   // knuckle, end: shares of the straight way base - knuckle - end - tip
+  const THUMB = { base: [0.255, 0.210, -0.250], knuckle: 0.389, end: 0.729, back: 0.38, baseBack: 0.09 };   // knuckle, end: shares of the straight way base - knuckle - end - tip
   // bones: [{ name, parent, world (16, column major) }], P: the body's points (flat xyz), idx/w: k weights a point, T: the
   // body's triangles. For each hand:
   //  1. the base pivot to its measured place in the hand's frame (if that is not inside the skin, to the middle of the
@@ -354,6 +354,23 @@
       let cj = [cmc, atL(pos[0]), atL(pos[1]), tip];
       if (!pin.noThumbBase) { for (let it = 0; it < 6; it++) { cj = [cmc, centre(atL(pos[0]), sub(cj[2], cj[0])), centre(atL(pos[1]), sub(cj[3], cj[1])), tip]; pos = fix(pos, 1, cj); }
         cj = [cmc, centre(atL(pos[0]), sub(cj[2], cj[0])), centre(atL(pos[1]), sub(cj[3], cj[1])), tip]; }
+      // 2b. the knuckle and end joint toward the back of the thumb: a thumb's joints, like a finger's, lie nearer its
+      //     back (nail side) than its pad (THUMB.back of the way from the nail-side skin to the pad, as the fingers'
+      //     knuckles here); the base pivot toward the back by THUMB.baseBack. The nail side: the end bone's skin is
+      //     flattest across the nail (its slices' least spread), the side away from the palm and the fingers.
+      if (!pin.noThumbBack && !pin.noThumbBase) {
+        const ue = nz(sub(tip, cj[2])), e1 = nz(cross(ue, za)), e2 = nz(cross(ue, e1)); let a = 0, b = 0, c = 0, m = 0;
+        for (const q of pts) { if (share(q.i, tb[2]) < 0.5) continue; const v = sub(q.p, cj[2]), x = dot(v, e1), y = dot(v, e2); a += x * x; b += x * y; c += y * y; m++; }
+        if (m >= 8) {
+          const ang = 0.5 * Math.atan2(2 * b, a - c), big = add(mul(e1, Math.cos(ang)), mul(e2, Math.sin(ang)));
+          let nail = nz(cross(ue, big)); if (dot(nail, add(za, ya)) < 0) nail = mul(nail, -1);
+          const across = (p, u) => { u = nz(u); const d = nz(sub(nail, mul(u, dot(nail, u)))), h = crossings(p, d), up = h.filter(x => x > 0), dn = h.filter(x => x < 0);
+            if (!up.length || !dn.length) return p; const fa = up[0], fb = -dn[dn.length - 1]; return add(p, mul(d, fa - THUMB.back * (fa + fb))); };
+          const u1 = add(nz(sub(cj[1], cj[0])), nz(sub(cj[2], cj[1]))), u2 = add(nz(sub(cj[2], cj[1])), nz(sub(tip, cj[2])));
+          const nb = (p, u) => { u = nz(u); const d = nz(sub(nail, mul(u, dot(nail, u)))); return add(p, mul(d, THUMB.baseBack * Lm)); };
+          cj = [nb(cj[0], sub(cj[1], cj[0])), across(cj[1], u1), across(cj[2], u2), tip];
+        }
+      }
       const old = tb.map(head), nw = [cj[0], cj[1], cj[2]].map((p, j) => len(sub(p, old[j])) < 0.001 ? old[j] : p);
       // each bone keeps its turn, re-aimed from its new place at its next joint (the last at the tip)
       const aim = (i, p0, from, to) => { const T3 = root.THREE, M = new T3.Matrix4().fromArray(out[i].world), pp = new T3.Vector3(), q = new T3.Quaternion(), sc = new T3.Vector3(); M.decompose(pp, q, sc);
