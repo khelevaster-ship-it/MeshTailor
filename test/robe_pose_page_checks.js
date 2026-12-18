@@ -10,7 +10,8 @@
 // - Below the hip joints the copied-and-filled weights stay copied from the skin; then the swing bones take the skirt's free cloth
 //   (cloth plan stage 6, 16-17 Dec 2026): cloth off the legs and not in front of or behind one hangs on the skirt's chains (the
 //   game springs them from the file's extras; their settle in a pose is off by default, it measured no gain). The fitted, wrist-
-//   length sleeves stay on the arm. Breaks swingweights, legfollow, minshare, swingexport.
+//   length sleeves stay on the arm. Breaks swingweights, legfollow, minshare, swingexport, handoffv1 (a chain's joints left out),
+//   sidecar (no dressed.swing.json).
 // - The knee-fold rule (Joel 5 Dec, every garment): the robe hangs free behind the knee, so the crouch is ruled out and says why.
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os");
@@ -25,6 +26,8 @@ const BREAKS = {
   legfollow: ["rig_core.js", "lg = Math.min(lg, sm((lat - c.r) / (o.legSide * u)));", "lg = lg;"],
   minshare: ["rig_core.js", "share[i] = sm((share[i] - o.minShare) / o.minShare) * share[i];", "share[i] = share[i];"],
   swingexport: ["app.js", "if (exact && swRig && !S.noSwingExport)", "if (false)"],
+  handoffv1: ["rig_core.js", "joints: c.ids.map((_, k) => ({ radius: both(rad),", "noJoints: c.ids.map((_, k) => ({ radius: both(rad),"],
+  sidecar: ["app.js", "if (sw && !S.noSwingSidecar)", "if (false)"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 
@@ -72,7 +75,15 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     // the export names the ruled-out pose
     const ex = A.riggedGroup(true, null, true), em = ex.parts.find(x => x.p === g); out.exportRuled = em && em.mesh.userData.ruledOutPoses || null;
     out.exportSwing = ex.group.userData.swing ? { chains: ex.group.userData.swing.chains.length, caps: ex.group.userData.swing.capsules.length, named: ex.group.userData.swing.chains.every(c => c.bones.every(b => /^sw_/.test(b))) } : null;
+    out.handoff = ex.group.userData.swing ? RigCore.checkHandoff(ex.group.userData.swing) : ["none"];
+    out.handoffGroups = ex.group.userData.swing && ex.group.userData.swing.chains ? [...new Set(ex.group.userData.swing.chains.map(c => c.group))].join(",") : "";
     return out; });
+  // the sidecar: Save dressed (rigged, with the body) writes dressed.swing.json beside dressed.glb, the same content as its extras
+  const side = await pg.evaluate(async () => { const S = window.__clothpin; S.exportRig = true; S.exportBody = true; S.lastSidecar = null;
+    document.getElementById("export").click(); for (let k = 0; k < 600 && !S.lastSidecar; k++) await new Promise(r => setTimeout(r, 200));
+    if (!S.lastSidecar) return { ok: false }; const a = JSON.parse(S.lastSidecar), gl = S.lastExport instanceof ArrayBuffer ? new Uint8Array(S.lastExport) : S.lastExport, dv = new DataView(gl.buffer, gl.byteOffset), jl = dv.getUint32(12, true),
+      js = JSON.parse(new TextDecoder().decode(new Uint8Array(gl.buffer, gl.byteOffset + 20, jl))), ex = JSON.stringify((js.scenes && js.scenes[0] && js.scenes[0].extras || {}).swing || (js.nodes || []).map(n => n.extras && n.extras.swing).find(Boolean) || null);
+    return { ok: true, same: ex === JSON.stringify(a), version: a.version }; });
   const pc = v => (100 * v).toFixed(1) + "%";
   check("sleeves: the robe's sleeves follow their own arms: sleeve edges pulled past three times their length, 1.2% or fewer in T, 2.2% with the arms up, 0.5% in the stride (break noinpaint: 2.2%, 3.1%, 1.3%, the underside left on the trunk)",
     r.t.share <= 0.012 && r.armsup.share <= 0.022 && r.stride.share <= 0.005, "T " + pc(r.t.share) + ", arms up " + pc(r.armsup.share) + ", stride " + pc(r.stride.share) + "; weights " + r.t.how);
@@ -90,6 +101,9 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     "in the body " + r.swingStride.inside + " (without swing " + r.plainStride.inside + "), over-stretched " + r.swingStride.over + " of " + r.swingStride.n + " (without " + r.plainStride.over + "); T " + r.in_t + ", arms up " + r.in_armsup);
   check("swing export: the file's extras carry the 12 chains (8 round the skirt, 2 a sleeve) by bone name and the capsules round the body (break swingexport)",
     !!r.exportSwing && r.exportSwing.chains === 12 && r.exportSwing.caps >= 8 && r.exportSwing.named, JSON.stringify(r.exportSwing));
+  check("swing hand-off version 2 (villager swing plan, 18 Dec 2026): every chain has its group, its own stiffness, damping, gravity share, wind share and cone, and each joint its radius (metres and body units) and clearances; the capsules by bone name; the importer's own data check finds nothing (break handoffv1)",
+    r.handoff.length === 0 && /skirt/.test(r.handoffGroups), r.handoff.length ? r.handoff.slice(0, 4).join("; ") : "groups " + r.handoffGroups);
+  check("swing sidecar: Save dressed writes dressed.swing.json beside the file, the same as the file's own extras (break sidecar)", side.ok && side.same, JSON.stringify(side));
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   console.log("reported: in the body in the stride: " + r.stride.counts.map(c => c.name + " " + c.inside).join(", ") + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");
   await browser.close(); process.exit(fails ? 1 : 0);

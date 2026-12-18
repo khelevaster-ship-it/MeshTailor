@@ -3,7 +3,8 @@
 //   skirtbridge (below the hips each skirt point keeps the weights of the nearer leg: the cloth tears where the nearer leg changes,
 //   across the back of the hem)   bridgein (the cloth in front of and behind a leg is shared with the other leg too: the leg
 //   stepping forward comes through the front of the skirt)   underarm (the cloth under the arms is not drawn in to the trunk's
-//   side as the garment hangs: the upper arm swinging in goes into the armhole's edge)
+//   side as the garment hangs: the upper arm swinging in goes into the armhole's edge)   lyingpose, runpose (the swing plan's
+//   extra poses missing)
 // Joel 17 Dec 2026, his card "Test every garment in motion": the fixes of the week were measured on the elder's robe; here a man in
 // Clothe's tunic and a woman in Clothe's dress walk two steps (A pose, stride, A pose, the other stride, 8 frames between each).
 // Over every frame: the skirt's edges below the hips pulled past three times their length, and skirt cloth inside the body; and
@@ -16,6 +17,9 @@ const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
 const BREAKS = {
   skirtbridge: ["rig_core.js", "bridge: 0.15, bridgeIn: 0.5,", "bridge: 0, bridgeIn: 0.5,"],
   bridgein: ["rig_core.js", "bridge: 0.15, bridgeIn: 0.5,", "bridge: 0.15, bridgeIn: 0,"],
+  // (the extra poses must exist and be the ones measured: a pose left out of RigCore.POSES gives no counts and must fail)
+  lyingpose: ["rig_core.js", "lying: { label: \"Lying down\", all:", "lyingGone: { label: \"Lying down\", all:"],
+  runpose: ["rig_core.js", "run: { label: \"Run stride\", floor: true,", "runGone: { label: \"Run stride\", floor: true,"],
   underarm: ["garment_core.js", "gap: 0.004, rate: 0.3 }, o || {});", "gap: 0.004, rate: 0 }, o || {});"],
 };
 // [label, body, Clothe button, most over-stretched edges over the walk (measured 17 Dec: tunic 0, 4,886 without the fix; dress
@@ -56,7 +60,9 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
           if (Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / l0 > 3) over++; }
         A.closePose(); }
       for (let k = 0; k < n; k++) delete P["__walk" + k];
-      const rep = S.pieces.find(x => x.garment).garment.report; return { frames: n, over, edges, ins, insMax, armMax, how, st: rep.strain95, stOut: rep.strain95Out, stUA: rep.strainUA95 };
+      // the swing plan's extra poses: the run stride and lying down (cloth points in the body, and whether the knee rule rules the pose out)
+      const extra = {}; for (const nm of ["run", "lying"]) { const v = A.showPose(nm), c = (v && v.counts[0]) || { inside: -1 }; extra[nm] = { inside: c.inside, ruledOut: c.ruledOut || null }; A.closePose(); }
+      const rep = S.pieces.find(x => x.garment).garment.report; return { frames: n, over, edges, ins, insMax, armMax, how, extra, st: rep.strain95, stOut: rep.strain95Out, stUA: rep.strainUA95 };
     });
     res.push([label, most, r, armMost]); await pg.close();
   }
@@ -67,6 +73,12 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     check("walk, " + label + ": the armhole: the cloth under the arm is drawn in to the trunk's side as it hangs, so at most " + armMost + " cloth points above the hips are in the body in any frame (the upper arm swinging in; break underarm)", r.armMax <= armMost, "at most " + r.armMax + " in a frame");
     check("walk, " + label + ": the cloth drawn in under the arm is stretched under 6% (95% of its edges; drawn harder it stretched 30-35%), and the garment under 5%", r.stUA < 0.06 && r.st < 0.05, "under the arm " + (100 * r.stUA).toFixed(1) + "%, garment " + (100 * r.st).toFixed(1) + "%");
   }
+  // the swing plan's extra poses (18 Dec 2026): lying down leaves no cloth in the body; in the run stride the dress has at most 5
+  // points in the body (its armholes, as in the walk), the tunic's allowed armpit squeeze is reported (Joel's card 18 Dec)
+  for (const [label, , r, armMost] of res) {
+    check("lying down, " + label + ": no cloth in the body, and the pose is not ruled out (break lyingpose)", r.extra.lying.inside === 0 && !r.extra.lying.ruledOut, JSON.stringify(r.extra.lying));
+    if (armMost === null) console.log("reported: " + label + ": run stride " + JSON.stringify(r.extra.run));
+    else check("run stride, " + label + ": at most " + armMost + " cloth points in the body (break runpose)", r.extra.run.inside >= 0 && r.extra.run.inside <= armMost && !r.extra.run.ruledOut, JSON.stringify(r.extra.run)); }
   check("no page errors", errs.length === 0, errs.slice(0, 3).join(" | "));
   console.log("walk: " + res.map(([l, , r]) => l + " " + r.over).join(", ") + " (" + ((Date.now() - t0) / 1000).toFixed(0) + " s)");
   await browser.close(); process.exit(fails ? 1 : 0);
