@@ -2,6 +2,7 @@
 //   BREAK=<name> copies the tool with one part broken on purpose; each must fail its check:
 //   typecard (the card is skipped, the same as the flag S.noTypeCard)   typekeep (the answer is not kept with the cut)
 //   labelindex (a labelled cut is asked about)   kindcard (unlabelled accessories are not asked about)
+//   familyread (the cut's family, tunic / skirt / trousers / open front, is not read; cloth plan stage 5)
 // Joel, 1 Dec 2026: "its automatic. the cut ... is labled while cutting in meshshears which will index the patterns held in
 // meshtailor. anything unlabeled will ask": the cut "Cut" and the piece "Thing" have no label and are asked about; "Tunic" is not.
 // Synthetic only: the test body (garment_body.json) wearing a known two-shoulder tunic whose left shoulder was cut off and
@@ -19,6 +20,8 @@ const BREAKS = {
   labelindex: ["fit_core.js", "if (BRK === \"labelindex\") return null;", "return null;"],
   // unlabelled accessories are not asked about
   kindcard: ["app.js", "if (unl.length && !S.noKindCard) {", "if (false) {"],
+  // the garment's family is not read (cloth plan stage 5): the card cannot say it reads as a tunic or dress
+  familyread: ["garment_core.js", "family: inp.cut && !inp.pattern ? readFamily(B.F, u, B.P, inp.cut) : null", "family: null"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 const dec = (s, T) => { const b = Buffer.from(s, "base64"); return new T(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
@@ -71,10 +74,12 @@ function figureObj() {
   await pg.evaluate(() => { const S = window.__clothpin; window.__made = window.__clothpinApi.newGarment(S.pieces.find(p => p.name === "Cut")).then(r => !!r); });
   let card = false; try { await pg.waitForFunction(() => !!window.__clothpin.typeCardOpen, null, { timeout: 90000 }); card = true; } catch (e) {}
   const st = await pg.evaluate(() => { const S = window.__clothpin, t = S.pieces.find(p => p.name === "Cut");
-    return { open: S.typeCardOpen, shown: !document.getElementById("typeCard").hidden, garment: !!t.garment, read: S.lastTypeRead, title: document.getElementById("typeCardTitle").textContent, why: document.getElementById("typeCardWhy").textContent, kinds: document.getElementById("typeCardKinds").textContent }; });
+    return { fam: S.lastFamily, open: S.typeCardOpen, shown: !document.getElementById("typeCard").hidden, garment: !!t.garment, read: S.lastTypeRead, title: document.getElementById("typeCardTitle").textContent, why: document.getElementById("typeCardWhy").textContent, kinds: document.getElementById("typeCardKinds").textContent }; });
   check("card: an unsure read stops at the card before anything is hung (it read two shoulders, not sure, and names the Pelt)",
     card && st.shown && !st.garment && st.open.read === "two" && st.open.sure === false && /Pelt/.test(st.why),
     card ? "\"" + st.title + "\" " + st.why + " (read in " + st.read.secs + " s)" : "no card; garment made: " + st.garment);
+  check("family: the cut is read as the tunic family by itself, and the card says so (break familyread)",
+    card && st.fam && st.fam.family === "tunic" && /reads as a tunic or dress/.test(st.why), JSON.stringify(st.fam));
   if (process.env.STILL) await pg.screenshot({ path: process.env.STILL });
 
   // 2. the answer is taken: Two shoulders; then the unlabelled Thing is asked about, its guess (rigid gear) picked; then made
