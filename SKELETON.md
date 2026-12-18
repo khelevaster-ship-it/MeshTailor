@@ -202,6 +202,34 @@ reference body this cuts the volume lost over nine arm poses from 5.2 to 2.1 lit
 `tscale` is for the body's size. The shifts were measured on a reference body 1.7267 m tall; for a body of height `h`
 metres use `tscale = 0.99862 × h / 1.7267` (`tscale_for()` in the reference code).
 
+## Swing and hair slots
+
+For loose cloth and hair the game swings extra bones with one shared spring (`spring_core.js`). These bones go after the
+125 above, at fixed numbers, so every body, garment and hair file uses the same 173-bone list. A file uses only the slots it
+needs. The list is in `handoff_core.js` (`SLOTS`). That file is shared: MeshBarber copies it and pins it.
+
+| Bones | Slots | Under | Who fills them |
+|---|---|---|---|
+| 125 to 148 | `sw_skirt_<dir>_01` to `_03` for `f`, `fl`, `l`, `bl`, `b`, `br`, `r`, `fr` (8 chains of 3, in that order) | `pelvis` | MeshTailor, on every new body; a skirt's free cloth hangs on them |
+| 149 to 154 | `sw_sleeve_up_01_l`, `sw_sleeve_lo_01_l`, `sw_sleeve_lo_02_l`, then the same for `_r` | `upperarm`, `lowerarm` | Kept as slots; wrist-length sleeves stay on the arm |
+| 155 to 172 | `hair_root`; `hair_back_l_01` to `_04`, `hair_back_r_01` to `_04`; `hair_side_l_01` to `_03`, `hair_side_r_01` to `_03`; `hair_beard_01` to `_03` | `head` (the chains under `hair_root`) | MeshBarber. A tail or single braid uses a back chain, two braids use the side chains, a beard uses the beard chain |
+
+The two hair-tool threads agreed the hair slots on 18 Dec 2026.
+
+Each file says how its chains swing in its **swing hand-off** (version 2). The hand-off goes in the glTF file's top-level
+`extras.swing` and also beside the file as `<file>.swing.json`. It holds:
+
+- each chain's bones and group (`skirt`, `sleeve`, `hair`, `beard`), its spring settings (stiffness, damping, gravity
+  share, wind share, cone), and each joint's radius and clearances;
+- the capsules the chains keep out of;
+- for hair only: each bone's rest place in the head bone's frame (`rest`, `tip`), the chain's `sort` (`fall`, `tail`,
+  `braid`, `beard`), and each capsule's two ends (`a`, `b`).
+
+`handoff_core.js` `checkHandoff` is the importer's data check, the same in both tools and the game.
+
+A dressed figure and its hair are two files. Neither tool merges them: the importer reads both. `checkPair` checks that
+the two can sit together: no chain, bone or capsule name is in both, and both are for the same figure (body unit within 1%).
+
 ## Using it
 
 ```python
