@@ -555,12 +555,49 @@
     }
     return { moved };
   }
-  // the swing settings for the export's extras (names, not numbers, so the game's own bone order never matters); lengths in metres
+  // each group's spring on the shared rule (spring_core.js: the approved Reel F core plus cone, wind and ground); [stiffness,
+  // damping (the core's drag), gravity share, wind share, cone in degrees]. PLACEHOLDERS for the skirt and sleeves until Joel's
+  // look at the game's spring (swing plan G2): a skirt stiffer than hair and held near its fitted shape (gravity 0.3), so at rest
+  // it is the shape MeshTailor measured in the walk
+  const SWINGSPRING = { skirt: [2.0, 0.3, 0.3, 0.5, 35], sleeve: [1.5, 0.3, 0.5, 0.5, 45] };
+  // the swing hand-off (villager swing plan, "The hand-off"), version 2, the same in MeshTailor and MeshBarber: each chain's name,
+  // group (skirt, sleeve, hair, beard), bones by name (never by number), its own spring (stiffness, damping, gravity share,
+  // wind share, cone in degrees), each joint's radius and its clearance from each capsule (null: that capsule is not kept
+  // off); the capsules by bone name. Lengths in metres and again in body units (hips to neck, bodyUnit), so a scaled child
+  // needs no special case. Frame: front +x, left +y, up +z (only directions need it; a skirt's export has none). The version 1
+  // block (spring) stays for a reader made for it. Carried in the GLB's extras and as a sidecar JSON with the same content.
   // (u: the unit, a metre on a body of the usual size)
-  function swingExport(rig, names, u) {
-    return { version: 1, spring: { stiffness: SWINGSET.stiff, damping: SWINGSET.damping, gravity: SWINGSET.grav },
-      chains: rig.chains.map(c => ({ name: c.name, bones: c.ids.map(i => names[i]), skirt: c.skirt, clearance: c.keep ? c.keep.map(r => r.map(v => v === null ? null : +(v / u).toFixed(4))) : null })),
-      capsules: rig.caps.map(c => ({ name: c.name, from: names[c.a], to: names[c.b], radius: +(c.r / u).toFixed(4) })) };
+  function swingExport(rig, names, u, o) {
+    const r4 = v => +v.toFixed(4), z = rig.z || 0.3 * u, both = v => ({ m: r4(v / u), body: r4(v / z) });
+    const out = { version: 2, rule: "spring_core.js: the approved hair spring (Reel F) plus cone, wind and ground", step: +(1 / 120).toFixed(9),
+      units: "metres", frame: { front: "+x", left: "+y", up: "+z" }, bodyUnit: r4(z / u), collar: (o && o.collar) || null,
+      chains: rig.chains.map(c => { const g = c.skirt ? "skirt" : "sleeve", sp = SWINGSPRING[g], rad = (c.skirt ? SWINGSET.extra : SWINGSET.sleeveExtra) * u;
+        return { name: c.name, group: g, bones: c.ids.map(i => names[i]), stiffness: sp[0], damping: sp[1], gravity: sp[2], wind: sp[3], cone: sp[4],
+          joints: c.ids.map((_, k) => ({ radius: both(rad), clearance: c.keep ? c.keep[k].map(v => v === null ? null : r4(v / u)) : null })) }; }),
+      capsules: rig.caps.map(c => ({ name: c.name, from: names[c.a], to: names[c.b], radius: both(c.r) })),
+      spring: { stiffness: SWINGSET.stiff, damping: SWINGSET.damping, gravity: SWINGSET.grav } };
+    return out;
+  }
+  // a hand-off's own check (the importer's data check, written once here so both tools and the game's importer agree): returns the
+  // problems found, none for a good version 2 file
+  function checkHandoff(h) {
+    const bad = [], num = v => typeof v === "number" && isFinite(v), len2 = v => v && num(v.m) && num(v.body) && v.m > 0 && v.body > 0;
+    if (!h || h.version !== 2) return ["not version 2"];
+    if (!num(h.bodyUnit) || h.bodyUnit <= 0) bad.push("bodyUnit");
+    if (!h.frame || h.frame.front !== "+x" || h.frame.left !== "+y" || h.frame.up !== "+z") bad.push("frame");
+    const caps = h.capsules || []; if (!caps.length) bad.push("no capsules");
+    caps.forEach(c => { if (!c.name || !c.from || !c.to || !len2(c.radius)) bad.push("capsule " + c.name); });
+    const groups = new Set(["skirt", "sleeve", "hair", "beard"]), seen = new Set();
+    (h.chains || []).forEach(c => { const w = "chain " + c.name;
+      if (!c.name || seen.has(c.name)) bad.push(w + ": name"); seen.add(c.name);
+      if (!groups.has(c.group)) bad.push(w + ": group");
+      if (!Array.isArray(c.bones) || !c.bones.length || c.bones.some(b => typeof b !== "string")) bad.push(w + ": bones");
+      for (const k of ["stiffness", "damping", "gravity", "wind", "cone"]) if (!num(c[k]) || c[k] < 0) bad.push(w + ": " + k);
+      if (num(c.cone) && (c.cone <= 0 || c.cone > 180)) bad.push(w + ": cone range");
+      if (!Array.isArray(c.joints) || c.joints.length !== (c.bones || []).length) bad.push(w + ": joints");
+      else c.joints.forEach((j, k) => { if (!len2(j.radius)) bad.push(w + ": joint " + k + " radius"); if (j.clearance !== null && (!Array.isArray(j.clearance) || j.clearance.length !== caps.length)) bad.push(w + ": joint " + k + " clearance"); }); });
+    if (!(h.chains || []).length) bad.push("no chains");
+    return bad;
   }
   /* ---------- poses ---------- */
   // each limb part's direction as [out to its own side, up the body, forward]; L and R may differ (a stride)
@@ -581,6 +618,13 @@
     reach: { label: "Reach forward", range: "sleeve", all: { upperarm: [0.2, -0.1, 1], forearm: [0.15, 0, 1], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
     across: { label: "Arms across", range: "sleeve", all: { upperarm: [-0.5, -0.4, 0.8], forearm: [-0.9, 0, 0.4], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
     armsdown: { label: "Arms down", range: "sleeve", all: { upperarm: [0.05, -1, 0], forearm: [0.05, -1, 0], thigh: [0.08, -1, 0], shin: [0.08, -1, 0] } },
+    // the villager swing plan's extra poses (18 Dec 2026, piece T3): a run's stride (the front thigh high, the back heel kicked up,
+    // the elbows bent and swinging) and lying down (on the back, arms and legs a little apart: the body as the game lays it, the
+    // tool's checks seeing its cloth and weights; which way "down" is matters only to the spring, test/data/spring_cases.json)
+    run: { label: "Run stride", floor: true,
+      L: { upperarm: [0.15, -1, -0.55], forearm: [0.1, -0.7, 0.7], thigh: [0.04, -0.55, 0.85], shin: [0.04, -1, 0.1] },
+      R: { upperarm: [0.15, -1, 0.6], forearm: [0.1, 0.25, 1], thigh: [0.04, -1, -0.45], shin: [0.04, -0.35, -1] } },
+    lying: { label: "Lying down", all: { upperarm: [0.35, -1, 0], forearm: [0.35, -1, 0], thigh: [0.12, -1, 0], shin: [0.12, -1, 0] } },
   };
   // how far a pose folds each knee (degrees between the thigh's and the shin's directions in the pose; a part the pose leaves
   // alone counts as straight): { L, R }
@@ -686,6 +730,6 @@
     return { lift: pose.floor ? floor0 - lowFoot(H) : 0, up: F.up };
   }
 
-  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, limbChains, armParts, covered, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift, SWINGSET, swingRig, swingWeights, swingSettle, swingExport };
+  const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, limbChains, armParts, covered, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift, SWINGSET, swingRig, swingWeights, swingSettle, swingExport, SWINGSPRING, checkHandoff };
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

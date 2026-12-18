@@ -3451,7 +3451,7 @@
     const out = { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), swing: swRig };
     // (the export names the poses each piece rules out by the knee-fold rule, in its extras: ruledOutPoses)
     if (exact && !S.noRuleOut) { const roles = boneRoles(sk); if (roles.ok) { const kr = kneeRules(out, roles.map);
-      for (const q of parts) { if (q.p === body) continue; const so = kr.standoff(q), outP = {}; for (const nm of ["a", "t", "armsup", "crouch", "stride"]) { const ro = RigCore.ruledOut(nm, so, S.unit); if (ro) outP[nm] = ro.why; }
+      for (const q of parts) { if (q.p === body) continue; const so = kr.standoff(q), outP = {}; for (const nm of ["a", "t", "armsup", "crouch", "stride", "run", "lying"]) { const ro = RigCore.ruledOut(nm, so, S.unit); if (ro) outP[nm] = ro.why; }
         if (Object.keys(outP).length) q.mesh.userData.ruledOutPoses = outP; } } }
     // (the body under the clothes, sleeve plan stage 3, 16 Dec 2026: the skin a garment covers in every pose it may take goes out
     // as its own part, "<body>_under_clothes" (material "UnderClothes"), for the game to leave undrawn; nothing is deleted. Flag noUnderClothes, break underclothes)
@@ -3691,7 +3691,10 @@
     const bad = S.pieces.filter(p => p.role === "cloth" && p.cloth).map(p => [p.name, pokeCount(p)]).filter(a => a[1] > 0);
     return bad.length ? " Note: " + bad.map(a => a[0] + " has " + a[1] + " spots inside the body").join(", ") + "." : "";
   }
-  async function exportDressed() { showLoading("Making the file…"); try { closePose(); const rg = S.exportRig && !S.noRigExport ? riggedGroup(S.exportBody, null, true) : null; const b = await glbOf(rg ? rg.group : exportGroup(S.exportBody)); S.lastExport = b; download(b, "dressed.glb", "model/gltf-binary"); const w = pokeWarning() + asideNote(); toast("Saved dressed.glb" + (rg ? ", rigged on the body's " + rg.bones.length + " bones" : "") + "." + w, w ? 7000 : 2500); } finally { hideLoading(); } }
+  async function exportDressed() { showLoading("Making the file…"); try { closePose(); const rg = S.exportRig && !S.noRigExport ? riggedGroup(S.exportBody, null, true) : null; const b = await glbOf(rg ? rg.group : exportGroup(S.exportBody)); S.lastExport = b; download(b, "dressed.glb", "model/gltf-binary");
+      // (the swing hand-off goes beside the file too, the same content as its extras, so the importer never depends on extras
+      // passing through; flag noSwingSidecar)
+      const sw = rg && rg.group.userData.swing; if (sw && !S.noSwingSidecar) { S.lastSidecar = JSON.stringify(sw, null, 1); download(new TextEncoder().encode(S.lastSidecar), "dressed.swing.json", "application/json"); } const w = pokeWarning() + asideNote(); toast("Saved dressed.glb" + (rg ? ", rigged on the body's " + rg.bones.length + " bones" : "") + "." + w, w ? 7000 : 2500); } finally { hideLoading(); } }
   async function exportEach() {
     showLoading("Making the files…");
     try { closePose();
@@ -3704,6 +3707,7 @@
           const m = new THREE.Mesh(geo, p.mesh.material); m.name = p.name; g.add(m); }
         let n = (p.name || "piece").replace(/[^\w\- ]+/g, "_"); if (used[n]) n += "_" + (++used[n]); else used[n] = 1;
         files[n + ".glb"] = await glbOf(g);
+        if (rg && rg.group.userData.swing && !S.noSwingSidecar) files[n + ".swing.json"] = new TextEncoder().encode(JSON.stringify(rg.group.userData.swing, null, 1));
       }
       download(fflate.zipSync(files, { level: 0 }), "pieces.zip", "application/zip"); toast("Saved pieces.zip", 2500);
     } finally { hideLoading(); }
