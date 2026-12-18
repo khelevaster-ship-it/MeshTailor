@@ -27,6 +27,8 @@ const BREAKS = {
   rigknuckles: ["app.js", "if (S.noKnuckleFix || !window.BodyCore || !r || r.knuckles ||", "if (true ||"],
   // the thumbs keep the game skeleton's old joints (base pivot 13 mm too far from the wrist)
   thumbs: ["body_core.js", "if (pin.noThumbs || !T) return { bones: out, idx, w, moved };", "return { bones: out, idx, w, moved };"],
+  // the thumb's joints stay in the middle of its cross-section (too near the pad: a bent thumb folds as if at an extra joint)
+  thumbback: ["body_core.js", "if (!pin.noThumbBack && !pin.noThumbBase) {", "if (false) {"],
   // no palm bones are added
   palm: ["body_core.js", "if (pin.noPalm || out.some(", "if (true || out.some("],
   // the shoulder joints are not moved forward to the centre of the shoulder's cap
@@ -193,6 +195,26 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         if (!["x", "y", "z"].every(a => q[a] >= TH_RANGE[a][0] && q[a] <= TH_RANGE[a][1])) bad.push(label + " " + s + " " + ["x", "y", "z"].map(a => q[a].toFixed(3)).join("/"));
         if (s === "l") seen.push(label.split(" ").pop() + " " + ["x", "y", "z"].map(a => q[a].toFixed(2)).join("/")); } }
     check("thumbs: on all five bodies each thumb's base pivot sits where measured thumbs have it (ContactPose, 5th to 95th percentile in the hand's frame; the game skeleton had it level with the back of the hand)", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // the thumb's joints toward its back (BodyCore.fixThumbs step 2b): along the line across the thumb toward the nail (the
+  // end bone's skin is flattest across the nail), the knuckle and end joint 30 to 45% of the way from the nail-side skin
+  // to the pad, like the fingers' joints (the cross-section's middle had them 52 to 62%, the bone too near the pad, so a
+  // bent thumb folded its skin as if at an extra joint); the base pivot under 50%; a second run moves under 1 mm
+  const thumbDepth = (f, s) => { const F = handFrame(f, s), J = [1, 2, 3].map(j => pos(f.bones, "thumb_0" + j + "_" + s)), bi = f.bones.findIndex(b => b.name === "thumb_03_" + s), P = f.P, V = i => new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+    const sh = i => { let x = 0; for (let j = 0; j < f.k; j++) if (f.idx[i * f.k + j] === bi) x += f.w[i * f.k + j]; return x; }; let tip = null, far = -1; const ep = [];
+    for (let i = 0; i < P.length / 3; i++) if (sh(i) > 0.5) { const p = V(i); ep.push(p); const d = p.distanceTo(F.H); if (d > far) { far = d; tip = p; } }
+    const ue = tip.clone().sub(J[2]).normalize(), e1 = new THREE.Vector3().crossVectors(ue, F.za).normalize(), e2 = new THREE.Vector3().crossVectors(ue, e1); let a = 0, b = 0, c = 0;
+    for (const p of ep) { const v = p.clone().sub(J[2]), x = v.dot(e1), y = v.dot(e2); a += x * x; b += x * y; c += y * y; }
+    const an = 0.5 * Math.atan2(2 * b, a - c), nail = new THREE.Vector3().crossVectors(ue, e1.clone().multiplyScalar(Math.cos(an)).addScaledVector(e2, Math.sin(an))).normalize(); if (nail.dot(F.za.clone().add(F.ya)) < 0) nail.negate();
+    const ray = new THREE.Ray(), hit = new THREE.Vector3(), T = K.tri;
+    return J.map((j, k) => { const u = (k < 2 ? J[k + 1] : tip).clone().sub(j).normalize(); if (k) u.add(j.clone().sub(J[k - 1]).normalize()).normalize(); const d = nail.clone().addScaledVector(u, -nail.dot(u)).normalize(); let up = Infinity, dn = Infinity;
+      for (let t = 0; t < T.length; t += 3) { const A = V(T[t]); if (A.distanceTo(j) > 0.05) continue; const B = V(T[t + 1]), C = V(T[t + 2]);
+        ray.set(j, d); if (ray.intersectTriangle(A, B, C, false, hit)) up = Math.min(up, hit.distanceTo(j)); ray.set(j, d.clone().negate()); if (ray.intersectTriangle(A, B, C, false, hit)) dn = Math.min(dn, hit.distanceTo(j)); }
+      return up / (up + dn); }); };
+  { const bad = [], seen = []; for (const [label, P] of bodies) { const f = Object.assign(BC.fitSkeleton(P), { P });
+      for (const s of ["l", "r"]) { const x = thumbDepth(f, s); if (!(x[0] < 0.5 && x[1] >= 0.3 && x[1] <= 0.45 && x[2] >= 0.3 && x[2] <= 0.45)) bad.push(label + " " + s + " " + x.map(v => (v * 100).toFixed(0) + "%").join("/"));
+        if (s === "l") seen.push(label.split(" ").pop() + " " + x.map(v => (v * 100).toFixed(0)).join("/") + "%"); }
+      if (label === "a man") { const g = BC.fixThumbs(f.bones, P, f.idx, f.w, f.k, K.tri); const worst = g.moved.reduce((m, q) => Math.max(m, q.mm), 0); if (worst >= 1) bad.push("a man: a second run moved " + worst + " mm"); } }
+    check("thumbback: on all five bodies each thumb's knuckle and end joint sit 30 to 45% of the way from the nail-side skin to the pad, like the fingers' joints, and the base pivot nearer the nail than the pad (the middle of the thumb had them at 52 to 62%: a bent thumb folded as if at an extra joint); a second run moves nothing", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : "base/knuckle/end " + seen.join("; ")); }
   // the palm: a cup (the little finger's palm bone 25 degrees, the ring finger's 12, toward the palm about their own
   // axis across the palm), skinned on the processor
   const cup = (f, s) => { const at = new Map(f.bones.map((b, i) => [b.name, i])), D = f.bones.map(() => new THREE.Matrix4()), F = handFrame(f, s), nrm = F.za.clone().negate();
