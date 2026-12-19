@@ -395,6 +395,62 @@
     return { bones: out, idx, w, moved };
   }
 
+  /* ---------- the thumb's base, finer (the thenar) ---------- */
+  // The ball of the thumb (the thenar) and the web between thumb and index had about 38 skin points a hand, some 9 mm
+  // apart: too few to show the pad's mound or the crease beside it when the thumb comes across the palm (the owner's
+  // photos, 18 Dec 2026). So when a body is saved out, each skin edge there is split at its middle, once (an edge with
+  // one end outside the area is left whole; a triangle with one or two split edges is cut into two or three, so no
+  // gaps): the old points keep their numbers and places, the new ones come after them, each at its edge's middle,
+  // with the mean of its two ends' weights (evening them out over neighbours was measured and changed nothing seen in a
+  // thumb bent across the palm, so it is not done). The finer skin is for the pad's helper bone to shape. The area, for
+  // each hand: skin carried at least 30% by the hand and the thumb's first two bones (at most 30% by its middle bone),
+  // within the given distances of the lines from the thumb's base to its knuckle, the knuckle to the index finger's,
+  // the base to the index knuckle and the wrist to the base (lengths for a hand 89 mm from the wrist to the middle
+  // knuckle; scaled). A body already saved this way (HAND_DETAIL.mark in its file) is not split again.
+  const HAND_DETAIL = { mark: "handDetail", near: { baseKnuckle: 0.028, knuckleIndex: 0.020, baseIndex: 0.022, wristBase: 0.020 } };
+  // bones: [{ name, world }], P: points (flat xyz), T: triangles, idx/w: k weights a point.
+  // Returns { P, T, idx, w, n0, pairs (each new point's two ends, flat), added, from (each triangle's old triangle) } (the
+  // same arrays when nothing is added).
+  function addHandDetail(bones, P, T, idx, w, k) {
+    const n0 = P.length / 3, none = { P, T, idx, w, n0, pairs: new Uint32Array(0), added: 0 }, pin = root.__clothpin || {};
+    if (pin.noHandDetail || !T) return none;
+    const at = new Map(bones.map((b, i) => [b.name, i])), head = i => [bones[i].world[12], bones[i].world[13], bones[i].world[14]];
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = a => Math.hypot(a[0], a[1], a[2]);
+    const segd = (p, a, b) => { const v = sub(b, a), L2 = dot(v, v), t = L2 ? Math.max(0, Math.min(1, dot(sub(p, a), v) / L2)) : 0; return len(sub(p, [a[0] + v[0] * t, a[1] + v[1] * t, a[2] + v[2] * t])); };
+    const share = (i, b) => { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === b) x += w[i * k + j]; return x; };
+    const reg = new Uint8Array(n0); let any = false;
+    for (const s of ["l", "r"]) {
+      const hand = at.get("hand_" + s), t1 = at.get("thumb_01_" + s), t2 = at.get("thumb_02_" + s), mid = at.get("middle_01_" + s), ind = at.get("index_01_" + s);
+      if ([hand, t1, t2, mid, ind].some(x => x === undefined)) continue;
+      const wr = head(hand), cmc = head(t1), mcp = head(t2), i0 = head(ind), sz = len(sub(head(mid), wr)) / 0.089, N = HAND_DETAIL.near;
+      for (let i = 0; i < n0; i++) { if (reg[i]) continue; const a = share(i, hand) + share(i, t1) + share(i, t2); if (a <= 0.3 || share(i, t2) >= 0.3) continue;
+        const p = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+        if (segd(p, cmc, mcp) < N.baseKnuckle * sz || segd(p, mcp, i0) < N.knuckleIndex * sz || segd(p, cmc, i0) < N.baseIndex * sz || segd(p, wr, cmc) < N.wristBase * sz) { reg[i] = 1; any = true; } }
+    }
+    if (!any) return none;
+    const key = (a, b) => a < b ? a * n0 + b : b * n0 + a, mid = new Map(), pairs = [];
+    const split = (a, b) => reg[a] === 1 && reg[b] === 1, midOf = (a, b) => { const q = key(a, b); let m = mid.get(q); if (m === undefined) { m = n0 + pairs.length / 2; mid.set(q, m); pairs.push(a < b ? a : b, a < b ? b : a); } return m; };
+    const NT = [], from = [], put = (t, a) => { for (const x of a) NT.push(x); for (let q = 0; q < a.length / 3; q++) from.push(t / 3); };
+    for (let t = 0; t + 2 < T.length; t += 3) {
+      const v = [T[t], T[t + 1], T[t + 2]], e = [0, 1, 2].map(j => split(v[j], v[(j + 1) % 3])), ns = e.filter(Boolean).length;
+      if (!ns) { put(t, [v[0], v[1], v[2]]); continue; }
+      if (ns === 3) { const a = midOf(v[0], v[1]), b = midOf(v[1], v[2]), c = midOf(v[2], v[0]); put(t, [v[0], a, c, a, v[1], b, c, b, v[2], a, b, c]); continue; }
+      if (ns === 1) { const j = e.indexOf(true), a = v[j], b = v[(j + 1) % 3], c = v[(j + 2) % 3], m = midOf(a, b); put(t, [a, m, c, m, b, c]); continue; }
+      const j = e.indexOf(false), a = v[j], b = v[(j + 1) % 3], c = v[(j + 2) % 3], mb = midOf(b, c), mc = midOf(c, a); put(t, [a, b, mb, a, mb, mc, mb, c, mc]);
+    }
+    const na = pairs.length / 2, n = n0 + na, P2 = new Float32Array(n * 3); P2.set(P);
+    for (let j = 0; j < na; j++) for (let c = 0; c < 3; c++) P2[(n0 + j) * 3 + c] = (P[pairs[j * 2] * 3 + c] + P[pairs[j * 2 + 1] * 3 + c]) / 2;
+    // weights: the mean of the two ends' (the top k kept)
+    const Wm = v => { const m = new Map(); for (let j = 0; j < k; j++) { const x = w[v * k + j]; if (x > 0) m.set(idx[v * k + j], (m.get(idx[v * k + j]) || 0) + x / 2); } return m; };
+    const idx2 = new Uint16Array(n * k), w2 = new Float32Array(n * k); idx2.set(idx); w2.set(w);
+    for (let v = n0; v < n; v++) { const m = Wm(pairs[(v - n0) * 2]); for (const [b, x] of Wm(pairs[(v - n0) * 2 + 1])) m.set(b, (m.get(b) || 0) + x); const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), s = top.reduce((a, e) => a + e[1], 0) || 1;
+      top.forEach(([b, x], j) => { idx2[v * k + j] = b; w2[v * k + j] = x / s; }); }
+    return { P: P2, T: Uint32Array.from(NT), idx: idx2, w: w2, n0, pairs: Uint32Array.from(pairs), added: na, from: Uint32Array.from(from) };
+  }
+  // any other per-point values (texture places, colours) for the new points: the middle of their two ends
+  function handDetailAttr(A, size, pairs, n0) { const na = pairs.length / 2, out = new A.constructor((n0 + na) * size); out.set(A.subarray(0, n0 * size));
+    for (let j = 0; j < na; j++) for (let c = 0; c < size; c++) out[(n0 + j) * size + c] = (A[pairs[j * 2] * size + c] + A[pairs[j * 2 + 1] * size + c]) / 2; return out; }
+
   /* ---------- the palm ---------- */
   // A real palm cups: the ring and little fingers' palm bones (metacarpals) tip toward the thumb, so the thumb can meet
   // the little fingertip. The game skeleton had no bone for that (the thumb's pad stopped 23 mm short of the little
@@ -611,6 +667,6 @@
     return { bones: out, moved };
   }
 
-  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, SHOULDER, fixShoulders, SWING, addSwingBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, HAND_DETAIL, addHandDetail, handDetailAttr, PALM, addPalmBones, SHOULDER, fixShoulders, SWING, addSwingBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

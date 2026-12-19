@@ -29,6 +29,10 @@ const BREAKS = {
   thumbs: ["body_core.js", "if (pin.noThumbs || !T) return { bones: out, idx, w, moved };", "return { bones: out, idx, w, moved };"],
   // the thumb's joints stay in the middle of its cross-section (too near the pad: a bent thumb folds as if at an extra joint)
   thumbback: ["body_core.js", "if (!pin.noThumbBack && !pin.noThumbBase) {", "if (false) {"],
+  // the body is saved out with the thumb's base as coarse as MakeHuman made it (about 38 skin points on the ball of the thumb)
+  handdetail: ["body_core.js", "if (pin.noHandDetail || !T) return none;", "return none;"],
+  // the export splits the thumb's base again on a body saved this way before
+  handdetailtwice: ["app.js", "&& !(p.mesh.userData && p.mesh.userData.handDetail)) {", ") {"],
   // no palm bones are added
   palm: ["body_core.js", "if (pin.noPalm || out.some(", "if (true || out.some("],
   // the shoulder joints are not moved forward to the centre of the shoulder's cap
@@ -215,6 +219,15 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         if (s === "l") seen.push(label.split(" ").pop() + " " + x.map(v => (v * 100).toFixed(0)).join("/") + "%"); }
       if (label === "a man") { const g = BC.fixThumbs(f.bones, P, f.idx, f.w, f.k, K.tri); const worst = g.moved.reduce((m, q) => Math.max(m, q.mm), 0); if (worst >= 1) bad.push("a man: a second run moved " + worst + " mm"); } }
     check("thumbback: on all five bodies each thumb's knuckle and end joint sit 30 to 45% of the way from the nail-side skin to the pad, like the fingers' joints, and the base pivot nearer the nail than the pad (the middle of the thumb had them at 52 to 62%: a bent thumb folded as if at an extra joint); a second run moves nothing", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : "base/knuckle/end " + seen.join("; ")); }
+  // the thumb's base, finer (BodyCore.addHandDetail, as a body is saved out; thenar plan stage 3, owner's card 18 Dec 2026)
+  { const bad = [], seen = []; for (const [label, P] of bodies) { const f = BC.fitSkeleton(P), d = BC.addHandDetail(f.bones, P, K.tri, f.idx, f.w, f.k);
+      const edges = T => { const E = new Map(); for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = T[t + e], b = T[t + (e + 1) % 3], q = a < b ? a * 1e6 + b : b * 1e6 + a; E.set(q, (E.get(q) || 0) + 1); } let open = 0, over = 0; for (const c of E.values()) { if (c === 1) open++; if (c > 2) over++; } return [open, over]; };
+      const [o0] = edges(K.tri), [o1, ov] = edges(d.T); let moved = 0, wsum = 0, far = 0; for (let i = 0; i < P.length; i++) if (d.P[i] !== P[i]) moved++;
+      for (let i = 0; i < d.P.length / 3; i++) { let x = 0; for (let j = 0; j < f.k; j++) x += d.w[i * f.k + j]; if (Math.abs(x - 1) > 1e-4) wsum++; }
+      for (let j = 0; j < d.added; j++) { const a = d.pairs[j * 2], b = d.pairs[j * 2 + 1]; let e = 0; for (let c = 0; c < 3; c++) e = Math.max(e, Math.abs(d.P[(d.n0 + j) * 3 + c] - (P[a * 3 + c] + P[b * 3 + c]) / 2)); far = Math.max(far, e); }
+      if (!(d.added >= 300 && d.added <= 700 && d.n0 === P.length / 3 && o1 === o0 && ov === 0 && moved === 0 && wsum === 0 && far < 1e-6)) bad.push(label + ": +" + d.added + " points, open edges " + o0 + " -> " + o1 + ", shared by 3+ " + ov + ", old points moved " + moved + ", weights off " + wsum);
+      seen.push(label.split(" ").pop() + " +" + d.added); }
+    check("handdetail: on all five bodies the ball of the thumb and the web get finer skin as the body is saved out (300 to 700 new points for both hands, after the old ones; the old points unmoved, no gaps or edges shared by three triangles, every weight summing to 1, each new point at its edge's middle)", !bad.length, bad.length ? bad.slice(0, 3).join("; ") : seen.join("; ")); }
   // the palm: a cup (the little finger's palm bone 25 degrees, the ring finger's 12, toward the palm about their own
   // axis across the palm), skinned on the processor
   const cup = (f, s) => { const at = new Map(f.bones.map((b, i) => [b.name, i])), D = f.bones.map(() => new THREE.Matrix4()), F = handFrame(f, s), nrm = F.za.clone().negate();
@@ -355,8 +368,15 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     const u8 = Uint8Array.from(atob(b64), c => c.charCodeAt(0)), gltf = await new Promise((res, rej) => new THREE.GLTFLoader().parse(u8.buffer, "", res, rej));
     let body = null; gltf.scene.traverse(o => { if (o.isSkinnedMesh && o.name === "body") body = o; }); if (!body) return { none: true };
     const g = body.geometry, w0 = g.attributes.skinWeight, w1 = g.attributes.weights_1, names = body.skeleton.bones.map(b => b.name); let bad = 0, used8 = 0;
-    return { bones: names.length, twist: names.includes("upperarm_twist_01_l"), helper: names.includes("h_bicep_l"), second: !!w1 };
+    return { bones: names.length, twist: names.includes("upperarm_twist_01_l"), helper: names.includes("h_bicep_l"), second: !!w1, points: g.attributes.position.count, mark: body.userData.handDetail || 0 };
   }, glb.toString("base64")) : { none: true };
+  // the thumb's base, finer, in the file (marked), and a body saved this way before is not split again
+  { await pg.evaluate(() => { const b = window.__clothpin.pieces.find(p => p.role === "body"); b.mesh.userData.handDetail = 1; });
+    const [dl2] = await Promise.all([pg.waitForEvent("download", { timeout: 60000 }).catch(() => null), pg.click("#export")]);
+    const g2 = dl2 ? fs.readFileSync(await dl2.path()) : null; let p2 = -1;
+    if (g2) { const jl = g2.readUInt32LE(12), J = JSON.parse(g2.slice(20, 20 + jl).toString()), node = J.nodes.find(n => n.name === "body" && n.mesh !== undefined); p2 = J.accessors[J.meshes[node.mesh].primitives[0].attributes.POSITION].count; }
+    await pg.evaluate(() => { const b = window.__clothpin.pieces.find(p => p.role === "body"); delete b.mesh.userData.handDetail; });
+    check("handdetail: the saved body has the finer thumb base (13,380 points and 300 to 700 more, marked in the file), and a body saved this way before is saved as it is (break handdetailtwice)", ex.points === 13380 + ex.mark && ex.mark >= 300 && ex.mark <= 700 && p2 === 13380, "points " + ex.points + ", marked +" + ex.mark + "; again " + p2); }
   // the weights as written in the file (three.js rescales the first four to 1 when it loads, so they are read here)
   if (glb) { const jl = glb.readUInt32LE(12), J = JSON.parse(glb.slice(20, 20 + jl).toString()), bin = glb.slice(20 + jl + 8);
     const acc = i => { const a = J.accessors[i], v = J.bufferViews[a.bufferView], o = (v.byteOffset || 0) + (a.byteOffset || 0); return new Float32Array(bin.buffer.slice(bin.byteOffset + o, bin.byteOffset + o + a.count * 16)); };
