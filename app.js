@@ -3410,9 +3410,18 @@
       if (p === body && !includeBody) continue;
       if (only && p !== only && p !== body) continue;
       p.mesh.updateMatrixWorld();
-      const geo = p.mesh.geometry.clone(); geo.applyMatrix4(p.mesh.matrixWorld); if (R) geo.applyMatrix4(R); geo.computeVertexNormals();
-      const G = geo.attributes.position.array, n = G.length / 3; let wt = null, how = "copied";
-      if (p === body) { wt = { idx: body.rig.idx, w: body.rig.w, k: body.rig.k || 4 }; how = "own"; }
+      let geo = p.mesh.geometry.clone(); geo.applyMatrix4(p.mesh.matrixWorld); if (R) geo.applyMatrix4(R); geo.computeVertexNormals();
+      let G = geo.attributes.position.array, n = G.length / 3, wt = null, how = "copied", triFrom = null;
+      if (p === body) { wt = { idx: body.rig.idx, w: body.rig.w, k: body.rig.k || 4 }; how = "own";
+        // (the thumb's base, finer, as the body is saved out: BodyCore.addHandDetail splits the skin edges of the ball of the
+        // thumb and the web once, new points after the old ones; a body saved this way before (userData.handDetail) is left;
+        // owner's card 18 Dec 2026, thenar plan stage 3; flag noHandDetail, break handdetail)
+        if (exact && !S.noHandDetail && geo.index && !(p.mesh.userData && p.mesh.userData.handDetail)) {
+          const hb = sk.bones.map((b, i) => ({ name: b.name, world: W[i].elements })), K0 = wt.k, d = BodyCore.addHandDetail(hb, G, geo.index.array, wt.idx, wt.w, K0);
+          if (d.added) { const ng = new THREE.BufferGeometry(); ng.setAttribute("position", new THREE.BufferAttribute(d.P, 3));
+            for (const nm of Object.keys(geo.attributes)) { if (nm === "position" || nm === "normal") continue; const at = geo.attributes[nm]; ng.setAttribute(nm, new THREE.BufferAttribute(BodyCore.handDetailAttr(at.array, at.itemSize, d.pairs, d.n0), at.itemSize, at.normalized)); }
+            ng.setIndex(new THREE.BufferAttribute(d.T, 1)); for (const gr of geo.groups) ng.addGroup(gr.start === 0 && geo.groups.length === 1 ? 0 : gr.start, geo.groups.length === 1 ? d.T.length : gr.count, gr.materialIndex); ng.computeVertexNormals();
+            geo = ng; G = d.P; n = d.P.length / 3; wt = { idx: d.idx, w: d.w, k: K0 }; triFrom = d.from; how = "own, thumb base finer (+" + d.added + " points)"; } } }
       else if (p.rig && p.rig.skel !== sk && (p.rig.k || 4) === 4 && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
         const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(n * 4); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w }; how = "own"; }
       else if (p.rig && p.rig.skel === sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
@@ -3450,8 +3459,8 @@
       if (exact && K > 4 && !S.noEightWeights) { const I1 = new Uint16Array(n * 4), W1 = new Float32Array(n * 4); for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { I1[i * 4 + k] = wt.idx[i * K + 4 + k]; W1[i * 4 + k] = wt.w[i * K + 4 + k]; } geo.setAttribute("JOINTS_1", new THREE.BufferAttribute(I1, 4)); geo.setAttribute("WEIGHTS_1", new THREE.BufferAttribute(W1, 4)); }
       // three.js r128 draws a skinned mesh only with skinning switched on in its material (a copy: the fitting's own stays as it is)
       const skinMat = mt => { const c = mt.clone(); c.skinning = true; return c; }, mat = Array.isArray(p.mesh.material) ? p.mesh.material.map(skinMat) : skinMat(p.mesh.material);
-      const m = new THREE.SkinnedMesh(geo, mat); m.name = p.name; g.add(m); m.bind(skeleton, new THREE.Matrix4());
-      parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: wt.idx, w: wt.w, k: K });
+      const m = new THREE.SkinnedMesh(geo, mat); m.name = p.name; if (how.includes("thumb base finer")) m.userData.handDetail = n - p.mesh.geometry.attributes.position.count; g.add(m); m.bind(skeleton, new THREE.Matrix4());
+      parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: wt.idx, w: wt.w, k: K, triFrom });
     }
     const out = { group: g, skeleton, bones, parts, body, bodyRest: BP, bodyT: BT, heads: W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), swing: swRig };
     // (the export names the poses each piece rules out by the knee-fold rule, in its extras: ruledOutPoses)
@@ -3471,6 +3480,8 @@
   function underClothes(bq, parts) {
     const ck = parts.filter(q => q.p.role === "cloth").map(q => wtKey(q.p, bq.p)).join("#");
     let mask, restN, poses; if (S.underCache && S.underCache.key === ck) ({ mask, restN, poses } = S.underCache); else { const r = underMask(); if (!r) return; ({ mask, restN, poses } = r); S.underCache = { key: ck, mask, restN, poses }; }
+    // (a body saved with the thumb's base finer has more triangles: each takes its old triangle's mark)
+    if (bq.triFrom && bq.triFrom.length !== mask.length) { const m0 = mask; mask = new Uint8Array(bq.triFrom.length); for (let t = 0; t < mask.length; t++) mask[t] = m0[bq.triFrom[t]]; }
     const geo = bq.mesh.geometry, I = geo.index ? geo.index.array : null; if (!I || I.length / 3 !== mask.length || BRK_UNDER) return;
     const vis = [], hid = []; for (let t = 0; t < mask.length; t++) (mask[t] ? hid : vis).push(I[t * 3], I[t * 3 + 1], I[t * 3 + 2]);
     if (!hid.length) return;

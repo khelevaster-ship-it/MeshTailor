@@ -1,7 +1,7 @@
 // The swing hand-off's shared file (handoff_core.js): node test/handoff_checks.js
 //   BREAK=<name> copies handoff_core.js with one part broken on purpose; each must fail its check:
 //   noslots (a chain's bones are not held to the skeleton's slots)   norest (a hair chain may leave out its rest and tip)
-//   nosort (a hair chain's sort is not checked)   nopair (two files may share a bone)   slotorder (the hair slots in another order)
+//   nosort (a hair chain's sort is not checked)   nopair (two files may share a bone)   slotorder (the hair slots in another order)   handhelpers (the thumb pad's helpers in another order)
 // The skeleton's slots are the villager swing plan's (18 Dec 2026): 125-148 the skirt, 149-154 the sleeves, 155-172 the 18 hair
 // slots the two tool threads agreed. test/data/hair_handoffs/ holds three of MeshBarber's own hand-offs (cf310d3: a back braid
 // and long locks with a beard on Tobb, a top knot's tail on the boy), so a change here that would refuse MeshBarber's files fails.
@@ -13,6 +13,7 @@ const BREAKS = {
   norest: ["if (hair || c.rest !== undefined || c.tip !== undefined) {", "if (c.rest !== undefined && c.tip !== undefined) {"],
   nosort: ["if ((hair || c.sort !== undefined) && !SORTS.has(c.sort))", "if (false)"],
   nopair: ["c.bones.forEach(x => { if (bones.has(x)) bad.push(\"bone \" + x + \" in both\"); });", ""],
+  handhelpers: ["\"h_thumbweb_l\", \"h_thumbweb_r\"], ALL_BONES", "\"h_thumbweb_r\", \"h_thumbweb_l\"], ALL_BONES"],
   slotorder: ["[[\"back_l\", 4], [\"back_r\", 4], [\"side_l\", 3], [\"side_r\", 3], [\"beard\", 3]]", "[[\"back_l\", 4], [\"side_l\", 3], [\"back_r\", 4], [\"side_r\", 3], [\"beard\", 3]]"],
 };
 let src = fs.readFileSync(path.join(__dirname, "..", "handoff_core.js"), "utf8");
@@ -24,9 +25,10 @@ const clone = o => JSON.parse(JSON.stringify(o));
 
 // 1. the slots: 48 after the 125 rule and palm bones, 173 in all; the hair slots as agreed, in that order
 const hairWant = ["hair_root"].concat(["back_l", "back_r"].flatMap(s => [1, 2, 3, 4].map(k => "hair_" + s + "_0" + k)), ["side_l", "side_r", "beard"].flatMap(s => [1, 2, 3].map(k => "hair_" + s + "_0" + k)));
-check("slots: the skeleton of record is 173 bones; 125-148 the skirt's 8 chains of 3, 149-154 the sleeves, 155-172 the 18 hair slots as the tool threads agreed (break slotorder)",
+check("slots: the swing and hair slots end at bone 173; 125-148 the skirt's 8 chains of 3, 149-154 the sleeves, 155-172 the 18 hair slots as the tool threads agreed, then 173-176 the thumb pad's helpers (177 in all) (breaks slotorder, handhelpers)",
   H.BONES === 173 && H.SLOTS.length === 48 && new Set(H.SLOTS).size === 48 && H.SWING_SLOTS.length === 30 && JSON.stringify(H.HAIR_SLOTS) === JSON.stringify(hairWant)
-  && H.SLOTS.indexOf("sw_skirt_f_01") + H.FIRST === 125 && H.SLOTS.indexOf("sw_sleeve_up_01_l") + H.FIRST === 149 && H.SLOTS.indexOf("hair_root") + H.FIRST === 155 && H.SLOTS.indexOf("hair_beard_03") + H.FIRST === 172,
+  && H.SLOTS.indexOf("sw_skirt_f_01") + H.FIRST === 125 && H.SLOTS.indexOf("sw_sleeve_up_01_l") + H.FIRST === 149 && H.SLOTS.indexOf("hair_root") + H.FIRST === 155 && H.SLOTS.indexOf("hair_beard_03") + H.FIRST === 172
+  && JSON.stringify(H.HAND_HELPERS) === JSON.stringify(["h_thenar_l", "h_thenar_r", "h_thumbweb_l", "h_thumbweb_r"]) && H.ALL_BONES === 177,
   "hair " + H.HAIR_SLOTS.length + ": " + H.HAIR_SLOTS.slice(0, 3).join(", ") + " ... " + H.HAIR_SLOTS.slice(-2).join(", "));
 
 // 2. MeshBarber's own files pass

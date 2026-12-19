@@ -134,7 +134,9 @@
     const sh = fixShoulders(pa.bones, P);
     // the swing bones' slots for loose cloth, last (addSwingBones; the body's own skin never uses them)
     const sw = addSwingBones(sh.bones, P, pa.idx, pa.w, K.k);
-    return { bones: sw.bones, idx: pa.idx, w: pa.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added, shoulders: sh.moved, swing: sw.added };
+    // the hair slots (bare, no skin) and the thumb pad's two helpers a hand, with their skin (addThumbHelpers): 177 bones
+    const tp = addThumbHelpers(sw.bones, P, pa.idx, pa.w, K.k, K.tri);
+    return { bones: tp.bones, idx: tp.idx, w: tp.w, k: K.k, scale: sim.s, knuckles: kn.moved, thumbs: th.moved, palm: pa.added, shoulders: sh.moved, swing: sw.added, thumbHelpers: tp.added };
   }
 
   /* ---------- the finger knuckles ---------- */
@@ -395,6 +397,165 @@
     return { bones: out, idx, w, moved };
   }
 
+  /* ---------- the thumb's base, finer (the thenar) ---------- */
+  // The ball of the thumb (the thenar) and the web between thumb and index had about 38 skin points a hand, some 9 mm
+  // apart: too few to show the pad's mound or the crease beside it when the thumb comes across the palm (the owner's
+  // photos, 18 Dec 2026). So when a body is saved out, each skin edge there is split at its middle, once (an edge with
+  // one end outside the area is left whole; a triangle with one or two split edges is cut into two or three, so no
+  // gaps): the old points keep their numbers and places, the new ones come after them, each at its edge's middle,
+  // with the mean of its two ends' weights (evening them out over neighbours was measured and changed nothing seen in a
+  // thumb bent across the palm, so it is not done). The finer skin is for the pad's helper bone to shape. The area, for
+  // each hand: skin carried at least 30% by the hand and the thumb's first two bones (at most 30% by its middle bone),
+  // within the given distances of the lines from the thumb's base to its knuckle, the knuckle to the index finger's,
+  // the base to the index knuckle and the wrist to the base (lengths for a hand 89 mm from the wrist to the middle
+  // knuckle; scaled). A body already saved this way (HAND_DETAIL.mark in its file) is not split again.
+  const HAND_DETAIL = { mark: "handDetail", near: { baseKnuckle: 0.028, knuckleIndex: 0.020, baseIndex: 0.022, wristBase: 0.020 } };
+  // bones: [{ name, world }], P: points (flat xyz), T: triangles, idx/w: k weights a point.
+  // Returns { P, T, idx, w, n0, pairs (each new point's two ends, flat), added, from (each triangle's old triangle) } (the
+  // same arrays when nothing is added).
+  function addHandDetail(bones, P, T, idx, w, k) {
+    const n0 = P.length / 3, none = { P, T, idx, w, n0, pairs: new Uint32Array(0), added: 0 }, pin = root.__clothpin || {};
+    if (pin.noHandDetail || !T) return none;
+    const at = new Map(bones.map((b, i) => [b.name, i])), head = i => [bones[i].world[12], bones[i].world[13], bones[i].world[14]];
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = a => Math.hypot(a[0], a[1], a[2]);
+    const segd = (p, a, b) => { const v = sub(b, a), L2 = dot(v, v), t = L2 ? Math.max(0, Math.min(1, dot(sub(p, a), v) / L2)) : 0; return len(sub(p, [a[0] + v[0] * t, a[1] + v[1] * t, a[2] + v[2] * t])); };
+    const share = (i, b) => { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === b) x += w[i * k + j]; return x; };
+    const reg = new Uint8Array(n0); let any = false;
+    for (const s of ["l", "r"]) {
+      const hand = at.get("hand_" + s), t1 = at.get("thumb_01_" + s), t2 = at.get("thumb_02_" + s), mid = at.get("middle_01_" + s), ind = at.get("index_01_" + s);
+      if ([hand, t1, t2, mid, ind].some(x => x === undefined)) continue;
+      const wr = head(hand), cmc = head(t1), mcp = head(t2), i0 = head(ind), sz = len(sub(head(mid), wr)) / 0.089, N = HAND_DETAIL.near;
+      for (let i = 0; i < n0; i++) { if (reg[i]) continue; const a = share(i, hand) + share(i, t1) + share(i, t2); if (a <= 0.3 || share(i, t2) >= 0.3) continue;
+        const p = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+        if (segd(p, cmc, mcp) < N.baseKnuckle * sz || segd(p, mcp, i0) < N.knuckleIndex * sz || segd(p, cmc, i0) < N.baseIndex * sz || segd(p, wr, cmc) < N.wristBase * sz) { reg[i] = 1; any = true; } }
+    }
+    if (!any) return none;
+    const key = (a, b) => a < b ? a * n0 + b : b * n0 + a, mid = new Map(), pairs = [];
+    const split = (a, b) => reg[a] === 1 && reg[b] === 1, midOf = (a, b) => { const q = key(a, b); let m = mid.get(q); if (m === undefined) { m = n0 + pairs.length / 2; mid.set(q, m); pairs.push(a < b ? a : b, a < b ? b : a); } return m; };
+    const NT = [], from = [], put = (t, a) => { for (const x of a) NT.push(x); for (let q = 0; q < a.length / 3; q++) from.push(t / 3); };
+    for (let t = 0; t + 2 < T.length; t += 3) {
+      const v = [T[t], T[t + 1], T[t + 2]], e = [0, 1, 2].map(j => split(v[j], v[(j + 1) % 3])), ns = e.filter(Boolean).length;
+      if (!ns) { put(t, [v[0], v[1], v[2]]); continue; }
+      if (ns === 3) { const a = midOf(v[0], v[1]), b = midOf(v[1], v[2]), c = midOf(v[2], v[0]); put(t, [v[0], a, c, a, v[1], b, c, b, v[2], a, b, c]); continue; }
+      if (ns === 1) { const j = e.indexOf(true), a = v[j], b = v[(j + 1) % 3], c = v[(j + 2) % 3], m = midOf(a, b); put(t, [a, m, c, m, b, c]); continue; }
+      const j = e.indexOf(false), a = v[j], b = v[(j + 1) % 3], c = v[(j + 2) % 3], mb = midOf(b, c), mc = midOf(c, a); put(t, [a, b, mb, a, mb, mc, mb, c, mc]);
+    }
+    const na = pairs.length / 2, n = n0 + na, P2 = new Float32Array(n * 3); P2.set(P);
+    for (let j = 0; j < na; j++) for (let c = 0; c < 3; c++) P2[(n0 + j) * 3 + c] = (P[pairs[j * 2] * 3 + c] + P[pairs[j * 2 + 1] * 3 + c]) / 2;
+    // weights: the mean of the two ends' (the top k kept)
+    const Wm = v => { const m = new Map(); for (let j = 0; j < k; j++) { const x = w[v * k + j]; if (x > 0) m.set(idx[v * k + j], (m.get(idx[v * k + j]) || 0) + x / 2); } return m; };
+    const idx2 = new Uint16Array(n * k), w2 = new Float32Array(n * k); idx2.set(idx); w2.set(w);
+    for (let v = n0; v < n; v++) { const m = Wm(pairs[(v - n0) * 2]); for (const [b, x] of Wm(pairs[(v - n0) * 2 + 1])) m.set(b, (m.get(b) || 0) + x); const top = [...m].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, k), s = top.reduce((a, e) => a + e[1], 0) || 1;
+      top.forEach(([b, x], j) => { idx2[v * k + j] = b; w2[v * k + j] = x / s; }); }
+    return { P: P2, T: Uint32Array.from(NT), idx: idx2, w: w2, n0, pairs: Uint32Array.from(pairs), added: na, from: Uint32Array.from(from) };
+  }
+  // any other per-point values (texture places, colours) for the new points: the middle of their two ends
+  function handDetailAttr(A, size, pairs, n0) { const na = pairs.length / 2, out = new A.constructor((n0 + na) * size); out.set(A.subarray(0, n0 * size));
+    for (let j = 0; j < na; j++) for (let c = 0; c < size; c++) out[(n0 + j) * size + c] = (A[pairs[j * 2] * size + c] + A[pairs[j * 2 + 1] * size + c]) / 2; return out; }
+
+  /* ---------- the thumb pad's helper bones (the thenar) ---------- */
+  // As the thumb comes across the palm the ball of the thumb (the thenar) bulges and a fold forms between it and the palm
+  // (the owner's photos, 18 Dec 2026; thenar plan stage 4). Two helper bones a hand do this, by the skeleton's own helper
+  // rule (SKELETON.md "Helper bones"; driver thumb_01 against hand): h_thenar_<s> lifts the pad out of the palm and
+  // h_thumbweb_<s> sinks the fold line, both only as the thumb's knuckle moves toward the palm (the share s: how far
+  // thumb_02 has moved toward the palm, over THUMB_HELPERS.span, 0 to 1; spreading the thumb flat or bending only its end
+  // gives none). Shifts at s = 1 for a hand 89 mm from wrist to middle knuckle: pad, fold (scaled with the hand).
+  // The pad's skin: on the palm side, fully within `full` of the pad's centre (cmc 0.45, mcp 0.40, middle knuckle 0.15),
+  // fading to none at `reach`. The fold's: on the palm side, within `width` of the fold's line (a curve from the web,
+  // between index and thumb knuckles, to the wrist, bowed away from the thumb's base), across the palm. Both evened out
+  // over the skin's neighbours `smooth` times, and taken from the hand's and thumb_01's own share of each point.
+  // Before them come the 18 hair slots (155-172, handoff_core.js HAIR_SLOTS; bare bones under head, no skin; agreed with
+  // the hair thread 19 Dec 2026), so the hand helpers are bones 173-176 of the skeleton of record: h_thenar_l, h_thenar_r,
+  // h_thumbweb_l, h_thumbweb_r. Their rule tables (`tables`) were taught on the skeleton's own body by
+  // tools/teach_thumb_helpers.js and are also in skeleton_rules.json "hand_helpers" for the game.
+  const HAIR_NAMES = ["hair_root"].concat(...[["back_l", 4], ["back_r", 4], ["side_l", 3], ["side_r", 3], ["beard", 3]].map(([c, k]) => Array.from({ length: k }, (_, i) => "hair_" + c + "_0" + (i + 1))));
+  const THUMB_HELPERS = { pad: 0.014, fold: 0.004, span: 0.025, full: 0.010, reach: 0.026, palmSide: 0.002, width: 0.006, smooth: 6, first: 173,
+    names: ["h_thenar_l", "h_thenar_r", "h_thumbweb_l", "h_thumbweb_r"], tables: null };
+  // written by tools/teach_thumb_helpers.js --write (never by hand)
+  THUMB_HELPERS.tables = {"h_thenar_l":{"name":"h_thenar_l","parent":"hand_l","drivers":[["thumb_01_l","hand_l"]],"A":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.00140777,-0.00185055,-0.0056199,-0.000343956,-0.00317124,-0.00668348,0.0129526,-0.00509239,-0.0106758,0.000348876,0.0168707,-0.0108771,0,0,0,0,0,0,0,0,0,0,0,0],[0.00100016,-0.00131473,-0.00399268,-0.000244365,-0.00225302,-0.0047483,0.00920224,-0.00361791,-0.00758465,0.00024786,0.0119859,-0.00772771,0,0,0,0,0,0,0,0,0,0,0,0],[0.0000962304,-0.000126497,-0.000384156,-0.0000235116,-0.000216774,-0.000456859,0.000885395,-0.000348098,-0.000729758,0.0000238479,0.00115322,-0.000743523,0,0,0,0,0,0,0,0,0,0,0,0]]},"h_thumbweb_l":{"name":"h_thumbweb_l","parent":"hand_l","drivers":[["thumb_01_l","hand_l"]],"A":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.000402221,0.000528728,0.00160569,0.0000982731,0.000906067,0.00190957,-0.00370075,0.00145497,0.00305022,-0.0000996789,-0.00482021,0.00310776,0,0,0,0,0,0,0,0,0,0,0,0],[-0.00028576,0.000375637,0.00114076,0.0000698185,0.000643719,0.00135666,-0.00262921,0.00103369,0.00216704,-0.0000708172,-0.00342454,0.00220792,0,0,0,0,0,0,0,0,0,0,0,0],[-0.0000274944,0.000036142,0.000109759,0.0000067176,0.0000619355,0.000130531,-0.00025297,0.0000994565,0.000208502,-0.00000681369,-0.000329492,0.000212435,0,0,0,0,0,0,0,0,0,0,0,0]]},"h_thenar_r":{"name":"h_thenar_r","parent":"hand_r","drivers":[["thumb_01_r","hand_r"]],"A":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0.00171201,0.000526174,-0.00848443,-0.00175161,0.000247807,0.00340362,-0.0185601,0.00301628,0.0121198,0.000805986,-0.011368,0.0100664,0,0,0,0,0,0,0,0,0,0,0,0],[-0.00121827,-0.000374426,0.00603753,0.00124644,-0.00017634,-0.00242202,0.0132074,-0.00214639,-0.00862445,-0.000573541,0.00808945,-0.00716323,0,0,0,0,0,0,0,0,0,0,0,0],[-0.000117784,-0.0000362001,0.000583719,0.000120508,-0.0000170488,-0.000234165,0.00127691,-0.000207516,-0.000833827,-0.0000554509,0.000782102,-0.000692554,0,0,0,0,0,0,0,0,0,0,0,0]]},"h_thumbweb_r":{"name":"h_thumbweb_r","parent":"hand_r","drivers":[["thumb_01_r","hand_r"]],"A":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[-0.000489146,-0.000150335,0.00242412,0.000500459,-0.0000708019,-0.000972463,0.00530288,-0.000861793,-0.0034628,-0.000230282,0.00324799,-0.0028761,0,0,0,0,0,0,0,0,0,0,0,0],[0.000348077,0.000106979,-0.00172501,-0.000356127,0.0000503827,0.000692006,-0.00377354,0.000613253,0.00246413,0.000163869,-0.00231127,0.00204664,0,0,0,0,0,0,0,0,0,0,0,0],[0.0000336527,0.0000103429,-0.000166777,-0.000034431,0.00000487109,0.0000669043,-0.000364832,0.0000592903,0.000238236,0.0000158431,-0.000223458,0.000197872,0,0,0,0,0,0,0,0,0,0,0,0]]}};
+  // the pad's centre and the fold's line, from the joints (bones: [{ name, world }]), and the palm's normal (toward the palm)
+  function thumbHelperPlaces(bones, s, P, idx, w, k) {
+    const at = new Map(bones.map((b, i) => [b.name, i])), need = ["hand", "thumb_01", "thumb_02", "index_01", "middle_01", "pinky_01"].map(b => at.get(b + "_" + s));
+    if (need.some(x => x === undefined)) return null; const [hand, t1, t2, ind, mid, pk] = need, hd = i => [bones[i].world[12], bones[i].world[13], bones[i].world[14]];
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, f) => [a[0] * f, a[1] * f, a[2] * f];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nz = a => mul(a, 1 / (Math.hypot(...a) || 1));
+    const wr = hd(hand), cmc = hd(t1), mcp = hd(t2), i0 = hd(ind), m0 = hd(mid), p0 = hd(pk), L = Math.hypot(...sub(m0, wr)), sz = L / 0.089;
+    // toward the palm: square to the knuckles' line and the wrist-to-middle line, on the pad's side of the fingers: a finger's
+    // joints sit nearer its back than its pad (fixKnuckles, SINK), so the skin round the middle finger's second bone lies
+    // mostly palmward of its joint (the thumb's own skin can lie either side of the wrist, and gave the back on some bodies)
+    let nrm = nz(cross(sub(m0, wr), sub(i0, p0)));
+    const m2 = at.get("middle_02_" + s);
+    if (P && idx && m2 !== undefined) { const j2 = hd(m2); let side = 0; for (let i = 0; i < P.length / 3; i++) { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === m2) x += w[i * k + j]; if (x > 0.5) side += dot(sub([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], j2), nrm); } if (side < 0) nrm = mul(nrm, -1); }
+    const pad = add(add(mul(cmc, 0.45), mul(mcp, 0.40)), mul(m0, 0.15));
+    let S0 = add(mul(i0, 0.62), mul(mcp, 0.38)); S0 = add(S0, mul(sub(wr, S0), 0.18)); const E = add(mul(wr, 0.85), mul(p0, 0.15)), Mi = mul(add(S0, E), 0.5), bow = nz(sub(Mi, cmc)), C = add(Mi, mul(bow, 0.35 * L * 0.3));
+    const curve = []; for (let i = 0; i <= 40; i++) { const t = i / 40; curve.push(add(add(mul(S0, (1 - t) * (1 - t)), mul(C, 2 * t * (1 - t))), mul(E, t * t))); }
+    return { hand, t1, t2, wr, cmc, mcp, nrm, pad, curve, fold: curve[20], sz, L };
+  }
+  // the helpers' skin (bones must hold the four helpers): any old helper share goes back to the hand first, so this can
+  // be run again on finer skin (as the body is saved out, after BodyCore.addHandDetail)
+  function paintThumbHelpers(bones, P, T, idx, w, k) {
+    const at = new Map(bones.map((b, i) => [b.name, i])), n = P.length / 3, H = THUMB_HELPERS, pin = root.__clothpin || {};
+    idx = Uint16Array.from(idx); w = Float32Array.from(w);
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = a => Math.hypot(a[0], a[1], a[2]);
+    const segd2 = (p, a, b, nrm) => { const q = x => sub(x, nrm.map(v => v * dot(x, nrm))), pp = q(p), aa = q(a), bb = q(b), v = sub(bb, aa), L2 = dot(v, v), t = L2 ? Math.max(0, Math.min(1, dot(sub(pp, aa), v) / L2)) : 0; return len(sub(pp, [aa[0] + v[0] * t, aa[1] + v[1] * t, aa[2] + v[2] * t])); };
+    const nb = Array.from({ length: n }, () => []); if (T) for (let t = 0; t + 2 < T.length; t += 3) for (let a = 0; a < 3; a++) nb[T[t + a]].push(T[t + (a + 1) % 3], T[t + (a + 2) % 3]);
+    for (const s of ["l", "r"]) {
+      const hp = at.get("h_thenar_" + s), hf = at.get("h_thumbweb_" + s); if (hp === undefined || hf === undefined) continue;
+      const pl = thumbHelperPlaces(bones, s, P, idx, w, k); if (!pl) continue;
+      const own = i => { let a = 0; for (let j = 0; j < k; j++) { const b = idx[i * k + j]; if (b === pl.hand || b === pl.t1 || b === hp || b === hf) a += w[i * k + j]; } return a; };
+      const fp = new Float64Array(n), ff = new Float64Array(n), sz = pl.sz, sm = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+      for (let i = 0; i < n; i++) { if (own(i) < 0.05) continue; const p = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]];
+        if (dot(sub(p, pl.pad), pl.nrm) >= H.palmSide * sz) { const r = len(sub(p, pl.pad)); fp[i] = r <= H.full * sz ? 1 : sm(1 - (r - H.full * sz) / ((H.reach - H.full) * sz)); }
+        if (dot(sub(p, pl.wr), pl.nrm) >= 0.004 * sz) { let d = Infinity; for (let c = 0; c < 40; c++) d = Math.min(d, segd2(p, pl.curve[c], pl.curve[c + 1], pl.nrm)); if (d < H.width * sz) ff[i] = (1 - d / (H.width * sz)) ** 2; } }
+      for (const f of [fp, ff]) { for (let r = 0; r < H.smooth; r++) { const B = Float64Array.from(f); for (let i = 0; i < n; i++) { if (!nb[i].length || own(i) < 0.05) continue; let x = 0, any = B[i] > 0; for (const u of nb[i]) { x += B[u]; if (B[u] > 0) any = true; } if (any) f[i] = 0.5 * B[i] + 0.5 * x / nb[i].length; } }
+        // the evening out lowers the middle (more on coarse skin): the middle back to full, so the shift is the same on any skin
+        let mx = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, f[i]); if (mx > 1e-6 && !pin.noHelperPeak) for (let i = 0; i < n; i++) f[i] = Math.min(1, f[i] / mx); }
+      for (let i = 0; i < n; i++) { const o = own(i); if (o < 0.05 && !fp[i] && !ff[i]) continue;
+        const m = new Map(); let hx = 0; for (let j = 0; j < k; j++) { const b = idx[i * k + j], x = w[i * k + j]; if (!(x > 0)) continue; if (b === hp || b === hf) hx += x; else m.set(b, (m.get(b) || 0) + x); }
+        if (hx > 0) m.set(pl.hand, (m.get(pl.hand) || 0) + hx);
+        const a = Math.min(1, fp[i]) * o, c = Math.min(1 - Math.min(1, fp[i]), Math.min(1, ff[i])) * o;
+        if (a + c > 1e-4) { // taken from the hand's and thumb_01's share, in proportion
+          const ht = (m.get(pl.hand) || 0) + (m.get(pl.t1) || 0); if (ht > 1e-9) { const f = Math.max(0, 1 - (a + c) / ht); for (const b of [pl.hand, pl.t1]) if (m.has(b)) m.set(b, m.get(b) * f); }
+          if (a > 1e-4) m.set(hp, a); if (c > 1e-4) m.set(hf, c); }
+        const top = [...m].sort((x, y) => y[1] - x[1] || x[0] - y[0]).slice(0, k), tot = top.reduce((q, e) => q + e[1], 0) || 1;
+        for (let j = 0; j < k; j++) { idx[i * k + j] = j < top.length ? top[j][0] : 0; w[i * k + j] = j < top.length ? top[j][1] / tot : 0; } }
+    }
+    return { idx, w };
+  }
+  // the hair slots (if missing) and the four hand helpers, at the end of the list; their skin
+  function addThumbHelpers(bones, P, idx, w, k, T) {
+    let out = bones.map(b => Object.assign({}, b, { world: Array.from(b.world) })); const added = [], pin = root.__clothpin || {};
+    if (pin.noThumbHelpers || out.some(b => b.name === "h_thenar_l")) return { bones: out, idx, w, added };
+    let at = new Map(out.map((b, i) => [b.name, i])); const head = at.get("head");
+    if (head === undefined || !at.has("hand_l") || !at.has("hand_r")) return { bones: out, idx, w, added };
+    if (!at.has("hair_root")) { if (out.length !== 155) return { bones: out, idx, w, added };
+      HAIR_NAMES.forEach(nm => { const par = nm === "hair_root" ? head : /_01$/.test(nm) ? at.get("hair_root") : out.length - 1;
+        out.push({ name: nm, parent: par, kind: "slot", world: Array.from(out[head].world) }); at.set(nm, out.length - 1); added.push(nm); }); }
+    if (out.length !== THUMB_HELPERS.first) return { bones: out, idx, w, added };
+    for (const nm of THUMB_HELPERS.names) { const s = nm.slice(-1), pl = thumbHelperPlaces(out, s, P, idx, w, k), hand = at.get("hand_" + s);
+      const W = Array.from(out[hand].world), c = /thenar/.test(nm) ? pl.pad : pl.fold; W[12] = c[0]; W[13] = c[1]; W[14] = c[2];
+      out.push({ name: nm, parent: hand, kind: "helper", world: W, helper: THUMB_HELPERS.tables ? THUMB_HELPERS.tables[nm] : null }); at.set(nm, out.length - 1); added.push(nm); }
+    const pw = pin.noThumbHelperWeights ? { idx, w } : paintThumbHelpers(out, P, T, idx, w, k);
+    return { bones: out, idx: pw.idx, w: pw.w, added };
+  }
+  // the helper rule for one helper (SKELETON.md "Helper bones"): its world matrix (16, column major) in a pose, from the
+  // posed and rest worlds of its parent, driver and reference; tscale = THUMB_HELPERS taught scale x the body's size
+  function helperWorld(h, restH, posed, rest, at, tscale) {
+    const T3 = root.THREE, turn = i => { const m = new T3.Matrix4().fromArray(posed[i]).multiply(new T3.Matrix4().fromArray(rest[i]).invert()); return m; };
+    const f = []; for (const [drv, ref] of h.drivers) { const Rd = turn(at.get(drv)).elements, Rf = turn(at.get(ref)).elements;
+      const D = (m, r, c) => m[c * 4 + r], R = (r, c) => D(Rf, 0, r) * D(Rd, 0, c) + D(Rf, 1, r) * D(Rd, 1, c) + D(Rf, 2, r) * D(Rd, 2, c);
+      const x = [R(0, 0) - 1, R(1, 0), R(2, 0), R(0, 1), R(1, 1) - 1, R(2, 1)]; f.push(...x, ...x.map(v => v * v)); }
+    while (f.length < 24) f.push(0);
+    const o = h.A.map(row => row.reduce((a, v, j) => a + v * f[j], 0)), ang = Math.hypot(o[0], o[1], o[2]);
+    const R = ang > 1e-12 ? new T3.Matrix4().makeRotationAxis(new T3.Vector3(o[0] / ang, o[1] / ang, o[2] / ang), ang) : new T3.Matrix4();
+    const pi = at.get(h.parent), Dp = turn(pi), c = new T3.Vector3().setFromMatrixPosition(new T3.Matrix4().fromArray(restH)), t = new T3.Vector3(o[3], o[4], o[5]).multiplyScalar(tscale);
+    const Dr = new T3.Matrix4().extractRotation(Dp), shift = c.clone().add(t).sub(c.clone().applyMatrix4(R)).applyMatrix4(Dr);
+    const pp = new T3.Vector3().setFromMatrixPosition(new T3.Matrix4().fromArray(posed[pi])), pr = new T3.Vector3().setFromMatrixPosition(new T3.Matrix4().fromArray(rest[pi]));
+    // p_helper = D_parent (c + t - R c) + p_parent, with D_parent the parent's turn about its own point
+    const p = shift.add(pp).sub(pr.clone().applyMatrix4(Dr)), G = Dr.clone().multiply(R).setPosition(p.x, p.y, p.z);
+    return G.multiply(new T3.Matrix4().fromArray(restH)).toArray();
+  }
+
   /* ---------- the palm ---------- */
   // A real palm cups: the ring and little fingers' palm bones (metacarpals) tip toward the thumb, so the thumb can meet
   // the little fingertip. The game skeleton had no bone for that (the thumb's pad stopped 23 mm short of the little
@@ -611,6 +772,6 @@
     return { bones: out, moved };
   }
 
-  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, PALM, addPalmBones, SHOULDER, fixShoulders, SWING, addSwingBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
+  const api = { N, KNUCKLE, SINK, THUMB, fixKnuckles, fixThumbs, THUMB_HELPERS, HAIR_NAMES, thumbHelperPlaces, paintThumbHelpers, addThumbHelpers, helperWorld, HAND_DETAIL, addHandDetail, handDetailAttr, PALM, addPalmBones, SHOULDER, fixShoulders, SWING, addSwingBones, makeBody, randomValues, stack, loadShapes, loadSkeleton, onMakeHumanPoints, fitSkeleton, similarity };
   if (typeof module === "object" && module.exports) module.exports = api; else root.BodyCore = api;
 })(typeof window !== "undefined" ? window : globalThis);
