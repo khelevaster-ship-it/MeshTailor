@@ -33,6 +33,16 @@ const BREAKS = {
   handdetail: ["body_core.js", "if (pin.noHandDetail || !T) return none;", "return none;"],
   // the export splits the thumb's base again on a body saved this way before
   handdetailtwice: ["app.js", "&& !(p.mesh.userData && p.mesh.userData.handDetail)) {", ") {"],
+  // no hair slots and no thumb pad helpers are added (155 bones, as before 19 Dec 2026)
+  thumbhelpers: ["body_core.js", "if (pin.noThumbHelpers || out.some(b => b.name === \"h_thenar_l\")) return { bones: out, idx, w, added };", "return { bones: out, idx, w, added };"],
+  // the helpers are added but none of the skin follows them
+  helperweights: ["body_core.js", "const pw = pin.noThumbHelperWeights ? { idx, w } : paintThumbHelpers(out, P, T, idx, w, k);", "const pw = { idx, w };"],
+  // the helpers' skin is evened out but its middle is not brought back to full (the pad rises about a quarter as far)
+  helperpeak: ["body_core.js", "if (mx > 1e-6 && !pin.noHelperPeak)", "if (false)"],
+  // the helper rule reads the thumb's turn in the wrong order (its squares first): the tables no longer fit
+  helperrule: ["body_core.js", "f.push(...x, ...x.map(v => v * v)); }", "f.push(...x.map(v => v * v), ...x); }"],
+  // the tables taught on a thumb that only spreads (never comes across the palm): the pad never rises
+  helpertable: ["tools/teach_thumb_helpers.js", "for (let al = -20; al <= 70; al += 10)", "for (let al = 0; al <= 0; al += 10)"],
   // no palm bones are added
   palm: ["body_core.js", "if (pin.noPalm || out.some(", "if (true || out.some("],
   // the shoulder joints are not moved forward to the centre of the shoulder's cap
@@ -228,6 +238,33 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       if (!(d.added >= 300 && d.added <= 700 && d.n0 === P.length / 3 && o1 === o0 && ov === 0 && moved === 0 && wsum === 0 && far < 1e-6)) bad.push(label + ": +" + d.added + " points, open edges " + o0 + " -> " + o1 + ", shared by 3+ " + ov + ", old points moved " + moved + ", weights off " + wsum);
       seen.push(label.split(" ").pop() + " +" + d.added); }
     check("handdetail: on all five bodies the ball of the thumb and the web get finer skin as the body is saved out (300 to 700 new points for both hands, after the old ones; the old points unmoved, no gaps or edges shared by three triangles, every weight summing to 1, each new point at its edge's middle)", !bad.length, bad.length ? bad.slice(0, 3).join("; ") : seen.join("; ")); }
+  // the hair slots and the thumb pad's helpers (BodyCore.addThumbHelpers, in fitSkeleton; thenar plan stage 4, owner's card
+  // 18 Dec 2026): 155-172 the 18 hair slots as handoff_core.js has them (bare, under head, no skin), 173-176 the helpers
+  { const HC = require(path.join(tmp, "handoff_core.js")), bad = [], seen = [];
+    for (const [label, P] of bodies) { const f = BC.fitSkeleton(P), nm = f.bones.map(b => b.name), used = new Set(); for (let i = 0; i < f.idx.length; i++) if (f.w[i] > 0) used.add(f.idx[i]);
+      if (f.bones.length !== 177) { bad.push(label + ": " + f.bones.length + " bones"); continue; }
+      HC.HAIR_SLOTS.forEach((h, j) => { const b = f.bones[155 + j], par = f.bones[b.parent] && f.bones[b.parent].name, want = h === "hair_root" ? "head" : /_01$/.test(h) ? "hair_root" : HC.HAIR_SLOTS[j - 1];
+        if (b.name !== h || b.kind !== "slot" || par !== want || used.has(155 + j)) bad.push(label + ": slot " + (155 + j) + " " + b.name); });
+      BC.THUMB_HELPERS.names.forEach((h, j) => { const b = f.bones[173 + j]; if (b.name !== h || b.kind !== "helper" || f.bones[b.parent].name !== "hand_" + h.slice(-1)) bad.push(label + ": helper " + (173 + j) + " " + b.name); });
+      let wsum = 0; for (let i = 0; i < P.length / 3; i++) { let x = 0; for (let j = 0; j < f.k; j++) x += f.w[i * f.k + j]; if (Math.abs(x - 1) > 1e-4) wsum++; } if (wsum) bad.push(label + ": " + wsum + " points' weights off 1");
+      const share = [173, 174, 175, 176].map(hi => { let c = 0, mx = 0; for (let i = 0; i < P.length / 3; i++) { let x = 0; for (let j = 0; j < f.k; j++) if (f.idx[i * f.k + j] === hi) x += f.w[i * f.k + j]; if (x > 0.02) c++; mx = Math.max(mx, x); } return [c, mx]; });
+      share.forEach(([c, mx], j) => { if (!(c >= 40 && mx >= 0.6)) bad.push(label + ": " + nm[173 + j] + " on " + c + " points, most " + mx.toFixed(2)); });
+      const again = BC.addThumbHelpers(f.bones, P, f.idx, f.w, f.k, K.tri); if (again.added.length) bad.push(label + ": a second run added " + again.added.length);
+      seen.push(label.split(" ").pop() + " pad " + share[0][0] + " pts (most " + share[0][1].toFixed(2) + ")"); }
+    check("thumbhelpers: on all five bodies bones 155-172 are the 18 hair slots as handoff_core.js names them (bare, under head, no skin) and 173-176 the thumb pad's four helpers under their hands, each on 40 or more skin points and at least 0.6 at its middle, every weight summing to 1; a second run adds nothing (breaks thumbhelpers, helperweights, helperpeak)", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
+  // the helper rule (SKELETON.md "Helper bones", BodyCore.helperWorld) with the taught tables: the thumb's base turned about
+  // its own joint on a man; the pad rises out of the palm and the fold sinks only as the thumb comes across
+  { const P = bodies[1][1], f = BC.fitSkeleton(P), at = new Map(f.bones.map((b, i) => [b.name, i])), rest = f.bones.map(b => b.world), T3 = THREE, bad = [], seen = [];
+    let lo = Infinity, hi = -Infinity; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } const ts = 0.99862 * (hi - lo) / 1.7267;
+    let tabs = {}; try { tabs = require(path.join(tmp, "tools/teach_thumb_helpers.js")).teach().tool; } catch (e) { tabs = { error: String(e) }; }
+    for (const s of ["l", "r"]) { const pl = BC.thumbHelperPlaces(f.bones, s, P, f.idx, f.w, f.k), t1 = at.get("thumb_01_" + s), c0 = new T3.Vector3(...pl.cmc), n = new T3.Vector3(...pl.nrm);
+      const ax = new T3.Vector3(...pl.mcp).sub(c0).normalize().cross(n).normalize(), lift = (axis, deg) => { const Q = new T3.Matrix4().makeRotationAxis(axis, deg * Math.PI / 180), M = new T3.Matrix4().makeTranslation(c0.x, c0.y, c0.z).multiply(Q).multiply(new T3.Matrix4().makeTranslation(-c0.x, -c0.y, -c0.z));
+        const posed = rest.map(x => x.slice()); posed[t1] = M.multiply(new T3.Matrix4().fromArray(rest[t1])).toArray();
+        return ["h_thenar_" + s, "h_thumbweb_" + s].map(h => { const i = at.get(h), tb = BC.THUMB_HELPERS.tables && BC.THUMB_HELPERS.tables[h]; if (!tb || i === undefined) return NaN; const G = BC.helperWorld(tb, rest[i], posed, rest, at, ts); return 1000 * ((G[12] - rest[i][12]) * n.x + (G[13] - rest[i][13]) * n.y + (G[14] - rest[i][14]) * n.z); }); };
+      const r0 = lift(ax, 0), a60 = lift(ax, 60), sp = lift(n, 30), bk = lift(ax, -20), same = JSON.stringify(tabs) === JSON.stringify(BC.THUMB_HELPERS.tables);
+      if (!(Math.abs(r0[0]) < 0.1 && Math.abs(r0[1]) < 0.1 && a60[0] >= 11 && a60[0] <= 20 && a60[1] <= -3 && a60[1] >= -6 && Math.abs(sp[0]) < 3 && bk[0] > -3.5 && same)) bad.push(s + ": rest " + r0.map(v => v.toFixed(1)) + ", across 60 " + a60.map(v => v.toFixed(1)) + ", spread 30 " + sp.map(v => v.toFixed(1)) + ", back 20 " + bk.map(v => v.toFixed(1)) + " mm" + (same ? "" : "; tables differ from a fresh teaching"));
+      if (s === "l") seen.push("pad/fold mm: rest " + r0.map(v => v.toFixed(1)).join("/") + ", across 60 deg " + a60.map(v => v.toFixed(1)).join("/") + ", spread 30 " + sp.map(v => v.toFixed(1)).join("/") + ", back 20 " + bk.map(v => v.toFixed(1)).join("/")); }
+    check("helperrule: with the taught tables (body_core.js, the same as a fresh teaching by tools/teach_thumb_helpers.js) the pad stays put at rest, rises 11 to 20 mm and the fold sinks 3 to 6 mm with the thumb 60 degrees across the palm, the pad moves under 3 mm with the thumb spread 30 degrees and sinks under 3.5 mm with it pulled back 20 (breaks helperrule, helpertable)", !bad.length, bad.length ? bad.join("; ") : seen.join("; ")); }
   // the palm: a cup (the little finger's palm bone 25 degrees, the ring finger's 12, toward the palm about their own
   // axis across the palm), skinned on the processor
   const cup = (f, s) => { const at = new Map(f.bones.map((b, i) => [b.name, i])), D = f.bones.map(() => new THREE.Matrix4()), F = handFrame(f, s), nrm = F.za.clone().negate();
@@ -256,7 +293,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         if (s === "l") seen.push(label.split(" ").pop() + " " + c.worst.toFixed(2) + "x, " + (c.um * 1000).toFixed(0) + "/" + (c.km * 1000).toFixed(0) + " mm"); } }
     check("palmweights: in that cup no palm skin edge stretches past 1.6 times, and the palm under the little finger's knuckle moves at least half as far as the knuckle", !bad.length, bad.length ? bad.slice(0, 4).join("; ") : seen.join("; ")); }
   { const f = BC.fitSkeleton(K.P), n0 = f.bones.length, again = BC.addPalmBones(f.bones, K.P, f.idx, f.w, f.k, K.tri), old = K.bones.every((b, i) => f.bones[i].name === b.name);
-    check("palm: the skeleton's first 121 bones keep their numbers (the four palm bones come next, then the 30 swing slots), and a second run adds nothing", old && n0 === K.bones.length + 4 + f.bones.filter(b => b.kind === "swing").length && !again.added.length && again.bones.length === n0, n0 + " bones"); }
+    check("palm: the skeleton's first 121 bones keep their numbers (the four palm bones come next, then the 30 swing slots, the 18 hair slots and the thumb pad's four helpers), and a second run adds nothing", old && n0 === K.bones.length + 4 + f.bones.filter(b => b.kind === "swing").length + 18 + 4 && !again.added.length && again.bones.length === n0, n0 + " bones"); }
   /* ---------- the shoulders (BodyCore.fixShoulders), in fitSkeleton ---------- */
   // each shoulder joint at the front-back centre of the shoulder's round cap (a sphere fitted here, by the check's own
   // code, to the skin within 75 mm of it, scaled to the body), moved forward 0 to 30 mm; each collarbone's start at least
@@ -288,7 +325,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       if (sw.length !== 30 || sw[0][1] !== 125 || sw[29][1] !== 154) { bad.push(label + ": " + sw.length + " swing bones from " + (sw[0] || [0, -1])[1]); continue; }
       // (each in the slot the shared hand-off file names for it, handoff_core.js SWING_SLOTS: the game finds them by number)
       const HCS = require("../handoff_core.js").SWING_SLOTS, off = sw.filter(([b, i]) => HCS[i - 125] !== b.name).map(([b, i]) => i + " " + b.name); if (off.length) bad.push(label + ": not in their slots: " + off.slice(0, 3).join(", "));
-      let on = 0; for (let i = 0; i < f.w.length; i++) if (f.w[i] > 0 && f.idx[i] >= 125) on++; if (on) bad.push(label + ": " + on + " skin weights on swing bones");
+      let on = 0; for (let i = 0; i < f.w.length; i++) if (f.w[i] > 0 && f.idx[i] >= 125 && f.idx[i] < 173) on++; if (on) bad.push(label + ": " + on + " skin weights on swing bones");
       const L = pos(f.bones, "thigh_l").sub(pos(f.bones, "thigh_r")).normalize(), U0 = pos(f.bones, "neck_01").sub(pos(f.bones, "pelvis")), U = U0.clone().addScaledVector(L, -U0.dot(L)).normalize();
       const hc = pos(f.bones, "thigh_l").add(pos(f.bones, "thigh_r")).multiplyScalar(0.5), ank = 0.5 * (pos(f.bones, "foot_l").dot(U) + pos(f.bones, "foot_r").dot(U));
       const chains = new Map(); for (const [b, i] of sw) { if (!b.swing) { bad.push(label + ": " + b.name + " without its chain"); continue; } if (!chains.has(b.swing.chain)) chains.set(b.swing.chain, []); chains.get(b.swing.chain).push(i); }
@@ -354,7 +391,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   await pg.selectOption("#nbKind", "woman"); await pg.click("#nbRandom");
   await pg.waitForFunction(() => window.__clothpin.pieces.some(p => p.role === "body"), null, { timeout: 120000 }); await pg.waitForTimeout(300);
   const s1 = await pg.evaluate(() => { const A = window.__clothpinApi, b = A.rigBody(); return { bodies: window.__clothpin.pieces.filter(p => p.role === "body").length, auto: !!(b && b.rig.auto), bones: b ? b.rig.skel.bones.length : 0, k: b ? b.rig.k : 0, status: document.getElementById("poseStatus").textContent, kept: window.__clothpin.files.some(f => /^new_body_/.test(f.name)) }; });
-  check("autoskel: New body makes a body with the game skeleton in it (155 bones with the palm's four and the 30 swing bones, eight weights a point) and the card says so", s1.bodies === 1 && s1.auto && s1.bones === 155 && s1.k === 8 && /game skeleton/.test(s1.status), JSON.stringify(s1));
+  check("autoskel: New body makes a body with the game skeleton in it (177 bones: the palm's four, the 30 swing bones, the 18 hair slots and the thumb pad's four helpers; eight weights a point) and the card says so", s1.bodies === 1 && s1.auto && s1.bones === 177 && s1.k === 8 && /game skeleton/.test(s1.status), JSON.stringify(s1));
   check("New body: the body is kept with the work like any loaded file", s1.kept);
   // a second New body replaces the first
   await pg.selectOption("#nbKind", "child"); await pg.click("#nbRandom"); await pg.waitForTimeout(300);
@@ -389,7 +426,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     for (let i = 0; i < a.count; i++) for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(Math.hypot(I[i * 16 + c * 4], I[i * 16 + c * 4 + 1], I[i * 16 + c * 4 + 2]) - 1));
     for (const n of J.nodes) if (n.scale) worst = Math.max(worst, ...n.scale.map(x => Math.abs(x - 1)));
     check("bonescale: every bone in the export is at scale 1 (other tools show the body its real size at rest)", worst < 1e-4, "worst " + worst.toExponential(2)); }
-  check("eight: the export carries the 155 bones (twist, helper, palm and swing bones too) and all eight weights a point, summing to 1", ex.bones === 155 && ex.twist && ex.helper && ex.second && ex.bad === 0 && ex.used8 > 1000, JSON.stringify(ex));
+  check("eight: the export carries the 177 bones (twist, helper, palm, swing, hair slot and thumb pad bones too) and all eight weights a point, summing to 1", ex.bones === 177 && ex.twist && ex.helper && ex.second && ex.bad === 0 && ex.used8 > 1000, JSON.stringify(ex));
   // the knuckles in the page and in the file: the child's rig has them where measured hands do, and the file's bones
   // (read back from its inverse bind matrices) have the same wrist-to-knuckle lengths as the page's
   const kn = await pg.evaluate(() => { const b = window.__clothpinApi.rigBody(), sk = b.rig.skel.bones, at = n => { const W = sk.find(x => x.name === n).world; return new THREE.Vector3(W[12], W[13], W[14]); };
