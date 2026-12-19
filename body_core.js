@@ -480,10 +480,12 @@
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, f) => [a[0] * f, a[1] * f, a[2] * f];
     const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], nz = a => mul(a, 1 / (Math.hypot(...a) || 1));
     const wr = hd(hand), cmc = hd(t1), mcp = hd(t2), i0 = hd(ind), m0 = hd(mid), p0 = hd(pk), L = Math.hypot(...sub(m0, wr)), sz = L / 0.089;
-    // toward the palm: square to the knuckles' line and the wrist-to-middle line, away from the thumb's back (its skin's side)
+    // toward the palm: square to the knuckles' line and the wrist-to-middle line, on the pad's side of the fingers: a finger's
+    // joints sit nearer its back than its pad (fixKnuckles, SINK), so the skin round the middle finger's second bone lies
+    // mostly palmward of its joint (the thumb's own skin can lie either side of the wrist, and gave the back on some bodies)
     let nrm = nz(cross(sub(m0, wr), sub(i0, p0)));
-    if (P && idx) { let side = 0; for (let i = 0; i < P.length / 3; i++) { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === t2) x += w[i * k + j]; if (x > 0.5) side += dot(sub([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], wr), nrm); } if (side < 0) nrm = mul(nrm, -1); }
-    // (the thumb's skin lies on the palm side of the hand's middle plane: its knuckle bends toward the palm)
+    const m2 = at.get("middle_02_" + s);
+    if (P && idx && m2 !== undefined) { const j2 = hd(m2); let side = 0; for (let i = 0; i < P.length / 3; i++) { let x = 0; for (let j = 0; j < k; j++) if (idx[i * k + j] === m2) x += w[i * k + j]; if (x > 0.5) side += dot(sub([P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], j2), nrm); } if (side < 0) nrm = mul(nrm, -1); }
     const pad = add(add(mul(cmc, 0.45), mul(mcp, 0.40)), mul(m0, 0.15));
     let S0 = add(mul(i0, 0.62), mul(mcp, 0.38)); S0 = add(S0, mul(sub(wr, S0), 0.18)); const E = add(mul(wr, 0.85), mul(p0, 0.15)), Mi = mul(add(S0, E), 0.5), bow = nz(sub(Mi, cmc)), C = add(Mi, mul(bow, 0.35 * L * 0.3));
     const curve = []; for (let i = 0; i <= 40; i++) { const t = i / 40; curve.push(add(add(mul(S0, (1 - t) * (1 - t)), mul(C, 2 * t * (1 - t))), mul(E, t * t))); }
