@@ -37,6 +37,8 @@
     orbit: { target: new THREE.Vector3(0, 0.9, 0), az: 0, el: 0.1, dist: 3.2 }, home: null,
     showNet: false, showInside: true, exportBody: true, exportRig: true, jointsByClick: null, jointClick: null,
   };
+  // Clothe's Cloth choice (the band's cloth in a dye, or the pattern's own paint), kept between visits
+  try { S.clothePaint = localStorage.getItem("meshtailor:clothePaint") || null; } catch (e) {}
   window.__clothpin = S; // for the checks
 
   /* ---------- camera (the same feel as MeshShears) ---------- */
@@ -1611,6 +1613,24 @@
   // (GarmentCore.GEAR_BY_WEARER); left unset, a body under 1.45 m is a child, any other a man
   function garmentWearer() { const b = S.pieces.find(q => q.role === "body"); if (!b) return null;
     if (b.opts.wearer) return b.opts.wearer; const P = bodySurf(b).P; return GarmentCore.guessWearer(P, S.unit); }
+  // the dye of the band's cloth a garment is painted in (a key of GarmentCore.BAND_PALETTE), or null for the reference's (or
+  // the cut's) own paint: the piece's own choice, else Clothe's Cloth choice; a garment with no paint of its own to carry (the
+  // long robe from the pattern index) takes the band's cloth in red ochre rather than a plain colour
+  function bandDye(p) {
+    if (p.opts.band !== undefined) return p.opts.band || null;
+    return p.opts.pattern && !garmentPaintName(p) ? "red_ochre" : null;
+  }
+  function bodyHeightM() { const b = S.pieces.find(q => q.role === "body"); if (!b) return 1.8; const P = bodySurf(b).P; let lo = Infinity, hi = -Infinity;
+    for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return (hi - lo) / (S.unit || 1); }
+  // the band's swatch (patterns/band_swatch.js, made by tools/make_band_swatch.py): its three pictures read once
+  async function loadBandSwatch() {
+    if (S.bandSwatchData) return S.bandSwatchData;
+    if (!(window.MeshTailorPatterns || {}).band_swatch) await testScript("patterns/band_swatch.js");
+    const j = window.MeshTailorPatterns.band_swatch, read = k => new Promise((res, rej) => { const im = new Image(); im.onload = () => { const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height;
+      const cx = cv.getContext("2d"); cx.drawImage(im, 0, 0); res({ w: im.width, h: im.height, data: cx.getImageData(0, 0, im.width, im.height).data }); }; im.onerror = () => rej(new Error("a picture of the swatch")); im.src = "data:image/png;base64," + j.png[k]; });
+    S.bandSwatchData = { metresPerPixel: j.metresPerPixel, cloth: await read("cloth"), band: await read("band"), emblem: await read("emblem"), bandHemGap: j.band.hemGap, clothMean: j.cloth.meanRGB };
+    return S.bandSwatchData;
+  }
   function garmentFinishInput(p, ptsOf) {
     if (S.noGarmentFinish || p.opts.gFinish === false) return null;
     const fp = finishParts(p), pn = garmentPaintName(p), src = pn ? S.pieces.find(q => q.name === pn) : null; let paint = null;
@@ -1621,7 +1641,10 @@
         // Clothe's reference paint: carried by place on the reference, on its own body (garment_core placeOnRef)
         if (src === p && p.refCut && p.refCut.cut.length === paint.P.length) { paint.P = new Float32Array(p.refCut.cut); paint.ref = { body: { P: new Float32Array(p.refCut.from.P), T: new Uint32Array(p.refCut.from.T) }, over: (p.refCut.over || []).map(q => new Float32Array(q)) }; } } }
     const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
-    return { paint, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
+    // the band's cloth (Clothe's Cloth choice): every garment of the band painted from one swatch of Tobb's tunic, in a dye of
+    // the palette, its bands and print sized with the body (Tobb 1.8 m) (flag noBandPaint: the reference's paint, or none)
+    const dn = bandDye(p), band = dn !== null && S.bandSwatchData && !S.noBandPaint ? { swatch: S.bandSwatchData, dye: GarmentCore.BAND_PALETTE[dn] || null, dyeName: dn, scale: bodyHeightM() / 1.8, emblem: S.bandEmblem !== false } : null;
+    return { paint: band ? null : paint, band, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
       gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
   }
   // the garment is made on a core of its own (a worker started from the two cores' own text, so it also works when the tool
@@ -1685,6 +1708,7 @@
     if (p.role === "body") { toast("Pick a garment, not the body.", 2000); return null; }
     if (p.garment) { toast(p.name + " is already a new garment. Ctrl+Z goes back to the cut.", 3000); return null; }
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
+    if (bandDye(p) !== null) { try { await loadBandSwatch(); } catch (e) { toast("The band's cloth could not be read: " + e.message, 4000); return null; } }
     const inp = garmentInput(p); if (!inp) { toast("A new garment is cut to a body: open the body too.", 3000); return null; }
     S.garmentBusy = true; $("making").hidden = false; $("newGarment").disabled = true; makingNote("Making a new " + p.name + ": starting…", 0);
     try {
@@ -1753,6 +1777,7 @@
   function clotheCard() {
     return new Promise(res => { const box = $("clotheCard"); box.hidden = false; S.clotheCardOpen = true;
       const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheTunic").onclick = $("clotheDress").onclick = $("clotheRobe").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; res(v); };
+      const cp = $("clothePaint"); cp.value = S.clothePaint || ""; cp.onchange = () => { S.clothePaint = cp.value || null; try { localStorage.setItem("meshtailor:clothePaint", cp.value); } catch (e) {} };
       $("clotheTunic").onclick = () => done("tunic"); $("clotheDress").onclick = () => done("dress"); $("clotheRobe").onclick = () => done("robe"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
       // (the pattern the figure's own garment is labelled with is offered first: a piece cut as Dress in MeshShears offers the
       // dress; flag noPatternByLabel, break patternlabel)
@@ -1809,7 +1834,7 @@
     const m = ref.cutMesh; m.geometry.attributes.position.array.set(warped); m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); m.name = name;
     const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], name + ".glb")], { inPlace: true, quiet: true }); hideLoading();
     const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) { toast("The " + name.toLowerCase() + " could not be added.", 4000); return null; }
-    p.role = "solid"; p.aside = false; p.opts.gType = kind === "toga" ? "one" : "two";
+    p.role = "solid"; p.aside = false; p.opts.gType = kind === "toga" ? "one" : "two"; if (S.clothePaint) p.opts.band = S.clothePaint;
     if (p.opts.gFit === undefined && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[kind] || 0;
     if (!S.noClotheRef) p.refCut = { cut: ref.cut, from: ref.body, extras: ref.extras, over: ref.over };   // (flag noClotheRef: the cut read as it lies on this body)
     select(p);
@@ -1826,6 +1851,7 @@
     let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && FitCore.garmentByName(q.name) && !FitCore.garmentByName(q.name).missing);
     if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); m.name = "Robe";
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], "Robe.glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
+    if (S.clothePaint) p.opts.band = S.clothePaint;
     p.opts.pattern = key; p.opts.gType = "two"; if (!p.opts.gFit && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
     return newGarment(p);
   }
