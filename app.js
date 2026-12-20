@@ -1643,7 +1643,7 @@
     const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
     // the band's cloth (Clothe's Cloth choice): every garment of the band painted from one swatch of Tobb's tunic, in a dye of
     // the palette, its bands and print sized with the body (Tobb 1.8 m) (flag noBandPaint: the reference's paint, or none)
-    const dn = bandDye(p), band = dn !== null && S.bandSwatchData && !S.noBandPaint ? { swatch: S.bandSwatchData, dye: GarmentCore.BAND_PALETTE[dn] || null, dyeName: dn, scale: bodyHeightM() / 1.8, emblem: S.bandEmblem !== false } : null;
+    const dn = bandDye(p), band = dn !== null && S.bandSwatchData && !S.noBandPaint ? { swatch: S.bandSwatchData, dye: GarmentCore.BAND_PALETTE[dn] || null, dyeName: dn, scale: bodyHeightM() / 1.8, emblem: S.bandEmblem === true } : null;
     return { paint: band ? null : paint, band, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
       gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
   }

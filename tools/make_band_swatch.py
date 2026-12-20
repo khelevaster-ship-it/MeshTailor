@@ -2,7 +2,7 @@
 cuts the swatch every band garment is painted from out of the picture Clothe carried onto Tobb's tunic made on his own body
 (Tobb's tunic is the approved reference; its cloth, its hem band and its handprint are his paint, nothing made up).
 
-  node tools/dump_garment.js tunic /tmp/tobb_tunic        (the picture and the mesh of Clothe's tunic on Tobb's test body)
+  NODE_PATH=<playwright> node tools/dump_garment.js <Tobb test body .glb> tunic /tmp/tobb_tunic        (the picture and the mesh of Clothe's tunic on Tobb's test body)
   python3 -I tools/make_band_swatch.py /tmp/tobb_tunic patterns/band_swatch.js
 
 Three pieces, each at the picture's own scale (metres a pixel measured from the mesh: the cloth is unstretched within 2%):
