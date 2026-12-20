@@ -202,19 +202,35 @@ reference body this cuts the volume lost over nine arm poses from 5.2 to 2.1 lit
 `tscale` is for the body's size. The shifts were measured on a reference body 1.7267 m tall; for a body of height `h`
 metres use `tscale = 0.99862 × h / 1.7267` (`tscale_for()` in the reference code).
 
+### The thumb pad's helpers
+
+As the thumb comes across the palm, the ball of the thumb (the thenar) bulges and a fold forms between it and the palm.
+Two helpers a hand do this, by the same rule, after the swing and hair slots (bones 173 to 176, below):
+`h_thenar_l`, `h_thenar_r` (the pad, out of the palm) and `h_thumbweb_l`, `h_thumbweb_r` (the fold line, into the palm).
+Each is under its `hand`, turned like it, with one driver pair, `thumb_01` against `hand`; they only shift, never turn.
+Their tables are in `skeleton_rules.json` under `"hand_helpers"` (not `"helpers"`: these bones are not among the file's
+121, so each entry also carries its `rest` matrix). They were taught by `tools/teach_thumb_helpers.js` on the skeleton's
+own body, over 350 turns of the thumb's base, to shift by 14 mm (pad) and 4 mm (fold) times how far the thumb's knuckle
+has moved toward the palm, over 25 mm, for a hand 89 mm from wrist to middle knuckle. On a man: at rest nothing; thumb
+60 degrees across the palm, pad 16 mm out and fold 5 mm in; spread flat 30 degrees, pad 2 mm; pulled back 20 degrees,
+pad 2 mm in. Run them with the other helpers (after the twist bones).
+
 ## Swing and hair slots
 
 For loose cloth and hair the game swings extra bones with one shared spring (`spring_core.js`). These bones go after the
-125 above, at fixed numbers, so every body, garment and hair file uses the same 173-bone list. A file uses only the slots it
-needs. The list is in `handoff_core.js` (`SLOTS`). That file is shared: MeshBarber copies it and pins it.
+125 above, at fixed numbers, then the thumb pad's four helpers, so every body, garment and hair file uses the same 177-bone
+list. A file uses only the slots it needs. The list is in `handoff_core.js` (`SLOTS`, `HAND_HELPERS`). That file is shared:
+MeshBarber copies it and pins it.
 
 | Bones | Slots | Under | Who fills them |
 |---|---|---|---|
 | 125 to 148 | `sw_skirt_<dir>_01` to `_03` for `f`, `fl`, `l`, `bl`, `b`, `br`, `r`, `fr` (8 chains of 3, in that order) | `pelvis` | MeshTailor, on every new body; a skirt's free cloth hangs on them |
 | 149 to 154 | `sw_sleeve_up_01_l`, `sw_sleeve_lo_01_l`, `sw_sleeve_lo_02_l`, then the same for `_r` | `upperarm`, `lowerarm` | Kept as slots; wrist-length sleeves stay on the arm |
 | 155 to 172 | `hair_root`; `hair_back_l_01` to `_04`, `hair_back_r_01` to `_04`; `hair_side_l_01` to `_03`, `hair_side_r_01` to `_03`; `hair_beard_01` to `_03` | `head` (the chains under `hair_root`) | MeshBarber. A tail or single braid uses a back chain, two braids use the side chains, a beard uses the beard chain |
+| 173 to 176 | `h_thenar_l`, `h_thenar_r`, `h_thumbweb_l`, `h_thumbweb_r` (helpers, not swing slots; see "The thumb pad's helpers") | `hand_l`, `hand_r` | MeshTailor, on every new body, with their skin |
 
-The two hair-tool threads agreed the hair slots on 18 Dec 2026.
+The two hair-tool threads agreed the hair slots on 18 Dec 2026. A body file from MeshTailor carries all 177 bones: the 18
+hair slots as bones under `head` resting at the head, with no skin weight, so a hair file reuses them by name.
 
 Each file says how its chains swing in its **swing hand-off** (version 2). The hand-off goes in the glTF file's top-level
 `extras.swing` and also beside the file as `<file>.swing.json`. It holds:

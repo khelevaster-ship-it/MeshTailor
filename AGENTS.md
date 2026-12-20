@@ -16,7 +16,8 @@ collarbones from the arms and work out the twist and helper bones from the main 
 - Mind the frame: the rules use metres, front +x, left +y, up +z, with a 0.01 scale on each bone's matrix. glTF is
   Y up; `Mr = C4.T @ Mg` (see SKELETON.md, "Frames").
 - Read all eight weights (`JOINTS_0`/`WEIGHTS_0` and `JOINTS_1`/`WEIGHTS_1`).
-- Swing and hair bones sit in fixed slots after those 125 (173 in all): see SKELETON.md, "Swing and hair slots", and
+- Swing and hair bones sit in fixed slots after those 125 (to 172), then the thumb pad's four helpers (177 in all): see
+  SKELETON.md, "Swing and hair slots" and "The thumb pad's helpers", and
   `handoff_core.js` (shared with MeshBarber: change it here, and they sync it).
 
 ## If you change code here
