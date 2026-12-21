@@ -162,7 +162,7 @@
     const roots = (pj.scenes && pj.scenes[pj.scene || 0] ? pj.scenes[pj.scene || 0].nodes : (pj.nodes || []).map((_, i) => i)).map(i => i + map.nodes);
     // the prop's own node, on the hand: its place is the seat
     json.nodes.push({ name: opt.name || "grip_prop", matrix: Array.from(opt.matrix), children: roots });
-    const gripNode = json.nodes.length - 1;
+    const gripNode = json.nodes.length - 1; addPoints(json, opt.points).forEach(i => json.nodes[gripNode].children.push(i));
     if (BR === "propmerge") { const bodyMesh = json.nodes.find(n => n.mesh !== undefined && n.skin !== undefined); const pm = json.meshes[json.nodes[roots[0]].mesh]; if (bodyMesh && pm) json.meshes[bodyMesh.mesh].primitives.push(...pm.primitives); }
     if (BR === "proproot") { const sc = json.scenes[json.scene || 0]; sc.nodes = sc.nodes.concat([gripNode]); }
     else { const p = json.nodes[opt.parent]; p.children = (p.children || []).concat([gripNode]); }
@@ -219,11 +219,14 @@
 
   // seated(prop, matrix, name): the prop's own file with one new top node over its scene, placed by `matrix`, so the
   // file's origin is the grip point (for a socket in a game engine). The prop's data is copied as it is.
-  function seated(g, matrix, name) {
+  // points: [{ name, matrix }] empty nodes beside the prop, placed from the grip point (a second hand's place, grip_off)
+  function addPoints(json, points) { return BRK === "nogripoff" ? [] : (points || []).map(p => json.nodes.push({ name: p.name, matrix: Array.from(p.matrix) }) - 1); }
+  function seated(g, matrix, name, points) {
     const json = JSON.parse(JSON.stringify(g.json)), sc = json.scenes && json.scenes[json.scene || 0];
     const roots = sc ? sc.nodes.slice() : (json.nodes || []).map((_, i) => i);
     (json.nodes = json.nodes || []).push({ name: name || "prop", matrix: Array.from(matrix), children: roots });
-    if (sc) sc.nodes = [json.nodes.length - 1]; else { json.scenes = [{ nodes: [json.nodes.length - 1] }]; json.scene = 0; }
+    const top = json.nodes.length - 1, tops = [top].concat(addPoints(json, points));
+    if (sc) sc.nodes = tops; else { json.scenes = [{ nodes: tops }]; json.scene = 0; }
     return build(json, g.bin || new Uint8Array(0));
   }
 

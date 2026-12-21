@@ -5,7 +5,7 @@
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os"), crypto = require("crypto"), { chromium } = require("playwright");
 const G = require("../glb_core.js"), P = require("../pipeline_core.js"), { zipSync } = require("../vendor/fflate.min.js"), DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
-const PINS = { "glb_core.js": "a7a65db4890d4607f73065e8156b103bb85662e4593cea266b1f41669c08bf92", "pipeline_core.js": "6b6d94fdf18c4543c208ce2d6f528deeb13866e152d32fe292840736dbde9e9c" };
+const PINS = { "glb_core.js": "dca2414eb9a273fafc786c8225dd5e6d3bee79822507f3c5ec3c7667f502a043", "pipeline_core.js": "6b6d94fdf18c4543c208ce2d6f528deeb13866e152d32fe292840736dbde9e9c" };
 const BREAKS = {
   allfiles: ["app.js", "if (p.figure) {", "if (false) {"],                                // every file in the zip opens
   newerok: ["app.js", "if (!p.ok) { toast(p.say, 7000); return; }", "if (!p.ok) p.manifest = {};"],   // a newer tool's zip opens anyway
