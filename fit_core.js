@@ -819,8 +819,14 @@
       else { sup = heightField(F, [], u); surfs = inp.body.T ? [{ X: inp.body.P, T: inp.body.T }] : null; }
       const r = fitStrap(from, inp.T, { sup, surfs, u, noWiden: o.noWiden }); P = r.P; method = "strap: taut over the crests"; if (r.rep.widened) { widenedRep = r.rep.widened; widenedSrc = r.W; }
       // (judged against the strap as drawn at its full width when it was widened)
-      const m0 = measure(r.W || inp.P, r.W); if (BRK !== "nokeep") { const why = worse(measure(P, r.W), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", ");
-        P = new Float32Array(inp.P); method = "as drawn"; } } }
+      const m0 = measure(r.W || inp.P, r.W); if (BRK !== "nokeep") { let why = worse(measure(P, r.W), m0, o.stretchCap || 0.3); if (why.length) { fellBack = "strap fit: " + why.join(", ");
+        // (a strap drawn on a bigger or smaller figure: turned and sized onto this one first, then laid as a strap, as a pad is
+        // (the graded seat). The back of Tobb's fused strap, drawn up to 7 cm off his tunic, stretched by half when it was only
+        // pulled in; it then hung from the pad 23 mm off the tunic (21 Dec, since clothes start fitted); break strapgrade)
+        if (BRK !== "strapgrade" && !o.noGrade) { const gr = gradedSeat(from, { field: F, layers, u, H: inp.body.H, T: inp.T }), r2 = fitStrap(gr.P, inp.T, { sup, surfs, u, noWiden: o.noWiden }), src = r2.W ? null : gr.src;
+          const g0 = r2.W || gr.src, why2 = worse(measure(r2.P, g0), measure(g0, g0), o.stretchCap || 0.3);
+          if (why2.length) fellBack += "; graded first: " + why2.join(", "); else { P = r2.P; method = "strap: graded, taut over the crests"; why = why2; widenedRep = r2.rep.widened || null; widenedSrc = r2.W; gradedSrc = src; } }
+        if (why.length) { P = new Float32Array(inp.P); method = "as drawn"; } } } }
     else if (inp.kind === "none") { P = new Float32Array(inp.P); method = "left alone"; }
     else if (inp.kind === "gear" || !inp.T) { P = c.x ? G.gearOutside(from, c.x, c.T, F, !!inp.rigid, u) : new Float32Array(from); method = "old gearOutside"; }
     else {
@@ -1009,6 +1015,33 @@
   function subPiece(P, T, F) { const map = new Map(), back = [], Ts = new Uint32Array(F.length * 3);
     F.forEach((f, j) => { for (let c = 0; c < 3; c++) { const v = T[f * 3 + c]; let w = map.get(v); if (w === undefined) { w = back.length; map.set(v, w); back.push(v); } Ts[j * 3 + c] = w; } });
     const Ps = new Float32Array(back.length * 3); back.forEach((v, i) => { Ps[i * 3] = P[v * 3]; Ps[i * 3 + 1] = P[v * 3 + 1]; Ps[i * 3 + 2] = P[v * 3 + 2]; }); return { P: Ps, T: Ts, back }; }
+  // each band of a strap with a pad brought back to the pad's edge it was cut from: the band and the pad are fitted apart, so
+  // their shared edge parts (the back of Tobb's fused strap 48 mm short of his pad, the front 25 mm, 21 Dec). The move is spread
+  // evenly along the band, all of it at the pad and none at the far end, and the band laid as a strap again from there. Kept only
+  // if neither is worse for it (break meetpad: left apart)
+  function meetPad(e, sub, r, ctx) {
+    if (BRK === "meetpad") return; const u = ctx.u || 1, c = ctx.cloth || {}, key = (P, i) => Math.round(P[i * 3] / (0.0001 * u)) + "," + Math.round(P[i * 3 + 1] / (0.0001 * u)) + "," + Math.round(P[i * 3 + 2] / (0.0001 * u));
+    const padAt = new Map(); for (let i = 0; i < e.pd.P.length / 3; i++) padAt.set(key(e.pd.P, i), i);
+    e.bs.forEach((b, q) => { const j = e.bands[q], rep = r.reports[j]; if (!rep || !/^strap:/.test(rep.method || "")) return;
+      const seam = []; for (let i = 0; i < b.P.length / 3; i++) { const w = padAt.get(key(b.P, i)); if (w !== undefined) seam.push([i, w]); } if (seam.length < 3) return;
+      const ends = strapEnds(b.P, b.T, u); if (!ends) return; const at = [0, 0, 0]; for (const [i] of seam) for (let k = 0; k < 3; k++) at[k] += b.P[i * 3 + k] / seam.length;
+      const off = E => Math.hypot(E.tip[0] - at[0], E.tip[1] - at[1], E.tip[2] - at[2]), dist = (off(ends[0]) <= off(ends[1]) ? ends[0] : ends[1]).dist; let L = 0; for (const d of dist) if (isFinite(d)) L = Math.max(L, d); if (!(L > 0.05 * u)) return;
+      const gap = Q => { const g = [0, 0, 0]; for (const [i, w] of seam) for (let k = 0; k < 3; k++) g[k] += (r.P[e.pad][w * 3 + k] - Q[i * 3 + k]) / seam.length; return g; };
+      const move = (Q, g, wt) => { const O = new Float32Array(Q); for (let i = 0; i < O.length / 3; i++) { const w = isFinite(dist[i]) ? wt(dist[i]) : 0; for (let k = 0; k < 3; k++) O[i * 3 + k] += w * g[k]; } return O; };
+      const g0 = gap(r.P[j]), l0 = Math.hypot(...g0); if (l0 < 0.002 * u) return;
+      const under = (ctx.under || []).concat(sub.map((s, k) => ({ s, k })).filter(({ s, k }) => k < j && s.kind === "strap" && r.P[k]).map(({ s, k }) => ({ X: r.P[k], T: s.T })));
+      const lay = fitWorn({ kind: "strap", P: move(r.P[j], g0, d => 1 - d / L), T: b.T, u, cloth: c, under, body: ctx.body, opts: { noGrade: true, noWiden: true } }); if (!/^strap:/.test(lay.method)) return;
+      // (what is left is how far the pad's own stub of strap (5 cm, strapPad) lies deeper than the laid band: the pad's edge comes out
+      // to the band, the stub whole, eased out over 4 cm of the pad past it; the back stub was 24 mm down in the tunic)
+      const Q = lay.P, g1 = gap(Q), read = (X, src, T2) => measureWorn({ P: X, src, T: T2, u, field: ctx.body.field, under: [ctx.body.P].concat(c.x ? [c.x] : []), layers: c.x ? [c.x] : [], noCross: T2.length > 60000 });
+      const m = read(Q, r.P[j], b.T); if (worse(m, read(r.P[j], r.P[j], b.T), 0.3).length) return;
+      // (only out: where the pad's edge lies over the band, as at Tobb's front, it stays; pushed in it dented)
+      const s4 = [0, 0, 0, 0], at1 = [0, 0, 0]; for (const [i] of seam) for (let k = 0; k < 3; k++) at1[k] += Q[i * 3 + k] / seam.length; ctx.body.field.sample(at1[0], at1[1], at1[2], s4);
+      let pad = r.P[e.pad]; if (isFinite(s4[0]) && g1[0] * s4[1] + g1[1] * s4[2] + g1[2] * s4[3] < 0) { pad = new Float32Array(pad); for (let i = 0; i < pad.length / 3; i++) { let d = Infinity; for (let k = 0; k < seam.length; k += 3) { const w = seam[k][1]; d = Math.min(d, Math.hypot(e.pd.P[i * 3] - e.pd.P[w * 3], e.pd.P[i * 3 + 1] - e.pd.P[w * 3 + 1], e.pd.P[i * 3 + 2] - e.pd.P[w * 3 + 2])); }
+        const f = Math.max(0, Math.min(1, (d / u - 0.05) / 0.04)), w = 0.5 + 0.5 * Math.cos(Math.PI * f); if (w > 0) for (let k = 0; k < 3; k++) pad[i * 3 + k] -= w * g1[k]; }
+      if (worse(read(pad, r.P[e.pad], e.pd.T), read(r.P[e.pad], r.P[e.pad], e.pd.T), 0.3).length) return; }
+      delete m.showCells; r.P[j] = Q; r.P[e.pad] = pad; r.reports[j] = Object.assign({}, rep, m, { method: rep.method + ", brought to its pad", toPad: 1000 * l0 / u }); });
+  }
   function fitBatch(items, ctx, say) {
     // (a strap with a pad is fitted as its band, a strap, with the pad riding it, and put back together as one piece)
     if (!ctx.noPadSplit) { const sp = items.map(q => q.kind === "strap" && !q.fixed && q.T ? strapPad(q.P, q.T, ctx.u || 1) : null);
@@ -1028,6 +1061,7 @@
         const softWhy = new Map(failed.map(j => [j, r.reports[j] && (r.reports[j].method + (r.reports[j].fellBack ? " (" + r.reports[j].fellBack + ")" : ""))]));
         const still = failed.filter(j => !r.reports[j] || !/seat|graded/.test(r.reports[j].method || "") || r.reports[j].method === "rigid seat");
         if (still.length && BRK !== "padride") { for (const j of still) sub[j] = Object.assign({}, sub[j], { kind: "gear", rigid: true }); r = fitBatch(sub, Object.assign({}, ctx, { noPadSplit: true }), say); }
+        for (const e of back) if (e.bands) meetPad(e, sub, r, ctx);
         const out = { P: new Array(items.length), reports: new Array(items.length) };
         for (const e of back) { if (e.idx !== undefined) { out.P[e.k] = r.P[e.idx]; out.reports[e.k] = r.reports[e.idx]; continue; }
           const Q = new Float32Array(items[e.k].P);
