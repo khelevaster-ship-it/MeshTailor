@@ -86,6 +86,8 @@
   // anything unlabeled will ask"). Returns { family, shoulders, label } for a pattern MeshTailor has, { family, missing: true }
   // for a garment it has no pattern for yet, or null for no garment label (break labelindex: always null)
   const GARMENT_RULES = [
+    // (a skirt or a kilt: cloth plan stage 5, 21 Dec 2026; break skirtlabel: no pattern for it, as before)
+    ...(BRK === "skirtlabel" ? [] : [[/\b(under|over)?skirt|\bkilt/i, { family: "skirt", shoulders: "skirt" }]]),
     [/toga|one ?shoulder|sari/i, { family: "tunic", shoulders: "one" }],
     [/tunic|shirt|blouse|dress|gown|robe|smock|chemise|kirtle|tabard|frock|jerkin|vest|top\b/i, { family: "tunic", shoulders: "two" }],
     [/pants|trousers|breeches|shorts|leggings|skirt|kilt|loincloth|sleeve|hood|hat|cap\b|glove|mitten|coat|jacket/i, { missing: true }],

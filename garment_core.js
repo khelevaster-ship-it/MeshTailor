@@ -34,6 +34,12 @@
   // Returns { outline: [[x,y]...] counter-clockwise, seam: [bool per segment i -> i+1], kinds: [name per segment] }
   function tunicOutline(m) {
     const W = y => { const s = m.sides; if (y >= s[0][0]) return s[0][1]; for (let k = 1; k < s.length; k++) if (y >= s[k][0]) { const t = (y - s[k][0]) / (s[k - 1][0] - s[k][0]); return s[k][1] + t * (s[k - 1][1] - s[k][1]); } return s[s.length - 1][1]; };
+    // a skirt (m.skirt: cloth plan stage 5): the hem, a side seam up each side and an open waist edge at m.waistY; nothing above it
+    if (m.skirt) { const wy = m.waistY, up = m.sides.filter(q => q[0] > m.hemY + 1e-9 && q[0] < wy - 1e-9).sort((a, b) => a[0] - b[0]), outline = [], seam = [], kinds = [];
+      const put = (x, y, k, sm) => { outline.push([x, y]); kinds.push(k); seam.push(sm); };
+      put(-W(m.hemY), m.hemY, "hem", false); put(W(m.hemY), m.hemY, "side", true); for (const [y, w] of up) put(w, y, "side", true);
+      put(W(wy), wy, "waist", false); put(-W(wy), wy, "side", true); for (const [y, w] of up.slice().reverse()) put(-w, y, "side", true);
+      return { outline, seam, kinds, W }; }
     const segs = [];   // [points, kind, seam]
     const hemL = [-W(m.hemY), m.hemY], hemR = [W(m.hemY), m.hemY];
     const sideR = []; for (let k = m.sides.length - 1; k >= 0; k--) if (m.sides[k][0] > m.hemY && m.sides[k][0] < m.armholeY) sideR.push([m.sides[k][1], m.sides[k][0]]);
@@ -600,7 +606,7 @@
     const m0 = rdRef.m, m = JSON.parse(JSON.stringify(m0));
     let hipR = null;
     m.sides = m0.sides.map(([y, w]) => { const y2 = Y(y), g0 = trunkGirth(A, Math.max(y, A.crotch + 0.02 * A.H)), g1 = trunkGirth(B, Math.max(y2, B.crotch + 0.02 * B.H)); const r = g0 && g1 ? g1 / g0 : sx; return [y2, w * r]; });
-    m.hemY = Y(m0.hemY); m.armholeY = Y(m0.armholeY);
+    m.hemY = Y(m0.hemY); m.armholeY = Y(m0.armholeY); if (m0.skirt && BRK !== "skirtgrade") m.waistY = Y(m0.waistY);
     m.top = m0.top.map(([x, y]) => [x * sx, Y(y)]);
     if (m0.neckDepth) m.neckDepth = m0.neckDepth * B.H / A.H;
     if (m0.oneShoulder) m.oneShoulder = { y: Y(m0.oneShoulder.y), neckCtl: [m0.oneShoulder.neckCtl[0] * sx, Y(m0.oneShoulder.neckCtl[1])] };
@@ -742,6 +748,44 @@
     rd.scale = scale;
     return { m, yRef, belt, type, L, readings: rd };
   }
+
+  // read a skirt (a wrap or kilt: cloth plan stage 5): cloth from the waist down, one loop round both legs. Its waist edge is the
+  // median over directions of its highest point, its hem of its lowest (ragged ends and tassels do not move either); its widths
+  // are the hull girths at the waist, hip and hem, never under the body + 4% at the waist and + 8% below. A belt that sits over the
+  // cut's top edge hides the rest of it: the new skirt then runs on up under the belt. With no belt it is held by its own tie, a
+  // band just under the waist edge (breaks skirtgirth: the cut's widths are not read; skirtunder: it stops at the belt's foot)
+  function readSkirt(field, u, bodyP, G, extras, opts) {
+    const L = bodyLandmarks(field, u, bodyP), H = L.H; let scale = null;
+    if (opts && opts.source && BRK !== "scalesensor") { const w = warpToBody(bodyLandmarks(opts.source.field, u, opts.source.P), L, [G].concat(extras || [])); G = w.pts[0]; extras = w.pts.slice(1); scale = { widthRatio: w.ratio, heights: w.heights }; }
+    const n = G.length / 3, arm = new Uint8Array(n), rd = { notes: [], tapes: [], scale }; for (let i = 0; i < n; i++) arm[i] = onArm(L, G[i * 3], G[i * 3 + 1], G[i * 3 + 2]) ? 1 : 0;
+    const mh = L.mid(L.crotch + 0.05 * H), low = new Float64Array(72).fill(Infinity), high = new Float64Array(72).fill(-Infinity);
+    for (let i = 0; i < n; i++) { const y = G[i * 3 + 1]; if (arm[i] || y > L.armpit) continue; const a = Math.atan2(G[i * 3 + 2] - mh[1], G[i * 3] - mh[0]), k = Math.min(71, Math.floor((a + Math.PI) / (2 * Math.PI) * 72)); low[k] = Math.min(low[k], y); high[k] = Math.max(high[k], y); }
+    const med = a => { const b = Array.from(a).filter(isFinite).sort((p, q) => p - q); return b.length < 36 ? null : b[b.length >> 1]; }, hemY = med(low); let waistY = med(high);
+    if (hemY === null) throw new Error("the skirt does not go round the body");
+    rd.waistCut = waistY;
+    const band = readBelt(L, extras || []);
+    if (band && BRK !== "skirtunder" && waistY < band[1] + 0.005 * u && waistY > band[0] - 0.05 * H) { waistY = band[1] + 0.005 * u; rd.notes.push("the skirt's top edge is under the belt: it runs on up to the belt's top"); }
+    // (a skirt cannot hang from the thighs: a waist edge under the hip has nothing to hold it)
+    if (waistY < L.crotch + 0.03 * H) { waistY = L.crotch + 0.03 * H; rd.notes.push("the cut's top edge is below the hips: raised to where a skirt can be tied"); }
+    if (waistY - hemY < 0.08 * H) throw new Error("too short to be a skirt (its top and hem are " + ((waistY - hemY) / u * 100).toFixed(0) + " cm apart)");
+    const girth = y => { const pts = []; for (let i = 0; i < n; i++) if (!arm[i] && Math.abs(G[i * 3 + 1] - y) < 0.01 * u) pts.push([G[i * 3], G[i * 3 + 2]]); return pts.length >= 12 ? perim(hull2(pts)) : null; };
+    const at = [["waist", waistY - 0.01 * u], ["hip", skirtHip(field, L, waistY, u)], ["hem", hemY + 0.03 * H]].filter(([nm, y]) => nm !== "hip" || (y > hemY + 0.05 * H)), sides = [];
+    for (const [nm, y] of at) { const bt = skirtBody(field, L, y, u);
+      // (at the waist the cut may start lower, under a belt: its first full girth below is taken)
+      let g = girth(y); if (nm === "waist") for (let q = y; !g && q > hemY; q -= 0.005 * u) g = girth(q);
+      if (BRK === "skirtgirth") g = null; const lo = (nm === "waist" ? 1.04 : 1.08) * bt; rd[nm + "Girth"] = g; rd[nm + "Body"] = bt;
+      sides.push([y, Math.max(g || 0, lo) / 4]); rd.tapes.push([y, g || lo, bt, nm]); }
+    const m = { skirt: true, top: [], sides, hemY, waistY, armholeY: waistY };
+    const tie = band || skirtTie(waistY, u);
+    return { m, yRef: waistY + 0.03 * u, belt: tie, type: { family: "skirt", guessed: "skirt", sure: true, shoulders: "skirt", belt: !!band }, L, readings: rd };
+  }
+  // a skirt's hip: where the body inside it is widest, from just under the waist to the tops of the thighs
+  function skirtHip(field, L, waistY, u) { let b = 0, at = L.crotch + 0.02 * L.H; for (let y = L.crotch - 0.03 * L.H; y <= waistY - 0.035 * L.H; y += 0.01 * u) { const g = skirtBody(field, L, y, u); if (g > b) { b = g; at = y; } } return at; }
+  // the body inside a skirt at height y: the trunk, or below the crotch both legs together however far apart they stand (a section
+  // that joins only near parts took one leg of a wide stance; break skirtlegs)
+  function skirtBody(field, L, y, u) { if (y >= L.crotch) return trunkGirth(L, y) || 0;
+    const ps = sliceParts(field, y, 0.0065 * u), legs = ps.slice(0, BRK === "skirtlegs" ? 1 : 2).filter(p => p.n >= 0.25 * ps[0].n); return legs.length ? perim(hull2([].concat(...legs.map(p => p.pts)))) : 0; }
+  function skirtTie(waistY, u) { return [waistY - 0.035 * u, waistY + 0.01 * u]; }
 
   // ---------- a pattern from the pattern index (Joel 4 Dec: "there is zero reason to work on Hesk without a robe pattern") ----------
   // A T-tunic-built pattern file (front, back, two sleeves, two underarm gussets, two side gores: the index's T-tunic, shift and
@@ -888,7 +932,10 @@
         // under 95% of the fitted hip (on the woman the 95% binds: hem 5.5% narrower, stretch stays under 5%; at 92% it went to 5.6%),
         // not hip + 5% (a straight column hung off the hip; 27 Nov: "the dress needs to be a bit tighter"; break hemloose)
         const hm = T.find(q => q[3] === "hem"), ht = hm && hm[2] > 0 && BRK !== "hemloose" ? Math.min(tgtOf(hip) * 1.05, Math.max(hm[2] * 1.25 / 4, tgtOf(hip) * 0.95)) : tgtOf(hip) * 1.05;
-        return [y, Math.max(ht, w + (ht - w) * f)]; }
+        // a skirt's hem never goes under the legs' own girth there plus 10% (on a figure standing with the feet apart the hip's
+        // width is less than the legs': fitted, the hem was 18% stretched; break skirthem)
+        const lo = m.skirt && hm && BRK !== "skirthem" ? hm[2] * 1.1 / 4 : 0;
+        return [y, Math.max(ht, w + (ht - w) * f, lo)]; }
       if (!t) return [y, w];
       const tgt = tgtOf(t), nw = fit > 0 ? w + (tgt - w) * f : w + (w - tgt) * f; return [y, Math.max(tgt, nw)]; });
     return Object.assign({}, m, { sides });
@@ -899,9 +946,9 @@
     const L = bodyLandmarks(field, u, P), H = L.H, S0 = m.sides.slice().sort((a, b) => b[0] - a[0]);
     const w = y => { if (y >= S0[0][0]) return S0[0][1]; for (let k = 1; k < S0.length; k++) if (y >= S0[k][0]) { const t = (y - S0[k][0]) / (S0[k - 1][0] - S0[k][0]); return S0[k][1] + (S0[k - 1][1] - S0[k][1]) * t; } return S0[S0.length - 1][1]; };
     let waistY = null, wb = Infinity; for (let y = L.crotch + 0.12 * H; y < L.armpit - 0.08 * H; y += 0.01 * u) { const sec = sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }); const p = sec ? perim(sec) : Infinity; if (p < wb) { wb = p; waistY = y; } }
-    const at = [["chest", Math.min(L.armpit - 0.03 * H, S0[0][0])], ["hip", L.crotch + 0.06 * H], ["hem", m.hemY]]; if (waistY !== null) at.splice(1, 0, ["waist", waistY]);
+    const at = m.skirt ? [["waist", m.waistY - 0.01 * u], ["hip", skirtHip(field, L, m.waistY, u)], ["hem", m.hemY]].filter(([nm, y]) => nm !== "hip" || (y > m.hemY + 0.05 * H)) : [["chest", Math.min(L.armpit - 0.03 * H, S0[0][0])], ["hip", L.crotch + 0.06 * H], ["hem", m.hemY]]; if (waistY !== null && !m.skirt) at.splice(1, 0, ["waist", waistY]);
     const tapes = [], sides = [];
-    for (const [nm, y] of at) { const sec = sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }), bt = sec ? perim(sec) : 0, gw = w(y); sides.push([y, nm === "hem" ? gw : Math.max(gw, 1.08 * bt / 4)]); tapes.push([y, 4 * gw, bt, nm]); }
+    for (const [nm, y] of at) { const sec = m.skirt ? null : sectionAt(field, y, { grid: 0.0065 * u, near: 0.15 * u }), bt = m.skirt ? skirtBody(field, L, y, u) : sec ? perim(sec) : 0, gw = w(y); sides.push([y, nm === "hem" ? gw : Math.max(gw, 1.08 * bt / 4)]); tapes.push([y, 4 * gw, bt, nm]); }
     sides.sort((a, b) => b[0] - a[0]);
     return { m: Object.assign({}, m, { sides }), tapes };
   }
@@ -969,6 +1016,7 @@
     const D = opts.D, o = tunicOutline(m), mesh = tunicMesh(o, (opts.h || 0.015) * u);
     const tab = sectionTable(field, m.hemY - 0.05 * u, opts.yRef + 0.02 * u, 0.0075 * u, o.W, 0.02 * u, { grid: 0.0065 * u, near: 0.15 * u, crotch: opts.crotch });
     // (a sleeve: the arms' lines, read from the body, opts.arms)
+    const waistAt = m.skirt && BRK !== "skirttie" ? m.waistY : null, waistPts = M => { const w = []; if (waistAt !== null) for (let i = 0; i < M.n; i++) if (Math.abs(M.uv[i * 2 + 1] - waistAt) < 1e-6 * u) w.push(i * 3 + 1); return w; };
     const sleeve = m.sleeve && opts.arms ? { half: m.sides[0][1], armholeY: m.armholeY, tip: m.top[m.top.length - 1][0], underY: m.top[m.top.length - 1][1] - m.sleeve.width, arms: opts.arms } : null;
     const P0 = place(mesh, o, tab, { top: m.top, yRef: opts.yRef, lift: 0.03 * u, u, field, clear: 0.01 * u, ridgeZ: tab.rows[tab.rows.length - 1].cz, sleeve });
     // self-collision skips only the cloth one mesh step away (two steps let a tight crease, as under a belt, fold through the
@@ -980,7 +1028,10 @@
       if (opts.bendLen !== 0) c.setIsoBend(msh.uv, (opts.bendLen || 0.012) * u, 9.8 * u);
       if (sleeve && BRK !== "sleevebelt") { c.noBelt = new Uint8Array(msh.n); for (let i = 0; i < msh.n; i++) if (Math.abs(msh.uv[i * 2]) > sleeve.half + 1e-9 && msh.uv[i * 2 + 1] > m.armholeY - 1e-9) c.noBelt[i] = 1; }
       return c; };
-    let cl = make(P0, mesh), msh = mesh;
+    // (a skirt's own tie is a cord at the skin, closer than a belt over a tunic: 0.5 cm out, folds 0.6 cm past it; at the belt's
+    // 1.3 and 1.2 cm its waist stood 2 to 3 cm off the body all round, held by nothing; break tieloose)
+    const snug = m.skirt && BRK !== "tieloose", tieBy = (snug ? 0.005 : 0.013) * u, beltFold = opts.beltFold !== undefined ? opts.beltFold : (snug ? 0.006 : 0.012) * u;
+    let cl = make(P0, mesh), msh = mesh, held = waistPts(mesh);
     // snap-in: lengths start as placed and close to flat over half a second, with gravity coming in alongside
     const s0 = new Float32Array(cl.L.length); for (let e = 0; e < cl.L.length; e++) { const a = cl.E[e * 2], b = cl.E[e * 2 + 1]; s0[e] = Math.hypot(P0[a * 3] - P0[b * 3], P0[a * 3 + 1] - P0[b * 3 + 1], P0[a * 3 + 2] - P0[b * 3 + 2]) / cl.L[e]; }
     const belt = opts.belt ? beltRing(field, opts.belt[0], opts.belt[1], { grid: 0.0065 * u, near: 0.15 * u }) : null;
@@ -994,21 +1045,23 @@
     const frames = Math.round((opts.secs || 4) * 60), fineFrames = Math.round((opts.fine || 0) * 60);
     let coarse = null;
     for (let f = 0; f < frames + fineFrames; f++) {
-      if (f === frames) { coarse = { mesh: msh, x: new Float32Array(cl.x), P0 }; const sd = subdivide(msh, cl.x); msh = sd.mesh; cl = make(sd.x, msh); if (belt) band = beltBand(cl, belt.band[0], belt.band[1]); }
+      if (f === frames) { coarse = { mesh: msh, x: new Float32Array(cl.x), P0 }; const sd = subdivide(msh, cl.x); msh = sd.mesh; cl = make(sd.x, msh); held = waistPts(msh); if (belt) band = beltBand(cl, belt.band[0], belt.band[1]); }
       const t = f / 60, k = Math.min(1, t / 0.5);
       if (!coarse) for (let e = 0; e < cl.L.length; e++) cl.size[e] = s0[e] + (1 - s0[e]) * k;
       if (belt && f % 6 === 0) band = beltBand(cl, belt.band[0], belt.band[1]);
       if (uaOn && f % 6 === 0) ua = underArmBand(cl, msh, opts.underArm, u, uaHalf);
-      const by = Math.max(0.013 * u, 0.06 * u * (1 - Math.max(0, t - 0.3) / (opts.cinchSecs || 1.0)));
+      const by = Math.max(tieBy, 0.06 * u * (1 - Math.max(0, t - 0.3) / (opts.cinchSecs || 1.0)));
       for (let s = 0; s < sub; s++) {
         // the belt draws the cloth in BEFORE the step, so the step's self-collision sees the gathered folds (drawn in after it,
         // folds were pushed through each other with nothing to stop them; break cinchlate)
         const late = BRK === "cinchlate" || opts.cinchFirst === false;
-        if (!late && belt && t > 0.3) { cinchRing(cl, band, belt, by, opts.beltFold === undefined ? 0.012 * u : opts.beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
+        if (!late && belt && t > 0.3) { cinchRing(cl, band, belt, by, beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
         if (ua && t > 0.3) drawUnderArm(cl, ua, field);
         cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: BRK === "bodyhit" ? null : field, steps: 1, selfHit: !opts.noSelf && BRK !== "noself" && ((s === (sub >> 1) || s === sub - 1)) });
         keepOffLegs(cl, legs, 0.004 * u);
-        if (late && belt && t > 0.3) { cinchRing(cl, band, belt, by, opts.beltFold === undefined ? 0.012 * u : opts.beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
+        // a skirt hangs from its tie: the waist edge keeps its height (it may gather and turn, not slide down; break skirttie)
+        for (const j of held) { cl.x[j] = cl.prev[j] = waistAt; cl.v[j] = 0; }
+        if (late && belt && t > 0.3) { cinchRing(cl, band, belt, by, beltFold); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) { cl.v[i * 3] *= 0.7; cl.v[i * 3 + 1] *= 0.7; cl.v[i * 3 + 2] *= 0.7; } }
       }
       if (opts.onFrame) opts.onFrame(f, cl);
     }
@@ -1035,18 +1088,25 @@
     own = { P: inp.from.P, T: inp.from.T }; own.F = new D.BodyField(own.P, own.T, 0.01 * u, 0.15 * u); }
     // the type is the cut's, read on the body it was cut on and kept for every other body (read again on a new body, a
     // stooped elder's second shoulder can pass for bare: the man's tunic came out one-shoulder on a generated elder; break typecarry)
-    if (own && !inp.pattern) { rdRef = readTunic(own.F, u, own.P, inp.cut, ex, ro); if (!ro.shoulders && BRK !== "typecarry") ro.shoulders = rdRef.type.shoulders; }
+    // the family: told (inp.shoulders "skirt") or, with no type told, read by the crotch rule on the body the cut was made on
+    // (break skirtroute: every cut is read as a tunic, and a skirt throws "neither shoulder is covered")
+    const fam = inp.cut && !inp.pattern && !ro.shoulders ? readFamily(own ? own.F : B.F, u, own ? own.P : B.P, inp.cut) : null;
+    const isSkirt = !inp.pattern && BRK !== "skirtroute" && (ro.shoulders === "skirt" || !!fam && fam.family === "skirt"), read = isSkirt ? readSkirt : readTunic; if (isSkirt) ro.shoulders = "skirt";
+    if (inp.readOnly && fam && (fam.family === "trousers" || fam.family === "open")) return { read: true, type: { family: fam.family, shoulders: null, sure: true }, notes: [], belt: null, covers: null, family: fam };
+    if (own && !inp.pattern) { rdRef = read(own.F, u, own.P, inp.cut, ex, ro); if (!ro.shoulders && BRK !== "typecarry") ro.shoulders = rdRef.type.shoulders; }
     // a pattern from the index (inp.pattern): the garment is that pattern on this body, the cut only gives the paint and the belt
     let rd; if (inp.pattern && BRK !== "nopattern") { const L0 = bodyLandmarks(B.F, u, B.P), ip = indexPatternM(inp.pattern, L0, B.P, u);
       rd = { m: ip.m, yRef: L0.armpit - 0.08 * L0.H, belt: readBelt(L0, ex), type: { family: "tunic", guessed: "two", sure: true, shoulders: "two", belt: false, pattern: inp.pattern.garment || (inp.pattern.pattern || {}).garment || null, sizeFrom: ip.size.from || null }, L: L0, readings: { tapes: [], notes: ip.notes, size: ip.size } };
       rd.type.belt = !!rd.belt; }
-    else rd = readTunic(B.F, u, B.P, inp.cut, ex, Object.assign({ source: own ? { P: own.P, field: own.F } : null }, ro));
+    else rd = read(B.F, u, B.P, inp.cut, ex, Object.assign({ source: own ? { P: own.P, field: own.F } : null }, ro));
     const L = rd.L;
     // read only (the type card asks before anything is hung): the type, how sure, why, and the belt band
     // (the family, by the crotch rule: a cut that reads as a skirt, trousers or an open front has no pattern here yet; cloth plan stage 5)
-    if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers, family: inp.cut && !inp.pattern ? readFamily(B.F, u, B.P, inp.cut) : null };
+    if (inp.readOnly) return { read: true, type: rd.type, notes: rd.readings.notes, belt: rd.belt, covers: rd.readings.covers, family: fam || (inp.cut && !inp.pattern ? readFamily(B.F, u, B.P, inp.cut) : null) };
     const girths = rd.m.sides.map(q => [q[0], q[1] * 4]);
     let m = rd.m; if (own && rdRef) m = BRK === "gradeside" ? gradeSides(rdRef, rd) : gradePattern(rdRef, rd);
+    // (a graded skirt's own waist height on this body: its tie, or the belt's top over it)
+    if (m.skirt && own && rdRef) { if (rd.type.belt) m.waistY = m.armholeY = Math.max(m.waistY, rd.belt[1] + 0.005 * u); else rd.belt = skirtTie(m.waistY, u); rd.yRef = m.waistY + 0.03 * u; }
     // (a pattern from the index has no cut to take its tape from: its own widths are read at the body's chest, waist, hip and
     // hem, so How close works on it too; it threw before, 16 Dec, Joel: "how does it look if it's actually fitted"; break patfit)
     if (inp.fit && inp.pattern && !(rd.readings && rd.readings.tapes && rd.readings.tapes.length) && BRK !== "patfit") { const pr = patternTapes(m, B.F, u, B.P); m = pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
@@ -1055,7 +1115,7 @@
     // 16 Dec, Joel: "fitting clothes tighter all around". Its widths are read again at this body's chest, waist, hip and hem; under
     // a belt the waist keeps no row (the belt draws it in); break gradefit)
     else if (inp.fit && own && rdRef && BRK !== "gradefit") { const pr = patternTapes(m, B.F, u, B.P), wt = pr.tapes.find(t => t[3] === "waist");
-      m = rd.belt && wt ? Object.assign({}, pr.m, { sides: pr.m.sides.filter(q => Math.abs(q[0] - wt[0]) > 1e-6) }) : pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
+      m = rd.belt && wt && !m.skirt ? Object.assign({}, pr.m, { sides: pr.m.sides.filter(q => Math.abs(q[0] - wt[0]) > 1e-6) }) : pr.m; rd.readings = Object.assign({}, rd.readings, { tapes: pr.tapes }); }
     if (inp.fit) m = fitPattern(m, rd.readings || {}, +inp.fit, { belted: !!rd.belt });
     if (inp.fit && m.sleeve) m = fitSleeve(m, L, B.P, +inp.fit, armLines(L, B.P));
     if (m.sleeve) m = wristCuff(m, L, B.P, armLines(L, B.P));
@@ -1065,7 +1125,7 @@
     const say = inp.onStep || null, fr = 150, fF = Math.round(fine * 60), Wt = 2 * fr + fr * 2.25 + fF * 9, top = inp.finish ? 0.88 : 0.98;
     const progress = say ? (ph, rnd, f) => { if (ph === "fit") say("Hanging a trial to set the length (round " + (rnd + 1) + " of 2)", 0.02 + (top - 0.02) * (rnd * fr + f) / Wt);
       else say(f < fr ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (2 * fr + Math.min(f, fr) * 2.25 + Math.max(0, f - fr) * 9) / Wt); } : null;
-    const r = dressFitted(B.F, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress, arms: m.sleeve ? armLines(L, B.P) : null, handEdges: handEdges(L, B.P, B.T), underArm: L }, inp.extra || {}));
+    const r = dressFitted(B.F, u, m, Object.assign({ D, h: 0.02, secs: 2.5, fine, yRef: rd.yRef, belt: rd.belt, girths, crotch: L.crotch, progress, arms: m.sleeve ? armLines(L, B.P) : null, handEdges: m.skirt ? null : handEdges(L, B.P, B.T), underArm: m.skirt ? null : L }, inp.extra || {}));
     if (say) say("Smoothing and measuring the new garment", top);
     const x = r.cloth.x, M = r.mesh, ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(x[i * 3 + 1]); ys.sort((a, b) => a - b);
     const st = flatStrain(x, M, r.band ? r.band.inBand : null).map(Math.abs).sort((a, b) => a - b), q = f2 => st[Math.floor(f2 * (st.length - 1))];
@@ -1551,7 +1611,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  const api = { indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);

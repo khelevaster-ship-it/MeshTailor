@@ -61,6 +61,8 @@ const BREAKS = {
   palmparent: ["body_core.js", "if (!pin.noPalmParent) NEW.forEach", "if (false) NEW.forEach"],
   // tools/fix_knuckles.js adds the palm bones to a file but leaves the ring and little fingers under the hand
   fixpalm: ["tools/fix_knuckles.js", "(nw.children = nw.children || []).push(cn);", "old.children.push(cn);"],
+  // tools/fix_knuckles.js takes the skin under the clothes for a second body and moves the shared hand joints twice
+  fixunder: ["tools/fix_knuckles.js", "|| (hasBody && isUnder(node))) return;", ") return;"],
   // tools/fix_knuckles.js moves the knuckle bones in a file but leaves their inverse bind matrices as they were
   fixfile: ["tools/fix_knuckles.js", "for (let c = 0; c < 16; c++) set(s2.inverseBindMatrices, j2, c, ib[c]); });", "});"],
   // the export keeps only four of the eight weights a point
@@ -360,6 +362,24 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     const push = front - C0.dot(Fw) + 0.02; for (let a = 0; a < 3; a++) b[ci].world[12 + a] += Fw.getComponent(a) * push;
     const r = BC.fixShoulders(b, K.P), depth = front - pos(r.bones, "clavicle_l").dot(Fw);
     check("clavback: a collarbone planted 20 mm outside the chest goes back to 8 mm inside the front skin (Mara's game body had hers 8 mm outside)", Math.abs(depth - 0.008 * z) < 2e-4, (depth * 1000).toFixed(1) + " mm inside"); }
+  // tools/fix_knuckles.js on a file whose hidden skin is its own part: the same file with "<body>_under_clothes" added (its own copy of
+  // the points and weights, its own skin on the same bones) must come out with the bones exactly as without it
+  { const FK = require(path.join(tmp, "tools/fix_knuckles.js")), src = fs.readFileSync(path.join(tmp, "test_model/tobb_body.js"), "utf8"), a = Buffer.from(src.match(/= "([^"]+)"/)[1], "base64");
+    const open = b => { const jl = b.readUInt32LE(12); return { J: JSON.parse(b.slice(20, 20 + jl).toString()), bin: Buffer.from(b.slice(28 + jl)) }; };
+    const twin = share => { const { J, bin } = open(a), ni = J.nodes.findIndex(n => n.skin !== undefined), nd = J.nodes[ni], me = JSON.parse(JSON.stringify(J.meshes[nd.mesh])); let B = bin; while (B.length % 4) B = Buffer.concat([B, Buffer.alloc(1)]);
+      const copy = k => { const A = J.accessors[k], V = J.bufferViews[A.bufferView], o = V.byteOffset || 0; J.bufferViews.push(Object.assign({}, V, { byteOffset: B.length })); B = Buffer.concat([B, B.slice(o, o + V.byteLength), Buffer.alloc((4 - V.byteLength % 4) % 4)]); J.accessors.push(Object.assign({}, A, { bufferView: J.bufferViews.length - 1 })); return J.accessors.length - 1; };
+      const name = (nd.name || me.name || "body") + "_under_clothes", at = me.primitives[0].attributes; me.name = name; let skin = nd.skin;
+      if (!share) { for (const k of Object.keys(at)) if (/POSITION|JOINTS|WEIGHTS/.test(k)) at[k] = copy(at[k]); const s2 = JSON.parse(JSON.stringify(J.skins[skin])); s2.inverseBindMatrices = copy(s2.inverseBindMatrices); J.skins.push(s2); skin = J.skins.length - 1; }
+      J.meshes.push(me); J.nodes.push({ name, mesh: J.meshes.length - 1, skin }); J.scenes[J.scene || 0].nodes.push(J.nodes.length - 1); J.buffers[0].byteLength = B.length;
+      let js = Buffer.from(JSON.stringify(J)); js = Buffer.concat([js, Buffer.alloc((4 - js.length % 4) % 4, 0x20)]); const h = Buffer.alloc(20), c1 = Buffer.alloc(8); h.writeUInt32LE(0x46546C67, 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(28 + js.length + B.length, 8); h.writeUInt32LE(js.length, 12); h.writeUInt32LE(0x4E4F534A, 16); c1.writeUInt32LE(B.length, 0); c1.writeUInt32LE(0x004E4942, 4); return Buffer.concat([h, js, c1, B]); };
+    const read = (o, k, i, c, sz) => { const A = o.J.accessors[k], V = o.J.bufferViews[A.bufferView], b = (V.byteOffset || 0) + (A.byteOffset || 0), t = A.componentType, s = t === 5126 ? 4 : t === 5123 ? 2 : 1, q = b + i * (V.byteStride || s * sz) + c * s; return s === 4 ? o.bin.readFloatLE(q) : s === 2 ? o.bin.readUInt16LE(q) : o.bin.readUInt8(q); };
+    const plain = open(FK.fixFile(a).glb), bad = [];
+    for (const share of [true, false]) { const r = FK.fixFile(twin(share)), o = open(r.glb), what = share ? "shared" : "own copy"; let off = 0, dw = 0;
+      for (const n of plain.J.nodes) { if (!n.name) continue; const m = o.J.nodes.find(q => q.name === n.name); for (const k of ["matrix", "translation", "rotation"]) if (n[k]) n[k].forEach((x, c) => { off = Math.max(off, Math.abs(x - ((m && m[k]) || [])[c]) || 0); }); }
+      const sn = o.J.nodes.filter(n => n.skin !== undefined && n.mesh !== undefined), B0 = sn.find(n => !/_under_clothes/.test(n.name)), U = sn.find(n => /_under_clothes/.test(n.name)), ab = o.J.meshes[B0.mesh].primitives[0].attributes, au = o.J.meshes[U.mesh].primitives[0].attributes, sb = o.J.skins[B0.skin].joints, su = o.J.skins[U.skin].joints;
+      for (let i = 0; i < o.J.accessors[ab.POSITION].count; i++) for (let c = 0; c < 4; c++) { const wb = read(o, ab.WEIGHTS_0, i, c, 4), wu = read(o, au.WEIGHTS_0, i, c, 4); if (Math.abs(wb - wu) > 1e-6 || (wb && sb[read(o, ab.JOINTS_0, i, c, 4)] !== su[read(o, au.JOINTS_0, i, c, 4)])) dw++; }
+      if (r.report.length !== 1 || off > 1e-6 || dw) bad.push(what + ": " + r.report.length + " bodies moved, bones " + off.toFixed(5) + " off, " + dw + " weights unlike the body's"); }
+    check("fixunder: tools/fix_knuckles.js moves the hands once on a file that carries the skin under the clothes as its own part, and that part takes the body's new weights (break fixunder)", bad.length === 0, bad.join("; ") || "bones as without it, weights the same"); }
   // tools/fix_knuckles.js on a file made before the fix (Tobb's body from the game, with the game skeleton of its own)
   { const FK = require(path.join(tmp, "tools/fix_knuckles.js")), src = fs.readFileSync(path.join(tmp, "test_model/tobb_body.js"), "utf8"), before = Buffer.from(src.match(/= "([^"]+)"/)[1], "base64");
     const r = FK.fixFile(before), again = FK.fixFile(r.glb);
