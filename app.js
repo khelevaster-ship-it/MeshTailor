@@ -1692,7 +1692,7 @@
       // anything is hung (a shoulder under a pelt reads "not sure"; Tobb's tunic came out a toga). Flag S.noTypeCard skips it
       // a labelled cut (its MeshShears label) picks its pattern with no card; a label with no pattern yet says so
       const lab = p.opts.gTypeConfirmed ? null : FitCore.garmentByName(p.name);
-      if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses and togas), so nothing was made.", 4000); return null; }
+      if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses, togas, robes and skirts), so nothing was made.", 4000); return null; }
       // (a cut labelled Robe is made from the index's long robe, sleeves and all; flag noRobeLabel, break robelabel)
       if (lab && /robe/.test(lab.label) && !p.opts.pattern && !S.noRobeLabel) { try { await loadPattern("long_robe"); p.opts.pattern = "long_robe"; } catch (e) {} }
       if (lab) { p.opts.gType = lab.shoulders; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "label"; inp.shoulders = lab.shoulders; if (S.sel === p) $("gType").value = lab.shoulders; markDirty(); }
@@ -1700,11 +1700,11 @@
         makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
         const rd = (await runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; S.lastTypeRead = { secs: +((performance.now() - tr) / 1000).toFixed(1), type: rd.type, notes: rd.notes };
         $("making").hidden = true;
-        // (the family comes first: the tunic family (tunics, shirts, dresses, togas, robes) is made; a skirt, trousers or an open
+        // (the family comes first: the tunic family (tunics, shirts, dresses, togas, robes) and skirts are made; trousers or an open
         // front is said so and nothing is made, as for a label with no pattern yet (cloth plan stage 5; flag noFamilyRead, break familyread))
         const fam = rd.family; S.lastFamily = fam;
-        if (fam && fam.family !== "tunic" && !S.noFamilyRead) { const nm = { skirt: "skirt", trousers: "trousers", open: "open-front garment (a coat or open robe)" }[fam.family] || fam.family;
-          toast("The " + p.name + " reads as a " + nm + ": " + fam.why.join("; ") + ". MeshTailor has no pattern for that yet (only tunics, shirts, dresses, togas and robes), so nothing was made. If it is one of those, name it so in MeshShears.", 7000); return null; }
+        if (fam && fam.family !== "tunic" && fam.family !== "skirt" && !S.noFamilyRead) { const nm = { trousers: "trousers", open: "open-front garment (a coat or open robe)" }[fam.family] || fam.family;
+          toast("The " + p.name + " reads as a " + nm + ": " + fam.why.join("; ") + ". MeshTailor has no pattern for that yet (only tunics, shirts, dresses, togas, robes and skirts), so nothing was made. If it is one of those, name it so in MeshShears.", 7000); return null; }
         const pick = await typeCard(p, rd); if (!pick) { toast("Nothing was made. The " + p.name + " is as it was.", 2500); return null; }
         if (!S.pieces.includes(p)) return null;
         p.opts.gType = pick; p.opts.gTypeConfirmed = true; inp.shoulders = pick; if (S.sel === p) $("gType").value = pick; markDirty();
@@ -1735,10 +1735,14 @@
       if (fin) { const fp = finishParts(p), fi = inp.finish; let ri = 0; [[fp.belts, fin.belts, fi.belts], [fp.boots, fin.boots, fi.boots], [fp.gear, fin.gear, fi.gear.map(x => x.P)]].forEach(([qs, Ws, Src]) => qs.forEach((q, k) => { const rep = Ws[k] ? p.garment.fitReports[ri] : null; if (rep) { rep.piece = q.name; ri++; }
           if (Ws[k]) { const kind = pieceKind(q), rigid = Ws === fin.gear ? !!fi.gear[k].rigid : false; placeWorn(q, Ws[k]); q.fit = { kind, rigid, src: Src[k], method: rep ? rep.method : null, report: rep || null }; p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
         const pn = p.garment.paintFrom, src = pn && pn !== p.name ? S.pieces.find(q => q.name === pn) : null; if (src && !S.keepPaintSource) src.role = "hidden"; }
-      if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p); writeMesh(p, true); wearFittedOver(p);
+      if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p);
+      // a skirt has no shoulders to hang from: its waist edge is pinned, as its tie would hold it, so it does not slide down
+      // when the live cloth wakes (it went 6 to 9 cm; Clear pins lets it go; flag noWaistPins, break waistpins)
+      if (r.pattern.skirt && p.cloth && !S.noWaistPins) { const c = p.cloth; for (let i = 0; i < c.n; i++) if (v.set(c.x[i * 3], c.x[i * 3 + 1], c.x[i * 3 + 2]).applyMatrix4(p.mesh.matrixWorld).y > r.pattern.waistY - 0.003 * S.unit) c.pin[i] = 1; }
+      writeMesh(p, true); wearFittedOver(p);
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty(); if (S.pieces.some(q => q.fit)) noteFitShape();
       const rep = r.report;
-      toast("New " + p.name + ": " + (r.type.shoulders === "two" ? "two shoulders" : "one shoulder") + (p.garment.painted ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
+      toast("New " + p.name + ": " + ({ two: "two shoulders", one: "one shoulder", skirt: "a skirt" }[r.type.shoulders]) + (p.garment.painted ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
       return p.garment;
     } catch (e) { toast(e.message === "stopped" ? "Stopped. The cut is as it was." : "The new garment could not be made: " + e.message, 5000); return null; }
     finally { S.garmentBusy = false; S.garmentStop = null; $("making").hidden = true; $("newGarment").disabled = false; }
@@ -1761,7 +1765,7 @@
   // which built-in pattern the figure's own garment asks for, by its label: dress (dress, gown, frock), toga (one shoulder), else tunic
   function clothePatternOf() {
     for (const q of S.pieces) { if (q.role === "body" || q.role === "hidden" || q.garment) continue; const g = FitCore.garmentByName(q.name); if (!g || g.missing) continue;
-      if (g.shoulders === "one") return "toga"; if (/robe/.test(g.label) && !S.noRobeLabel) return "robe"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
+      if (g.family !== "tunic") continue; if (g.shoulders === "one") return "toga"; if (/robe/.test(g.label) && !S.noRobeLabel) return "robe"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
     return "tunic";
   }
   const CLOTHE_REFS = {
@@ -1823,7 +1827,7 @@
   async function loadPattern(key) { if (!(window.MeshTailorPatterns || {})[key]) await testScript("patterns/" + key + ".js"); return window.MeshTailorPatterns[key]; }
   async function clotheFromPattern(key) {
     try { await loadPattern(key); } catch (e) { toast("The " + key.replace("_", " ") + " pattern could not be read: " + e.message, 4000); return null; }
-    let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && FitCore.garmentByName(q.name) && !FitCore.garmentByName(q.name).missing);
+    let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && (FitCore.garmentByName(q.name) || {}).family === "tunic");
     if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); m.name = "Robe";
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], "Robe.glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
     p.opts.pattern = key; p.opts.gType = "two"; if (!p.opts.gFit && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
@@ -1948,20 +1952,20 @@
       $("kindOk").onclick = () => done(sels.map(s => s.value)); $("kindCancel").onclick = () => done(null); $("kindOk").focus();
     });
   }
-  // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | null
+  // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | "skirt" | null
   function typeCard(p, rd) {
     return new Promise(res => {
-      const box = $("typeCard"), t = rd.type, two = t.shoulders === "two";
-      $("typeCardTitle").textContent = "New " + p.name + ": " + (two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
+      const box = $("typeCard"), t = rd.type, two = t.shoulders === "two", skirt = t.shoulders === "skirt";
+      $("typeCardTitle").textContent = "New " + p.name + ": " + (skirt ? "a skirt" : two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
       const why = (rd.notes || []).filter(n => /under another piece/.test(n));
-      $("typeCardWhy").textContent = (rd.family ? "It reads as a tunic or dress (" + rd.family.why.join("; ") + "). " : "") + (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
+      $("typeCardWhy").textContent = (rd.family ? "It reads as a " + (skirt ? "skirt" : "tunic or dress") + " (" + rd.family.why.join("; ") + "). " : "") + (why.length ? why.join(". ") + "." : skirt ? "A new skirt is cut to its widths and length and tied at its waist." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
       const ks = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment).map(q => q.name + ": " + FitCore.KIND_TEXT[pieceKind(q)].toLowerCase() + (q.opts.kind || FitCore.kindByName(q.name) ? "" : " (guessed)"));
       $("typeCardKinds").textContent = ks.length ? "The other pieces will be fitted as: " + ks.join("; ") + ". Change any in its piece card." : "";
-      $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two);
+      $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two); $("typeTwo").hidden = $("typeOne").hidden = skirt; $("typeSkirt").hidden = !skirt; $("typeSkirt").classList.toggle("primary", skirt);
       box.hidden = false; S.typeCardOpen = { piece: p.name, read: t.shoulders, sure: t.sure !== false };
-      const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeCancel").onclick = null; res(v); };
-      $("typeTwo").onclick = () => done("two"); $("typeOne").onclick = () => done("one"); $("typeCancel").onclick = () => done(null);
-      (two ? $("typeTwo") : $("typeOne")).focus();
+      const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeSkirt").onclick = $("typeCancel").onclick = null; res(v); };
+      $("typeTwo").onclick = () => done("two"); $("typeOne").onclick = () => done("one"); $("typeSkirt").onclick = () => done("skirt"); $("typeCancel").onclick = () => done(null);
+      (skirt ? $("typeSkirt") : two ? $("typeTwo") : $("typeOne")).focus();
     });
   }
   $("gFit").addEventListener("input", e => { if (S.sel) { S.sel.opts.gFit = +e.target.value; $("gFitVal").textContent = S.sel.opts.gFit + "%"; markDirty(); } });

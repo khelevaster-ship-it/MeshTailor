@@ -29,10 +29,10 @@ const t0 = Date.now();
 
 // 1b. every name MeshShears suggests in its label box (its KNOWN_LABELS; keep the two lists the same) is read here as a
 //     garment pattern or an accessory kind, so a piece labelled with one is never asked about (break labelindex)
-{ const MS = { Tunic: "two", Shirt: "two", Dress: "two", Robe: "two", Gown: "two", Smock: "two", Tabard: "two", Blouse: "two", Toga: "one", Pants: "missing", Trousers: "missing", Skirt: "missing",
+{ const MS = { Tunic: "two", Shirt: "two", Dress: "two", Robe: "two", Gown: "two", Smock: "two", Tabard: "two", Blouse: "two", Toga: "one", Pants: "missing", Trousers: "missing", Skirt: "skirt",
     Belt: "belt", Sash: "belt", Girdle: "belt", Footwear: "footwear", Boots: "footwear", Shoes: "footwear", Sandals: "footwear", "Leg wraps": "footwear", Strap: "strap", Baldric: "strap",
     Pelt: "pelt", Cape: "pelt", Mantle: "pelt", Cloak: "pelt", Knife: "gear", Sheath: "gear", Pouch: "gear", Bag: "gear", Buckle: "gear", Beads: "gear" };
-  const bad = Object.entries(MS).filter(([n, w]) => { const g = K.garmentByName(n), k = K.kindByName(n); return w === "two" || w === "one" ? !(g && g.shoulders === w) : w === "missing" ? !(g && g.missing) : k !== w; });
+  const bad = Object.entries(MS).filter(([n, w]) => { const g = K.garmentByName(n), k = K.kindByName(n); return w === "two" || w === "one" || w === "skirt" ? !(g && g.shoulders === w) : w === "missing" ? !(g && g.missing) : k !== w; });
   ok("labels: every name MeshShears suggests is read as its pattern or kind (Tunic two shoulders, Toga one, Pants no pattern yet, Belt a belt...; break labelindex)", bad.length === 0,
     bad.length ? "wrong: " + bad.map(b => b[0]).join(", ") : Object.keys(MS).length + " names"); }
 
