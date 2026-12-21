@@ -7,6 +7,7 @@
   const canvas = $("view"), stage = $("stage");
 
   /* ---------- renderer and scene (Y is up) ---------- */
+  Suite.mount({ tool: "meshtailor" });   // the bar with the five tools (suite.js)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputEncoding = THREE.sRGBEncoding;
@@ -31,7 +32,7 @@
     pieces: [], sel: null, live: null, tool: "grab", handCm: 4, paused: false,
     grav: "down", gStrength: 1, unit: 1, ground: 0,
     files: [],              // [{name, bytes}] every model file the user gave, kept for saves
-    undo: [], redo: [], dirty: false, savedAt: 0,
+    undo: [], redo: [], doneSteps: [], dirty: false, savedAt: 0,
     bodyCol: null, col: null, colDirty: true, hugField: null, steps: 16, stepTune: 0,
     hold: null,             // what the cursor is holding
     orbit: { target: new THREE.Vector3(0, 0.9, 0), az: 0, el: 0.1, dist: 3.2 }, home: null,
@@ -206,17 +207,22 @@
 
   async function openFiles(fileList, opts) {
     opts = opts || {};
-    let files = [...fileList];
+    let files = [...fileList]; const steps = [];
     // a zip (MeshShears' exported pieces, or any zip of models) is opened as its files
     const zips = files.filter(f => /\.zip$/i.test(f.name));
     for (const z of zips) {
       const u8 = new Uint8Array(await z.arrayBuffer());
       const ent = fflate.unzipSync(u8);
       if (ent["clothpin_project.json"]) { await openProject(u8); return; }
+      if (ent[PipelineCore.FILE]) { // a zip that has been through the tools says which file is the figure: the prop on its own and the figure's other copies stay out
+        const p = PipelineCore.read(ent); if (!p.ok) { toast(p.say, 7000); return; }
+        steps.push(...(p.manifest.steps || []).map(s => s.id)); if (p.figure) { files.push(new File([ent[p.figure]], baseName(p.figure))); continue; }
+      }
       for (const n in ent) if (!/\/$/.test(n)) files.push(new File([ent[n]], baseName(n)));
     }
     files = files.filter(f => !/\.zip$/i.test(f.name));
     // a MeshShears export holds each piece twice (one file with all of them, and one file a piece): take the one with all
+    if (files.some(f => /_all_pieces\.glb$|\.joins\.json$/i.test(f.name))) steps.push("cut");
     if (files.some(f => /_all_pieces\.glb$/i.test(f.name))) { const pre = files.filter(f => /_all_pieces\.glb$/i.test(f.name)).map(f => f.name.replace(/_all_pieces\.glb$/i, "_"));
       files = files.filter(f => !/\.glb$/i.test(f.name) || /_all_pieces\.glb$/i.test(f.name) || !pre.some(x => f.name.startsWith(x))); }
     // Keep joined (MeshShears): pieces that touch, with the points they share, to join where they meet
@@ -254,10 +260,12 @@
       stitchJoins(joined.links);
       if (joined.links.length && !opts.quiet) setTimeout(() => toast("Joined where they meet: " + joined.links.map(l => l.a.name + " + " + l.b.name).join(", ") + ". They move together.", 5000), 4200);
       if (!opts.quiet) toast(S.pieces.length + " pieces. Click a garment to pick it up.", 4000);
-      markDirty();
+      if (joins.length) steps.push("cut"); addSteps(steps); markDirty();
     } catch (e) { toast(e.message || String(e), 8000); console.error(e); }
     finally { hideLoading(); }
   }
+  // the steps these files have been through, ticked in the bar at the top (suite.js)
+  function addSteps(list) { S.doneSteps = [...new Set(S.doneSteps.concat(list))]; Suite.setDone(S.doneSteps); }
 
   // Keep joined: for each pair MeshShears marked, the two new pieces that both have points at the shared spots. The
   // smaller follows the bigger: attached while both are Solid, and stitched both ways at the shared points (a Cloth
@@ -3758,7 +3766,7 @@
   function trimmedOf(p) { if (S.noTrimSave) return null; const T = p.mesh.geometry.index ? p.mesh.geometry.index.array : null; if (!T) return null; const out = [];
     for (let f = 0; f < T.length / 3; f++) if (T[f * 3] === T[f * 3 + 1] && T[f * 3 + 1] === T[f * 3 + 2]) out.push(f); return out.length ? b64(new Uint8Array(Int32Array.from(out).buffer)) : null; }
   function stateJson() {
-    return { version: 1, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
+    return { version: 1, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, steps: S.doneSteps, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
       files: S.files.map(f => f.name),
       pieces: S.pieces.map(p => ({ name: p.name, file: p.file, role: p.role, opts: p.opts, everLive: p.everLive, layer: p.layer, aside: !!p.aside,
         pos: p.mesh.position.toArray(), quat: p.mesh.quaternion.toArray(), scale: p.mesh.scale.toArray(),
@@ -3776,6 +3784,7 @@
   }
   function applyState(st) {
     if (pinNotes) pinNotes.set(st.pins || null);
+    addSteps(st.steps || []);
     S.jointsByClick = st.joints || null;
     S.grav = st.grav || "down"; setGravity(S.grav); S.gStrength = st.gStrength || 1; $("gStrength").value = Math.round(S.gStrength * 100); $("gStrengthVal").textContent = Math.round(S.gStrength * 100) + "%";
     setHand(st.handCm || 4);
@@ -3859,7 +3868,7 @@
   function clearScene() {
     if (S.hold) putDown();
     for (const p of S.pieces) { root.remove(p.mesh); p.mesh.geometry.dispose(); }
-    S.pieces = []; S.files = []; filesSaved = 0; S.sel = null; S.live = null; S.undo = []; S.redo = []; S.col = null; S.bodyCol = null; S.hugField = null; S.field = null;
+    S.doneSteps = []; Suite.setDone([]); S.pieces = []; S.files = []; filesSaved = 0; S.sel = null; S.live = null; S.undo = []; S.redo = []; S.col = null; S.bodyCol = null; S.hugField = null; S.field = null;
     afterPiecesChanged(false); updateUndoUI(); updateNet();
   }
   $("saveProject").addEventListener("click", () => { closeMenu(); saveProject(); });

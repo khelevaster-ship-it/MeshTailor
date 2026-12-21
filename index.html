@@ -16,6 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="suite.css">
 <style>
 /* what this tool adds to the shared look */
 .pieces { display: flex; flex-direction: column; gap: 3px; }
@@ -47,7 +48,6 @@
 <div id="app" class="nomodel sel-none">
   <header id="bar">
     <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a2 2 0 0 1 2 2c0 1-1 1.6-2 2.2V9M12 9L3 16c-1 .8-.5 2 .8 2h16.4c1.3 0 1.8-1.2.8-2z"/></svg><span>MeshTailor</span></div>
-    <a class="sister" href="https://github.com/khelevaster-ship-it/Meshshears" target="_blank" rel="noopener" title="First step: cut a fused model into separate pieces with MeshShears">Cut pieces: MeshShears ↗</a>
     <a class="sister" href="docs/video/meshshears_meshtailor_workflow.mp4" target="_blank" rel="noopener" title="An 80-second video of one real run on Tobb in MeshShears and MeshTailor">▶ Video</a>
     <div class="figpick">
       <button id="openModel" class="ghost" title="Add a body, clothes or props (or drop files on the view)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span>Add models</span></button>
@@ -305,6 +305,9 @@
 <script src="game_skeleton.js"></script>
 <script src="cover_core.js"></script>
 <script src="pin_notes.js"></script>
+<script src="suite.js"></script>
+<script src="glb_core.js"></script>
+<script src="pipeline_core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
