@@ -7,6 +7,7 @@
   const canvas = $("view"), stage = $("stage");
 
   /* ---------- renderer and scene (Y is up) ---------- */
+  Suite.mount({ tool: "meshtailor" });   // the bar with the five tools (suite.js)
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputEncoding = THREE.sRGBEncoding;
@@ -31,7 +32,7 @@
     pieces: [], sel: null, live: null, tool: "grab", handCm: 4, paused: false,
     grav: "down", gStrength: 1, unit: 1, ground: 0,
     files: [],              // [{name, bytes}] every model file the user gave, kept for saves
-    undo: [], redo: [], dirty: false, savedAt: 0,
+    undo: [], redo: [], doneSteps: [], dirty: false, savedAt: 0,
     bodyCol: null, col: null, colDirty: true, hugField: null, steps: 16, stepTune: 0,
     hold: null,             // what the cursor is holding
     orbit: { target: new THREE.Vector3(0, 0.9, 0), az: 0, el: 0.1, dist: 3.2 }, home: null,
@@ -213,17 +214,22 @@
 
   async function openFiles(fileList, opts) {
     opts = opts || {};
-    let files = [...fileList];
+    let files = [...fileList]; const steps = [];
     // a zip (MeshShears' exported pieces, or any zip of models) is opened as its files
     const zips = files.filter(f => /\.zip$/i.test(f.name));
     for (const z of zips) {
       const u8 = new Uint8Array(await z.arrayBuffer());
       const ent = fflate.unzipSync(u8);
       if (ent["clothpin_project.json"]) { await openProject(u8); return; }
+      if (ent[PipelineCore.FILE]) { // a zip that has been through the tools says which file is the figure: the prop on its own and the figure's other copies stay out
+        const p = PipelineCore.read(ent); if (!p.ok) { toast(p.say, 7000); return; }
+        steps.push(...(p.manifest.steps || []).map(s => s.id)); if (p.figure) { files.push(new File([ent[p.figure]], baseName(p.figure))); continue; }
+      }
       for (const n in ent) if (!/\/$/.test(n)) files.push(new File([ent[n]], baseName(n)));
     }
     files = files.filter(f => !/\.zip$/i.test(f.name));
     // a MeshShears export holds each piece twice (one file with all of them, and one file a piece): take the one with all
+    if (files.some(f => /_all_pieces\.glb$|\.joins\.json$/i.test(f.name))) steps.push("cut");
     if (files.some(f => /_all_pieces\.glb$/i.test(f.name))) { const pre = files.filter(f => /_all_pieces\.glb$/i.test(f.name)).map(f => f.name.replace(/_all_pieces\.glb$/i, "_"));
       files = files.filter(f => !/\.glb$/i.test(f.name) || /_all_pieces\.glb$/i.test(f.name) || !pre.some(x => f.name.startsWith(x))); }
     // Keep joined (MeshShears): pieces that touch, with the points they share, to join where they meet
@@ -261,10 +267,12 @@
       stitchJoins(joined.links);
       if (joined.links.length && !opts.quiet) setTimeout(() => toast("Joined where they meet: " + joined.links.map(l => l.a.name + " + " + l.b.name).join(", ") + ". They move together.", 5000), 4200);
       if (!opts.quiet) toast(S.pieces.length + " pieces. Click a garment to pick it up.", 4000);
-      markDirty();
+      if (joins.length) steps.push("cut"); addSteps(steps); markDirty();
     } catch (e) { toast(e.message || String(e), 8000); console.error(e); }
     finally { hideLoading(); }
   }
+  // the steps these files have been through, ticked in the bar at the top (suite.js)
+  function addSteps(list) { S.doneSteps = [...new Set(S.doneSteps.concat(list))]; Suite.setDone(S.doneSteps); }
 
   // Keep joined: for each pair MeshShears marked, the two new pieces that both have points at the shared spots. The
   // smaller follows the bigger: attached while both are Solid, and stitched both ways at the shared points (a Cloth
@@ -1721,7 +1729,7 @@
       // anything is hung (a shoulder under a pelt reads "not sure"; Tobb's tunic came out a toga). Flag S.noTypeCard skips it
       // a labelled cut (its MeshShears label) picks its pattern with no card; a label with no pattern yet says so
       const lab = p.opts.gTypeConfirmed ? null : FitCore.garmentByName(p.name);
-      if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses and togas), so nothing was made.", 4000); return null; }
+      if (lab && lab.missing) { toast("MeshTailor has no " + lab.family + " pattern yet (only tunics, shirts, dresses, togas, robes and skirts), so nothing was made.", 4000); return null; }
       // (a cut labelled Robe is made from the index's long robe, sleeves and all; flag noRobeLabel, break robelabel)
       if (lab && /robe/.test(lab.label) && !p.opts.pattern && !S.noRobeLabel) { try { await loadPattern("long_robe"); p.opts.pattern = "long_robe"; } catch (e) {} }
       if (lab) { p.opts.gType = lab.shoulders; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "label"; inp.shoulders = lab.shoulders; if (S.sel === p) $("gType").value = lab.shoulders; markDirty(); }
@@ -1729,11 +1737,11 @@
         makingNote("Reading the " + p.name + "…", 0.02); const tr = performance.now();
         const rd = (await runGarment(Object.assign({}, inp, { readOnly: true, finish: null }))).read; S.lastTypeRead = { secs: +((performance.now() - tr) / 1000).toFixed(1), type: rd.type, notes: rd.notes };
         $("making").hidden = true;
-        // (the family comes first: the tunic family (tunics, shirts, dresses, togas, robes) is made; a skirt, trousers or an open
+        // (the family comes first: the tunic family (tunics, shirts, dresses, togas, robes) and skirts are made; trousers or an open
         // front is said so and nothing is made, as for a label with no pattern yet (cloth plan stage 5; flag noFamilyRead, break familyread))
         const fam = rd.family; S.lastFamily = fam;
-        if (fam && fam.family !== "tunic" && !S.noFamilyRead) { const nm = { skirt: "skirt", trousers: "trousers", open: "open-front garment (a coat or open robe)" }[fam.family] || fam.family;
-          toast("The " + p.name + " reads as a " + nm + ": " + fam.why.join("; ") + ". MeshTailor has no pattern for that yet (only tunics, shirts, dresses, togas and robes), so nothing was made. If it is one of those, name it so in MeshShears.", 7000); return null; }
+        if (fam && fam.family !== "tunic" && fam.family !== "skirt" && !S.noFamilyRead) { const nm = { trousers: "trousers", open: "open-front garment (a coat or open robe)" }[fam.family] || fam.family;
+          toast("The " + p.name + " reads as a " + nm + ": " + fam.why.join("; ") + ". MeshTailor has no pattern for that yet (only tunics, shirts, dresses, togas, robes and skirts), so nothing was made. If it is one of those, name it so in MeshShears.", 7000); return null; }
         const pick = await typeCard(p, rd); if (!pick) { toast("Nothing was made. The " + p.name + " is as it was.", 2500); return null; }
         if (!S.pieces.includes(p)) return null;
         p.opts.gType = pick; p.opts.gTypeConfirmed = true; inp.shoulders = pick; if (S.sel === p) $("gType").value = pick; markDirty();
@@ -1764,10 +1772,14 @@
       if (fin) { const fp = finishParts(p), fi = inp.finish; let ri = 0; [[fp.belts, fin.belts, fi.belts], [fp.boots, fin.boots, fi.boots], [fp.gear, fin.gear, fi.gear.map(x => x.P)]].forEach(([qs, Ws, Src]) => qs.forEach((q, k) => { const rep = Ws[k] ? p.garment.fitReports[ri] : null; if (rep) { rep.piece = q.name; ri++; }
           if (Ws[k]) { const kind = pieceKind(q), rigid = Ws === fin.gear ? !!fi.gear[k].rigid : false; placeWorn(q, Ws[k]); q.fit = { kind, rigid, src: Src[k], method: rep ? rep.method : null, report: rep || null }; p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
         const pn = p.garment.paintFrom, src = pn && pn !== p.name ? S.pieces.find(q => q.name === pn) : null; if (src && !S.keepPaintSource) src.role = "hidden"; }
-      if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p); writeMesh(p, true); wearFittedOver(p);
+      if (S.live === p) setLive(null); p.role = "cloth"; afterPiecesChanged(false); ensureCloth(p); applyPieceOpts(p);
+      // a skirt has no shoulders to hang from: its waist edge is pinned, as its tie would hold it, so it does not slide down
+      // when the live cloth wakes (it went 6 to 9 cm; Clear pins lets it go; flag noWaistPins, break waistpins)
+      if (r.pattern.skirt && p.cloth && !S.noWaistPins) { const c = p.cloth; for (let i = 0; i < c.n; i++) if (v.set(c.x[i * 3], c.x[i * 3 + 1], c.x[i * 3 + 2]).applyMatrix4(p.mesh.matrixWorld).y > r.pattern.waistY - 0.003 * S.unit) c.pin[i] = 1; }
+      writeMesh(p, true); wearFittedOver(p);
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty(); if (S.pieces.some(q => q.fit)) noteFitShape();
       const rep = r.report;
-      toast("New " + p.name + ": " + (r.type.shoulders === "two" ? "two shoulders" : "one shoulder") + (p.garment.painted ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
+      toast("New " + p.name + ": " + ({ two: "two shoulders", one: "one shoulder", skirt: "a skirt" }[r.type.shoulders]) + (p.garment.painted ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
       return p.garment;
     } catch (e) { toast(e.message === "stopped" ? "Stopped. The cut is as it was." : "The new garment could not be made: " + e.message, 5000); return null; }
     finally { S.garmentBusy = false; S.garmentStop = null; $("making").hidden = true; $("newGarment").disabled = false; }
@@ -1791,7 +1803,7 @@
   // which built-in pattern the figure's own garment asks for, by its label: dress (dress, gown, frock), toga (one shoulder), else tunic
   function clothePatternOf() {
     for (const q of S.pieces) { if (q.role === "body" || q.role === "hidden" || q.garment) continue; const g = FitCore.garmentByName(q.name); if (!g || g.missing) continue;
-      if (g.shoulders === "one") return "toga"; if (/robe/.test(g.label) && !S.noRobeLabel) return "robe"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
+      if (g.family !== "tunic") continue; if (g.shoulders === "one") return "toga"; if (/robe/.test(g.label) && !S.noRobeLabel) return "robe"; if (/dress|gown|frock/.test(g.label)) return "dress"; return "tunic"; }
     return "tunic";
   }
   const CLOTHE_REFS = {
@@ -1853,7 +1865,7 @@
   async function loadPattern(key) { if (!(window.MeshTailorPatterns || {})[key]) await testScript("patterns/" + key + ".js"); return window.MeshTailorPatterns[key]; }
   async function clotheFromPattern(key) {
     try { await loadPattern(key); } catch (e) { toast("The " + key.replace("_", " ") + " pattern could not be read: " + e.message, 4000); return null; }
-    let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && FitCore.garmentByName(q.name) && !FitCore.garmentByName(q.name).missing);
+    let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && (FitCore.garmentByName(q.name) || {}).family === "tunic");
     if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); m.name = "Robe";
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], "Robe.glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
     if (S.clothePaint) p.opts.band = S.clothePaint;
@@ -1979,20 +1991,20 @@
       $("kindOk").onclick = () => done(sels.map(s => s.value)); $("kindCancel").onclick = () => done(null); $("kindOk").focus();
     });
   }
-  // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | null
+  // the type card: what was read, how sure, why; the user picks once and it is kept with the cut. Resolves "two" | "one" | "skirt" | null
   function typeCard(p, rd) {
     return new Promise(res => {
-      const box = $("typeCard"), t = rd.type, two = t.shoulders === "two";
-      $("typeCardTitle").textContent = "New " + p.name + ": " + (two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
+      const box = $("typeCard"), t = rd.type, two = t.shoulders === "two", skirt = t.shoulders === "skirt";
+      $("typeCardTitle").textContent = "New " + p.name + ": " + (skirt ? "a skirt" : two ? "two shoulders" : "one shoulder") + (t.sure === false ? ", not sure" : "") + "?";
       const why = (rd.notes || []).filter(n => /under another piece/.test(n));
-      $("typeCardWhy").textContent = (rd.family ? "It reads as a tunic or dress (" + rd.family.why.join("; ") + "). " : "") + (why.length ? why.join(". ") + "." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
+      $("typeCardWhy").textContent = (rd.family ? "It reads as a " + (skirt ? "skirt" : "tunic or dress") + " (" + rd.family.why.join("; ") + "). " : "") + (why.length ? why.join(". ") + "." : skirt ? "A new skirt is cut to its widths and length and tied at its waist." : "Read from the cut: " + (two ? "both shoulders are covered." : "one shoulder is bare (a toga or a one-shoulder dress).")) + " Your answer is kept with the cut and not asked again.";
       const ks = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && !q.aside && !q.garment).map(q => q.name + ": " + FitCore.KIND_TEXT[pieceKind(q)].toLowerCase() + (q.opts.kind || FitCore.kindByName(q.name) ? "" : " (guessed)"));
       $("typeCardKinds").textContent = ks.length ? "The other pieces will be fitted as: " + ks.join("; ") + ". Change any in its piece card." : "";
-      $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two);
+      $("typeTwo").classList.toggle("primary", two); $("typeOne").classList.toggle("primary", !two); $("typeTwo").hidden = $("typeOne").hidden = skirt; $("typeSkirt").hidden = !skirt; $("typeSkirt").classList.toggle("primary", skirt);
       box.hidden = false; S.typeCardOpen = { piece: p.name, read: t.shoulders, sure: t.sure !== false };
-      const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeCancel").onclick = null; res(v); };
-      $("typeTwo").onclick = () => done("two"); $("typeOne").onclick = () => done("one"); $("typeCancel").onclick = () => done(null);
-      (two ? $("typeTwo") : $("typeOne")).focus();
+      const done = v => { box.hidden = true; S.typeCardOpen = null; $("typeTwo").onclick = $("typeOne").onclick = $("typeSkirt").onclick = $("typeCancel").onclick = null; res(v); };
+      $("typeTwo").onclick = () => done("two"); $("typeOne").onclick = () => done("one"); $("typeSkirt").onclick = () => done("skirt"); $("typeCancel").onclick = () => done(null);
+      (skirt ? $("typeSkirt") : two ? $("typeTwo") : $("typeOne")).focus();
     });
   }
   $("gFit").addEventListener("input", e => { if (S.sel) { S.sel.opts.gFit = +e.target.value; $("gFitVal").textContent = S.sel.opts.gFit + "%"; markDirty(); } });
@@ -3785,7 +3797,7 @@
   function trimmedOf(p) { if (S.noTrimSave) return null; const T = p.mesh.geometry.index ? p.mesh.geometry.index.array : null; if (!T) return null; const out = [];
     for (let f = 0; f < T.length / 3; f++) if (T[f * 3] === T[f * 3 + 1] && T[f * 3 + 1] === T[f * 3 + 2]) out.push(f); return out.length ? b64(new Uint8Array(Int32Array.from(out).buffer)) : null; }
   function stateJson() {
-    return { version: 1, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
+    return { version: 1, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, steps: S.doneSteps, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
       files: S.files.map(f => f.name),
       pieces: S.pieces.map(p => ({ name: p.name, file: p.file, role: p.role, opts: p.opts, everLive: p.everLive, layer: p.layer, aside: !!p.aside,
         pos: p.mesh.position.toArray(), quat: p.mesh.quaternion.toArray(), scale: p.mesh.scale.toArray(),
@@ -3803,6 +3815,7 @@
   }
   function applyState(st) {
     if (pinNotes) pinNotes.set(st.pins || null);
+    addSteps(st.steps || []);
     S.jointsByClick = st.joints || null;
     S.grav = st.grav || "down"; setGravity(S.grav); S.gStrength = st.gStrength || 1; $("gStrength").value = Math.round(S.gStrength * 100); $("gStrengthVal").textContent = Math.round(S.gStrength * 100) + "%";
     setHand(st.handCm || 4);
@@ -3886,7 +3899,7 @@
   function clearScene() {
     if (S.hold) putDown();
     for (const p of S.pieces) { root.remove(p.mesh); p.mesh.geometry.dispose(); }
-    S.pieces = []; S.files = []; filesSaved = 0; S.sel = null; S.live = null; S.undo = []; S.redo = []; S.col = null; S.bodyCol = null; S.hugField = null; S.field = null;
+    S.doneSteps = []; Suite.setDone([]); S.pieces = []; S.files = []; filesSaved = 0; S.sel = null; S.live = null; S.undo = []; S.redo = []; S.col = null; S.bodyCol = null; S.hugField = null; S.field = null;
     afterPiecesChanged(false); updateUndoUI(); updateNet();
   }
   $("saveProject").addEventListener("click", () => { closeMenu(); saveProject(); });
