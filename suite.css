@@ -11,7 +11,7 @@ a.suite-step:hover { background: var(--card); color: var(--fg); }
 .suite-step[aria-current] .suite-n { background: transparent; border-color: currentColor; }
 .suite-soon { font-size: 11px; opacity: .85; }
 .suite-soon::before { content: "· "; }
-.suite-step.soon { cursor: default; }
+.suite-step.suite-later { cursor: default; }
 .suite-tool, .suite-fold { display: none; }
 @media (max-width: 760px) {
   .suite-fold { display: inline-flex; background: var(--accent); color: var(--accent-fg); border-color: var(--accent); border-radius: 999px; font-size: 13px; font-weight: 600; padding: 5px 14px; }

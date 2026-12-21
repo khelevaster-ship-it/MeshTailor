@@ -30,7 +30,7 @@
     TOOLS.forEach((t, i) => {
       const li = el("li"), link = t !== here && t.live, a = el(link ? "a" : "span", "suite-step"); a.dataset.step = t.step;
       if (link) { a.href = t.url; a.target = "_blank"; a.rel = "noopener"; }
-      if (t === here) a.setAttribute("aria-current", "step"); else if (!t.live) a.classList.add("soon");
+      if (t === here) a.setAttribute("aria-current", "step"); else if (!t.live) a.classList.add("suite-later");
       a.append(el("b", "suite-n", String(i + 1)), el("span", "suite-verb", t.verb), el("span", "suite-tool", t.name));
       if (t !== here && !t.live) a.append(el("span", "suite-soon", "soon"));
       li.append(a); ol.append(li);
