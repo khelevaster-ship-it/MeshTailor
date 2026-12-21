@@ -88,7 +88,7 @@
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <div id="loading" hidden>Loading…</div>
     <div id="typeCard" role="dialog" aria-labelledby="typeCardTitle" hidden><div class="typecard"><div id="typeCardTitle"></div><div id="typeCardWhy"></div><div id="typeCardKinds" class="sub"></div>
-      <div class="typebtns"><button id="typeTwo">Two shoulders</button><button id="typeOne">One shoulder</button><button id="typeCancel" class="ghost">Cancel</button></div></div></div>
+      <div class="typebtns"><button id="typeTwo">Two shoulders</button><button id="typeOne">One shoulder</button><button id="typeSkirt" hidden>A skirt</button><button id="typeCancel" class="ghost">Cancel</button></div></div></div>
     <div id="clotheCard" role="dialog" aria-labelledby="clotheCardTitle" hidden><div class="typecard"><div id="clotheCardTitle">Clothe the body in…</div>
       <div class="sub">A new garment cut to this body from a built-in pattern, hung with real cloth. Belts, boots and gear already on are fitted onto it. More patterns are coming.</div>
       <div class="typebtns"><button id="clotheTunic" class="primary">A tunic</button><button id="clotheDress">A dress</button><button id="clotheRobe">A long robe</button><button id="clotheToga">A toga (one shoulder)</button><button id="clotheCancel" class="ghost">Cancel</button></div></div></div>
@@ -214,7 +214,7 @@
       </div>
       <div id="garmentBox" hidden>
         <div class="row"><label for="gType" class="grow">Garment type</label>
-          <select id="gType" aria-label="The garment's type, kept with the cut"><option value="">Read from the cut</option><option value="two">Two shoulders</option><option value="one">One shoulder</option></select></div>
+          <select id="gType" aria-label="The garment's type, kept with the cut"><option value="">Read from the cut</option><option value="two">Two shoulders</option><option value="one">One shoulder</option><option value="skirt">Skirt or kilt</option></select></div>
         <div class="row"><label for="gFit" class="grow">Loose as cut ↔ fitted</label><span id="gFitVal" class="val">0%</span></div>
         <input id="gFit" type="range" min="0" max="100" step="5" value="0" aria-label="How close the new garment is drawn to the body">
         <div class="row"><label for="gPaint" class="grow">Paint from</label>

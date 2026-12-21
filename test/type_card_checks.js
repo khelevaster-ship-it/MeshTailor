@@ -21,7 +21,7 @@ const BREAKS = {
   // unlabelled accessories are not asked about
   kindcard: ["app.js", "if (unl.length && !S.noKindCard) {", "if (false) {"],
   // the garment's family is not read (cloth plan stage 5): the card cannot say it reads as a tunic or dress
-  familyread: ["garment_core.js", "family: inp.cut && !inp.pattern ? readFamily(B.F, u, B.P, inp.cut) : null", "family: null"],
+  familyread: ["garment_core.js", "family: fam || (inp.cut && !inp.pattern ? readFamily(B.F, u, B.P, inp.cut) : null)", "family: null"],
 };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 const dec = (s, T) => { const b = Buffer.from(s, "base64"); return new T(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };

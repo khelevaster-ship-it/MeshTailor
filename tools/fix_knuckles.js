@@ -24,9 +24,13 @@ function fixFile(buf) {
     return acc.normalized ? x / (acc.componentType === 5121 ? 255 : 65535) : x; };
   const set = (a, i, c, x) => { const { acc, off, stride } = view(a), s = SIZE[acc.componentType], n = N[acc.type], o = off + i * (stride || s * n) + c * s;
     if (acc.componentType === 5126) bin.writeFloatLE(x, o); else { const v = acc.normalized ? Math.round(x * (acc.componentType === 5121 ? 255 : 65535)) : Math.round(x); if (s === 1) bin.writeUInt8(v, o); else if (s === 2) bin.writeUInt16LE(v, o); else bin.writeUInt32LE(v, o); } };
-  const report = [];
+  const report = [], fixed = [];
+  // the skin under the clothes ("<body>_under_clothes") is a part of the body on the body's own bones, not a second body: taken as
+  // one, the shared thumb and finger joints were moved twice (MeshPoses thread, 21 Dec 2026). It takes the body's new weights below
+  const nameOf = n => (n.name || "") + " " + ((J.meshes[n.mesh] || {}).name || ""), isUnder = n => /_under_clothes/i.test(nameOf(n));
+  const hasBody = J.nodes.some(n => n.mesh !== undefined && n.skin !== undefined && /body/i.test(nameOf(n)) && !isUnder(n));
   J.nodes.forEach((node, ni) => {
-    if (node.mesh === undefined || node.skin === undefined) return;
+    if (node.mesh === undefined || node.skin === undefined || (hasBody && isUnder(node))) return;
     const sk = J.skins[node.skin], prim = J.meshes[node.mesh].primitives[0], at = prim.attributes; if (!sk.joints.some(j => /^index_01_[lr]$/.test(J.nodes[j].name))) return;
     if (!/body/i.test(node.name || "") && !/body/i.test(J.meshes[node.mesh].name || "")) return;
     const nj = sk.joints.length, IBM = Array.from({ length: nj }, (_, j) => new M4().fromArray(Array.from({ length: 16 }, (_, c) => get(sk.inverseBindMatrices, j, c))));
@@ -69,7 +73,20 @@ function fixFile(buf) {
       const data = Buffer.from(new Float32Array(ibm).buffer); J.bufferViews.push({ buffer: 0, byteOffset: bin.length, byteLength: data.length }); bin = Buffer.concat([bin, data]);
       J.accessors.push({ bufferView: J.bufferViews.length - 1, componentType: 5126, count: ibm.length / 16, type: "MAT4" }); sk.inverseBindMatrices = J.accessors.length - 1; J.buffers[0].byteLength = bin.length;
     }
+    fixed.push({ sk, skin: node.skin, at, n, nj });
     report.push((node.name || "body") + ": " + f.moved.map(m => m.bone + " " + m.mm + " mm").concat(f.added.map(a => a + " added")).join(", "));
+  });
+  if (fixed.length && hasBody) J.nodes.forEach(node => { if (node.mesh === undefined || node.skin === undefined || !isUnder(node)) return;
+    const b = fixed[0], s2 = J.skins[node.skin], at = J.meshes[node.mesh].primitives[0].attributes, n = J.accessors[at.POSITION].count;
+    // its skin gets the palm's bones too, when it is not the body's own (same bind, so the same inverse bind matrices)
+    if (node.skin !== b.skin && b.sk.joints.length > b.nj) { const add = b.sk.joints.slice(b.nj).filter(j => !s2.joints.includes(j)), ibm = [], m0 = s2.joints.length;
+      for (let j = 0; j < m0; j++) for (let c = 0; c < 16; c++) ibm.push(get(s2.inverseBindMatrices, j, c)); for (const j of add) for (let c = 0; c < 16; c++) ibm.push(get(b.sk.inverseBindMatrices, b.sk.joints.indexOf(j), c));
+      s2.joints.push(...add); while (bin.length % 4) bin = Buffer.concat([bin, Buffer.alloc(1)]); const data = Buffer.from(new Float32Array(ibm).buffer); J.bufferViews.push({ buffer: 0, byteOffset: bin.length, byteLength: data.length }); bin = Buffer.concat([bin, data]);
+      J.accessors.push({ bufferView: J.bufferViews.length - 1, componentType: 5126, count: ibm.length / 16, type: "MAT4" }); s2.inverseBindMatrices = J.accessors.length - 1; J.buffers[0].byteLength = bin.length; }
+    // its points are the body's own, by place (it usually shares the body's weights outright, and then nothing is left to do)
+    const key = (a, i) => [0, 1, 2].map(c => get(a, i, c).toFixed(6)).join(), where = new Map(); for (let i = 0; i < b.n; i++) where.set(key(b.at.POSITION, i), i);
+    for (const [ja, wa] of [["JOINTS_0", "WEIGHTS_0"], ["JOINTS_1", "WEIGHTS_1"]]) { if (at[ja] === undefined || b.at[ja] === undefined || at[wa] === b.at[wa]) continue;
+      for (let i = 0; i < n; i++) { const q = where.get(key(at.POSITION, i)); if (q === undefined) continue; for (let c = 0; c < 4; c++) { set(at[ja], i, c, s2.joints.indexOf(b.sk.joints[get(b.at[ja], q, c)])); set(at[wa], i, c, get(b.at[wa], q, c)); } } }
   });
   J.asset.generator = (J.asset.generator || "") + " (knuckles moved by MeshTailor tools/fix_knuckles.js)";
   let js = Buffer.from(JSON.stringify(J)); js = Buffer.concat([js, Buffer.alloc((4 - js.length % 4) % 4, 0x20)]);
