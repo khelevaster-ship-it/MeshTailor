@@ -12,7 +12,7 @@
   const TOOLS = [
     { id: "meshshears", step: "cut", verb: "Cut", name: "MeshShears", url: SITE + "Meshshears/", live: true, what: "Cut a fused model into separate pieces" },
     { id: "meshtailor", step: "dress", verb: "Dress", name: "MeshTailor", url: SITE + "MeshTailor/", live: true, what: "Dress a body with the pieces, on a game skeleton" },
-    { id: "meshbarber", step: "hair", verb: "Hair", name: "MeshBarber", url: SITE + "MeshBarber/", live: false, optional: true, what: "Give the figure hair" },
+    { id: "meshbarber", step: "hair", verb: "Hair", name: "MeshBarber", url: SITE + "MeshBarber/", live: true, optional: true, what: "Give the figure hair" },
     { id: "meshgrip", step: "grip", verb: "Grip", name: "MeshGrip", url: SITE + "MeshGrip/", live: true, optional: true, what: "Put a prop in a hand and close the fingers on it" },
     { id: "meshposes", step: "pose", verb: "Pose", name: "MeshPoses", url: SITE + "MeshPoses/", live: false, what: "Put the whole body into a pose" },
   ];
