@@ -1250,20 +1250,20 @@
     // (the last round's set-out is final: points are left where it put them)
     // where the cloth still folds through itself (a fold pressed flat by a fuller body), the points round each crossing take
     // their neighbours' mean move, 2 rings out (one more every second try), and are set out again; up to 12 times (break refituntangle)
-    // (only new crossings: a finished garment may cross itself already where its parts meet (Tobb's tunic: 28, at the
-    // shoulder seams and the hem); a crossing within 5 cm of one as made, as its points have moved, is that same one carried)
-    const L0 = []; selfCrossings(x0, T, L0); const mv0 = i => [mv[i * 3], mv[i * 3 + 1], mv[i * 3 + 2]];
+    // (every crossing more than 0.5 mm through is a fold to undo, wherever it is: layers made touching graze each other by
+    // hundredths of a millimetre. Folds near one the garment was made with were once let pass as that one carried, which hid
+    // folds up to 4 mm through; 21 Dec 2026)
+    const L0 = []; selfCrossings(x0, T, L0);
     // (deep: how far the crossing edge's nearer end has gone through the other cloth; a graze of layers lying touching, under
     // 1 mm through, is not seen and is reported apart)
     const through = h => { const A = h[5] * 3, B = h[6] * 3, C = h[7] * 3, e1 = [x[B] - x[A], x[B + 1] - x[A + 1], x[B + 2] - x[A + 2]], e2 = [x[C] - x[A], x[C + 1] - x[A + 1], x[C + 2] - x[A + 2]];
       const nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(nn[0], nn[1], nn[2]) || 1;
       const dd = v => Math.abs(((x[v * 3] - x[A]) * nn[0] + (x[v * 3 + 1] - x[A + 1]) * nn[1] + (x[v * 3 + 2] - x[A + 2]) * nn[2]) / l); return Math.min(dd(h[3]), dd(h[4])); };
-    const newCross = (L, deep) => { const all = []; selfCrossings(x, T, all);
-      for (const h of all) { const m = mv0(h[3]); if (!L0.some(o => Math.hypot(o[0] + m[0] - h[0], o[1] + m[1] - h[1], o[2] + m[2] - h[2]) < 0.05 * u) && (!deep || through(h) > deep)) L.push(h); } return L.length; };
+    const folds = (L, deep) => { const all = []; selfCrossings(x, T, all); for (const h of all) if (!deep || through(h) > deep) L.push(h); return L.length; };
     let spG = null; const spR = 0.015 * u, spatial = () => { if (!spG) { spG = new Map(); for (let i = 0; i < n; i++) { const kk = key(Math.floor(x0[i * 3] / spR), Math.floor(x0[i * 3 + 1] / spR), Math.floor(x0[i * 3 + 2] / spR)); let l = spG.get(kk); if (!l) spG.set(kk, l = []); l.push(i); } }
       return i => { const out = [], ci = Math.floor(x0[i * 3] / spR), cj = Math.floor(x0[i * 3 + 1] / spR), ck = Math.floor(x0[i * 3 + 2] / spR);
         for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) for (const j of spG.get(key(ci + a, cj + b, ck + c)) || []) if ((x0[j * 3] - x0[i * 3]) ** 2 + (x0[j * 3 + 1] - x0[i * 3 + 1]) ** 2 + (x0[j * 3 + 2] - x0[i * 3 + 2]) ** 2 < spR * spR) out.push(j); return out; }; };
-    for (let k = 0; k < 12 && BRK !== "refituntangle"; k++) { const L = []; if (!newCross(L)) break;
+    for (let k = 0; k < 12 && BRK !== "refituntangle"; k++) { const L = []; if (!folds(L, 0.0005 * u)) break;
       let ring = new Set(); for (const h of L) for (const v of h.slice(3)) ring.add(v); for (let r = 0; r < 2 + (k >> 1); r++) { const nx = new Set(ring); for (const v of ring) for (const j of nbr[v]) nx.add(j); ring = nx; }
       // (by the cloth's neighbours, then, every second try, by every point of the cloth near it as made, so layers lying
       // close (a skirt's front and back between the legs) take one move and keep the order they were made in)
@@ -1280,7 +1280,7 @@
       if (FB.sample(x[j], x[j + 1], x[j + 2], s) && s[0] < want) { const p = want - s[0]; x[j] += s[1] * p; x[j + 1] += s[2] * p; x[j + 2] += s[3] * p; } }
     // (gap kept: points more than 1 mm nearer the new skin than they lay on the old, or than gap)
     let near = 0; for (let i = 0; i < n; i++) { const j = i * 3, want = Math.min(gap, Math.max(0.0005 * u, d0[i])); if (FB.sample(x[j], x[j + 1], x[j + 2], s) && s[0] < want - 0.001 * u) near++; }
-    return { x, report: { inside: FB.insideCount(x, 0.001 * u), cross: newCross([], 0.001 * u), graze: newCross([]), crossMade: L0.length, near, pushed, stretch: { p01: q(0.01), p50: q(0.5), p99: q(0.99) } } };
+    return { x, report: { inside: FB.insideCount(x, 0.001 * u), cross: folds([], 0.001 * u), graze: folds([]), crossMade: L0.length, near, pushed, stretch: { p01: q(0.01), p50: q(0.5), p99: q(0.99) } } };
   }
 
   // ---------- the band's paint (cloth plan stage 6, painting; Joel 19 Dec 2026: "the villagers all get clothed in matching

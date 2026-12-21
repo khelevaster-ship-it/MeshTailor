@@ -142,7 +142,7 @@
       if (!S.noRig) rig = captureRig(src, g);
       const pos = g.attributes.position, v = new THREE.Vector3();
       for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); src.boneTransform(i, v); pos.setXYZ(i, v.x, v.y, v.z); }
-      g.deleteAttribute("skinIndex"); g.deleteAttribute("skinWeight");
+      g.deleteAttribute("skinIndex"); g.deleteAttribute("skinWeight"); if (!S.noOpen8) { g.deleteAttribute("joints_1"); g.deleteAttribute("weights_1"); }
       g.applyMatrix4(src.bindMatrix.clone().invert().premultiply(src.bindMatrixInverse.clone().invert()).invert());
       g.applyMatrix4(src.matrixWorld);
     } else g.applyMatrix4(src.matrixWorld);
@@ -166,12 +166,17 @@
       rec = { bones: bones.map(b => { let q = b.parent; while (q && !at.has(q)) q = q.parent; return { name: b.name || "bone", parent: q ? at.get(q) : -1, world: b.matrixWorld.toArray() }; }) };
       skelSeen.set(sk, rec);
     }
-    const n = g.attributes.position.count, I = g.attributes.skinIndex, Wt = g.attributes.skinWeight, idx = new Uint16Array(n * 4), w = new Float32Array(n * 4);
-    const wmax = Wt.normalized ? (Wt.array instanceof Uint8Array ? 255 : Wt.array instanceof Uint16Array ? 65535 : 1) : 1, used = new Uint8Array(rec.bones.length);
-    for (let i = 0; i < n; i++) { let s = 0; for (let k = 0; k < 4; k++) { idx[i * 4 + k] = comp4(I, i, k); w[i * 4 + k] = comp4(Wt, i, k) / wmax; s += w[i * 4 + k]; }
-      if (s > 0) for (let k = 0; k < 4; k++) { w[i * 4 + k] /= s; if (w[i * 4 + k] > 0.05) used[idx[i * 4 + k]] = 1; } else w[i * 4] = 1; }
+    // (all eight weights a point when the file has them: JOINTS_1 / WEIGHTS_1, which the loader keeps under small letters. Read
+    // as four, an opened body's cloth lost the twist and helper bones, and the saved body had its first four weights brought
+    // to 1 with the second four left on top; 21 Dec 2026, flag noOpen8, break open8)
+    const n = g.attributes.position.count, I2 = g.attributes.joints_1, Wt2 = g.attributes.weights_1, K = I2 && Wt2 && !S.noOpen8 ? 8 : 4, idx = new Uint16Array(n * K), w = new Float32Array(n * K);
+    const sets = [[g.attributes.skinIndex, g.attributes.skinWeight]].concat(K === 8 ? [[I2, Wt2]] : []), maxOf = W => W.normalized ? (W.array instanceof Uint8Array ? 255 : W.array instanceof Uint16Array ? 65535 : 1) : 1, used = new Uint8Array(rec.bones.length);
+    for (let i = 0; i < n; i++) { let s = 0; sets.forEach(([I, W], q) => { const m = maxOf(W); for (let k = 0; k < 4; k++) { const c = i * K + q * 4 + k; idx[c] = comp4(I, i, k); w[c] = comp4(W, i, k) / m; s += w[c]; } });
+      // (the loader has already brought the first four to 1 by themselves: they are put back to what the second four leave)
+      if (K === 8) { const s2 = w[i * 8 + 4] + w[i * 8 + 5] + w[i * 8 + 6] + w[i * 8 + 7], s1 = s - s2; if (s2 > 0 && s2 < 1 && Math.abs(s1 - 1) < 1e-3) { for (let k = 0; k < 4; k++) w[i * 8 + k] *= (1 - s2) / s1; s = 1; } }
+      if (s > 0) for (let c = i * K; c < i * K + K; c++) { w[c] /= s; if (w[c] > 0.05) used[idx[c]] = 1; } else w[i * K] = 1; }
     rec.used = rec.used || used; if (rec.used !== used) for (let i = 0; i < used.length; i++) rec.used[i] |= used[i];
-    return { skel: rec, idx, w, k: 4 };
+    return { skel: rec, idx, w, k: K };
   }
 
   const SOLID_WORDS = /knife|dagger|sword|blade|axe|hatchet|spear|arrow|bow\b|boot|shoe|sandal|clog|buckle|bead|bracelet|bangle|ring\b|necklace|amulet|pendant|helmet|helm\b|shield|horn|bone|stone|tooth|claw|club|staff|hammer|pick\b|sheath|scabbard|button|brooch|pin\b|crown|mask|glasses|earring/i;
@@ -3448,8 +3453,8 @@
             for (const nm of Object.keys(geo.attributes)) { if (nm === "position" || nm === "normal") continue; const at = geo.attributes[nm]; ng.setAttribute(nm, new THREE.BufferAttribute(BodyCore.handDetailAttr(at.array, at.itemSize, d.pairs, d.n0), at.itemSize, at.normalized)); }
             ng.setIndex(new THREE.BufferAttribute(d.T, 1)); for (const gr of geo.groups) ng.addGroup(gr.start === 0 && geo.groups.length === 1 ? 0 : gr.start, geo.groups.length === 1 ? d.T.length : gr.count, gr.materialIndex); ng.computeVertexNormals();
             geo = ng; G = d.P; n = d.P.length / 3; wt = { idx: d.idx, w: d.w, k: K0 }; triFrom = d.from; how = "own, thumb base finer (+" + d.added + " points)"; } } }
-      else if (p.rig && p.rig.skel !== sk && (p.rig.k || 4) === 4 && p.rig.idx.length / 4 === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
-        const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(n * 4); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w }; how = "own"; }
+      else if (p.rig && p.rig.skel !== sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
+        const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(p.rig.idx.length); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
       else if (p.rig && p.rig.skel === sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
       else {
         // (a fitted piece follows the bones its own fit kind says: a belt, boots, a strap or a pelt take the body's weights

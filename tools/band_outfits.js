@@ -21,7 +21,8 @@ const fs = require("fs"), path = require("path"), IO = require("./glb_io.js");
 global.self = global.self || global; global.window = global.window || global;
 const D = require("../drape_core.js"), G = require("../garment_core.js"), BRK = process.env.DRAPE_BREAK || "";
 // breaks (test/band_outfit_checks.js): outfitnoskinback (the targets not skinned back by the joint moves: the joints' move
-// counted twice), outfitnorefit (the garment left where it was made: no morph of its own)
+// counted twice), outfitnorefit (the garment left where it was made: no morph of its own),
+// outfitnames (the morphs named after the cast body)
 
 // the folders (40b folder_pools): base cast body, morphs (name, generated file, source cast body, scale of the change)
 const MEN = Array.from({ length: 10 }, (_, i) => "gen_" + String(i + 1).padStart(2, "0")), WOMEN = Array.from({ length: 10 }, (_, i) => "gen_" + String(i + 11).padStart(2, "0"));
@@ -91,7 +92,7 @@ function build(bodiesDir, dressedFile, folder, outFile, opt) {
   const done = new Map();
   for (const m of ms) { const mesh = g.J.meshes[m.mesh], key = m.P.length + ":" + (bodyMs.includes(m) ? "body" : m.node);
     let acc = done.get(key); if (!acc) { acc = targets.get(m.node).map(t => ({ POSITION: IO.addFloat(g, t.dp, "VEC3", true), NORMAL: IO.addFloat(g, t.dn, "VEC3", false) })); done.set(key, acc); }
-    for (const pr of mesh.primitives) pr.targets = acc; mesh.weights = names.map(() => 0); mesh.extras = Object.assign({}, mesh.extras, { targetNames: names }); }
+    for (const pr of mesh.primitives) pr.targets = acc; mesh.weights = names.map(() => 0); mesh.extras = Object.assign({}, mesh.extras, { targetNames: BRK === "outfitnames" ? names.map(n => baseName + "_" + n) : names }); }
   g.J.asset = Object.assign({}, g.J.asset, { extras: Object.assign({}, (g.J.asset || {}).extras, { bandOutfit: { folder, base: baseName, morphs: names } }) });
   IO.write(g, outFile);
   const sw = dressedFile.replace(/\.glb$/, ".swing.json"); if (fs.existsSync(sw)) fs.copyFileSync(sw, outFile.replace(/\.glb$/, ".swing.json"));
