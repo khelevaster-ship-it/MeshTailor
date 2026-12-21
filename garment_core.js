@@ -1267,6 +1267,158 @@
       if (BRK !== "paintscraps") for (let t = 0; t < nT; t++) if (tv[t] >= 0 && cnt.get(root(tv[t])) < 0.02 * total) keep[t] = 0; }
     return keep;
   }
+  // ---------- the same cloth refitted per body (home band, 20 Dec 2026): one garment made once on a base body, carried onto
+  // every other body of the same make (the body generator's share one mesh), so the game holds one mesh per garment and a
+  // morph target per villager's body (villager40c's format: base + gen_NN targets, mixed as the bodies mix) ----------
+  // Each cloth point moves as the skin near it moves: the weighted mean of the skin's moves round it, over a reach that grows
+  // with how far the point hangs off the skin (3 cm on the skin, up to 12 cm out on a skirt), so close cloth follows its own
+  // patch and loose cloth moves as a whole instead of tearing between the legs. The moves are then smoothed over the cloth
+  // (each point's move toward its neighbours', 4 rounds) and any point that came nearer the new skin than it lay on the old
+  // (or than `gap`, whichever is less) is set back out to that distance. Points, triangles and picture places are kept, so
+  // every body's fit is the same cloth: only the points move (breaks: refitpush (no setting back out: cloth left nearer a
+  // fuller body than it lay), refitsmooth (no smoothing: the cloth stretches and bunches where the reach changes),
+  // refituntangle (folds pressed through each other left so), refitnomove (the skin's moves not carried: only set out))
+  function refitOnBody(inp) {
+    const D = inp.D, u = inp.u || 1, x0 = inp.x, T = inp.T, A = inp.from, B = inp.to, n = x0.length / 3, nb = A.P.length / 3;
+    if (B.P.length !== A.P.length) throw new Error("refit: the two bodies must share one mesh (" + nb + " and " + B.P.length / 3 + " points)");
+    const FA = inp.fieldFrom || new D.BodyField(A.P, A.T, 0.01 * u, 0.15 * u), FB = inp.fieldTo || new D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
+    const gap = (inp.gap === undefined ? 0.004 : inp.gap) * u, r0 = 0.03 * u, rMax = 0.12 * u, cs = 0.03 * u;
+    // the base body's points in a grid
+    const key = (i, j, k) => (i * 73856093) ^ (j * 19349663) ^ (k * 83492791), grid = new Map();
+    for (let v = 0; v < nb; v++) { const k = key(Math.floor(A.P[v * 3] / cs), Math.floor(A.P[v * 3 + 1] / cs), Math.floor(A.P[v * 3 + 2] / cs)); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(v); }
+    const s = [0, 0, 0, 0], d0 = new Float64Array(n), mv = new Float64Array(n * 3);
+    for (let i = 0; i < n; i++) { const px = x0[i * 3], py = x0[i * 3 + 1], pz = x0[i * 3 + 2];
+      d0[i] = FA.sample(px, py, pz, s) ? s[0] : 0.15 * u;
+      const sg = Math.min(rMax, Math.max(r0, 0.6 * Math.max(0, d0[i]))), reach = 2.5 * sg, R = Math.ceil(reach / cs), ci = Math.floor(px / cs), cj = Math.floor(py / cs), ck = Math.floor(pz / cs);
+      let w = 0, mx = 0, my = 0, mz = 0;
+      for (let a = -R; a <= R; a++) for (let b = -R; b <= R; b++) for (let c = -R; c <= R; c++) { const l = grid.get(key(ci + a, cj + b, ck + c)); if (!l) continue;
+        for (const v of l) { const d2 = (A.P[v * 3] - px) ** 2 + (A.P[v * 3 + 1] - py) ** 2 + (A.P[v * 3 + 2] - pz) ** 2; if (d2 > reach * reach) continue; const q = Math.exp(-d2 / (sg * sg));
+          w += q; mx += q * (B.P[v * 3] - A.P[v * 3]); my += q * (B.P[v * 3 + 1] - A.P[v * 3 + 1]); mz += q * (B.P[v * 3 + 2] - A.P[v * 3 + 2]); } }
+      if (w > 0 && BRK !== "refitnomove") { mv[i * 3] = mx / w; mv[i * 3 + 1] = my / w; mv[i * 3 + 2] = mz / w; } }
+    // the moves smoothed over the cloth (neighbours by the triangles), then set back out: never nearer the new skin than the
+    // cloth lay on the old (or gap, if less); three rounds of both, so a point set out drags its neighbours along instead of
+    // folding over them
+    const nbr = Array.from({ length: n }, () => new Set()); for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = T[t + e], b = T[t + (e + 1) % 3]; nbr[a].add(b); nbr[b].add(a); }
+    const tmp = new Float64Array(n * 3), smooth = k => { if (BRK === "refitsmooth") return; for (let it = 0; it < k; it++) { for (let i = 0; i < n; i++) { let c0 = 0, sx = 0, sy = 0, sz = 0; for (const j of nbr[i]) { sx += mv[j * 3]; sy += mv[j * 3 + 1]; sz += mv[j * 3 + 2]; c0++; }
+      if (!c0) { tmp[i * 3] = mv[i * 3]; tmp[i * 3 + 1] = mv[i * 3 + 1]; tmp[i * 3 + 2] = mv[i * 3 + 2]; continue; } tmp[i * 3] = 0.5 * mv[i * 3] + 0.5 * sx / c0; tmp[i * 3 + 1] = 0.5 * mv[i * 3 + 1] + 0.5 * sy / c0; tmp[i * 3 + 2] = 0.5 * mv[i * 3 + 2] + 0.5 * sz / c0; } mv.set(tmp); } };
+    const x = new Float32Array(n * 3); let pushed = 0;
+    for (let round = 0; round < 3; round++) { smooth(round ? 2 : 4); for (let i = 0; i < n * 3; i++) x[i] = x0[i] + mv[i];
+      if (BRK === "refitpush") break;
+      for (let i = 0; i < n; i++) { const j = i * 3, want = Math.min(gap, Math.max(0.0005 * u, d0[i]));
+        if (!FB.sample(x[j], x[j + 1], x[j + 2], s) || s[0] >= want) continue; const p = want - s[0]; x[j] += s[1] * p; x[j + 1] += s[2] * p; x[j + 2] += s[3] * p; if (round === 0) pushed++; }
+      for (let i = 0; i < n * 3; i++) mv[i] = x[i] - x0[i]; }
+    // (the last round's set-out is final: points are left where it put them)
+    // where the cloth still folds through itself (a fold pressed flat by a fuller body), the points round each crossing take
+    // their neighbours' mean move, 2 rings out (one more every second try), and are set out again; up to 12 times (break refituntangle)
+    // (every crossing more than 0.5 mm through is a fold to undo, wherever it is: layers made touching graze each other by
+    // hundredths of a millimetre. Folds near one the garment was made with were once let pass as that one carried, which hid
+    // folds up to 4 mm through; 21 Dec 2026)
+    const L0 = []; selfCrossings(x0, T, L0);
+    // (deep: how far the crossing edge's nearer end has gone through the other cloth; a graze of layers lying touching, under
+    // 1 mm through, is not seen and is reported apart)
+    const through = h => { const A = h[5] * 3, B = h[6] * 3, C = h[7] * 3, e1 = [x[B] - x[A], x[B + 1] - x[A + 1], x[B + 2] - x[A + 2]], e2 = [x[C] - x[A], x[C + 1] - x[A + 1], x[C + 2] - x[A + 2]];
+      const nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]], l = Math.hypot(nn[0], nn[1], nn[2]) || 1;
+      const dd = v => Math.abs(((x[v * 3] - x[A]) * nn[0] + (x[v * 3 + 1] - x[A + 1]) * nn[1] + (x[v * 3 + 2] - x[A + 2]) * nn[2]) / l); return Math.min(dd(h[3]), dd(h[4])); };
+    const folds = (L, deep) => { const all = []; selfCrossings(x, T, all); for (const h of all) if (!deep || through(h) > deep) L.push(h); return L.length; };
+    let spG = null; const spR = 0.015 * u, spatial = () => { if (!spG) { spG = new Map(); for (let i = 0; i < n; i++) { const kk = key(Math.floor(x0[i * 3] / spR), Math.floor(x0[i * 3 + 1] / spR), Math.floor(x0[i * 3 + 2] / spR)); let l = spG.get(kk); if (!l) spG.set(kk, l = []); l.push(i); } }
+      return i => { const out = [], ci = Math.floor(x0[i * 3] / spR), cj = Math.floor(x0[i * 3 + 1] / spR), ck = Math.floor(x0[i * 3 + 2] / spR);
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) for (const j of spG.get(key(ci + a, cj + b, ck + c)) || []) if ((x0[j * 3] - x0[i * 3]) ** 2 + (x0[j * 3 + 1] - x0[i * 3 + 1]) ** 2 + (x0[j * 3 + 2] - x0[i * 3 + 2]) ** 2 < spR * spR) out.push(j); return out; }; };
+    for (let k = 0; k < 12 && BRK !== "refituntangle"; k++) { const L = []; if (!folds(L, 0.0005 * u)) break;
+      let ring = new Set(); for (const h of L) for (const v of h.slice(3)) ring.add(v); for (let r = 0; r < 2 + (k >> 1); r++) { const nx = new Set(ring); for (const v of ring) for (const j of nbr[v]) nx.add(j); ring = nx; }
+      // (by the cloth's neighbours, then, every second try, by every point of the cloth near it as made, so layers lying
+      // close (a skirt's front and back between the legs) take one move and keep the order they were made in)
+      if ((k & 1) || k >= 6) { const sp = spatial(); for (let it = 0; it < 4; it++) for (const i of ring) { const m = [0, 0, 0]; let c0 = 0; for (const j of sp(i)) { for (let c = 0; c < 3; c++) m[c] += mv[j * 3 + c]; c0++; } if (c0) for (let c = 0; c < 3; c++) mv[i * 3 + c] = m[c] / c0; } }
+      else for (let it = 0; it < 6; it++) for (const i of ring) { let c0 = 0; const m = [0, 0, 0]; for (const j of nbr[i]) { for (let c = 0; c < 3; c++) m[c] += mv[j * 3 + c]; c0++; } if (c0) for (let c = 0; c < 3; c++) mv[i * 3 + c] = m[c] / c0; }
+      for (const i of ring) { const j = i * 3; for (let c = 0; c < 3; c++) x[j + c] = x0[j + c] + mv[j + c]; const want = Math.min(gap, Math.max(0.0005 * u, d0[i]));
+        if (FB.sample(x[j], x[j + 1], x[j + 2], s) && s[0] < want) { const p = want - s[0]; x[j] += s[1] * p; x[j + 1] += s[2] * p; x[j + 2] += s[3] * p; } for (let c = 0; c < 3; c++) mv[j + c] = x[j + c] - x0[j + c]; } }
+    // how it came out: inside the new body, folded through itself, each edge's length against the base fit's
+    const st = []; for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = T[t + e] * 3, b = T[t + (e + 1) % 3] * 3;
+      const l0 = Math.hypot(x0[a] - x0[b], x0[a + 1] - x0[b + 1], x0[a + 2] - x0[b + 2]), l1 = Math.hypot(x[a] - x[b], x[a + 1] - x[b + 1], x[a + 2] - x[b + 2]); if (l0 > 1e-9) st.push(l1 / l0 - 1); }
+    st.sort((a, b) => a - b); const q = f => st[Math.floor(f * (st.length - 1))];
+    // (a last set-out over every point, two passes along the field: the untangling can bring a point back in)
+    if (BRK !== "refitpush") for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) { const j = i * 3, want = Math.min(gap, Math.max(0.0005 * u, d0[i]));
+      if (FB.sample(x[j], x[j + 1], x[j + 2], s) && s[0] < want) { const p = want - s[0]; x[j] += s[1] * p; x[j + 1] += s[2] * p; x[j + 2] += s[3] * p; } }
+    // (gap kept: points more than 1 mm nearer the new skin than they lay on the old, or than gap)
+    let near = 0; for (let i = 0; i < n; i++) { const j = i * 3, want = Math.min(gap, Math.max(0.0005 * u, d0[i])); if (FB.sample(x[j], x[j + 1], x[j + 2], s) && s[0] < want - 0.001 * u) near++; }
+    return { x, report: { inside: FB.insideCount(x, 0.001 * u), cross: folds([], 0.001 * u), graze: folds([]), crossMade: L0.length, near, pushed, stretch: { p01: q(0.01), p50: q(0.5), p99: q(0.99) } } };
+  }
+
+  // ---------- the band's paint (cloth plan stage 6, painting; Joel 19 Dec 2026: "the villagers all get clothed in matching
+  // clothes too. Not 4 red with texture and the rest plain white") ----------
+  // Every garment of the band painted from one swatch cut out of Tobb's approved tunic paint (tools/make_band_swatch.py): its
+  // plain cloth, its hem band (two lines and the zigzag) and its handprint. The picture is laid out as packPanels lays the
+  // panels (front on the left half, back on the right, one scale), so each pixel is a place on the flat pattern in metres;
+  // the cloth is repeated across the pattern at its own size, the band runs along the hem at the hem's own height (and round
+  // the neck and the cuffs, narrower), the handprint goes on the chest. Front and back share the pattern's x, so the band
+  // runs on unbroken over the side seams. A dye moves the cloth (not the paint on it) to another colour of the palette and
+  // keeps its grain. sw: { metresPerPixel, cloth, band, emblem: { w, h, data RGBA }, bandHemGap, clothMean [r,g,b] };
+  // o: { dye: [r,g,b] or null (the cloth's own), emblem (the handprint; off unless asked: Joel 20 Dec 06:21 UTC "I don't think the
+  // handprint should go on any. Its smudged and not good. I think we figure that out later"), neck, cuffs (default on), scale (the body's size
+  // against Tobb's, for bands and print), sz } (breaks: bandscale: the band drawn at the picture's scale, not the cloth's
+  // metres; bandseam: the back panel's band starts again at its own edge; dyepaint: the dye moves the paint too)
+  const BAND_PALETTE = { red_ochre: null, umber: [86, 58, 40], natural: [150, 122, 88], charcoal: [62, 54, 48], yellow_ochre: [146, 108, 52] };
+  function bandPaint(g, pack, sw, o) {
+    o = o || {}; const W = o.sz || 2048, data = new Uint8ClampedArray(W * W * 4), uv = g.uv, n = uv.length / 2, sc = o.scale || 1, mpp = sw.metresPerPixel;
+    // the pack's layout, as packPanels makes it (the same corner and scale)
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < n; i++) { x0 = Math.min(x0, uv[i * 2]); x1 = Math.max(x1, uv[i * 2]); y0 = Math.min(y0, uv[i * 2 + 1]); y1 = Math.max(y1, uv[i * 2 + 1]); }
+    const S = Math.max((x1 - x0) * 2.08, (y1 - y0) * 1.04), unit = o.u || 1, mu = mpp * sc * unit;   // (the swatch's metres in the model's units)
+    // the edges in the flat pattern: the hem's height, the neck's curve, each cuff's line (with its side toward the sleeve)
+    let hemY = Infinity; const neck = [], cuffs = [[], []];
+    for (let i = 0; i < n; i++) { const k = g.kind[i], x = uv[i * 2], y = uv[i * 2 + 1]; if (g.side[i] === -1) continue;
+      if (k === "hem") hemY = Math.min(hemY, y); else if (k === "neck") neck.push([x, y]); else if (k === "cuff") cuffs[x < 0 ? 0 : 1].push([x, y]); }
+    neck.sort((a, b) => a[0] - b[0]);
+    const cuffLines = cuffs.filter(c => c.length >= 2).map(c => { let a = c[0], b = c[0], best = -1; for (const p of c) for (const q of c) { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d > best) { best = d; a = p; b = q; } } return [a, b]; });
+    const neckLow = neck.length ? Math.min(...neck.map(p => p[1])) : y1;
+    // samplers: bilinear, the cloth and the band repeating, the emblem clamped
+    const samp = (im, fx, fy, wrapX, wrapY, out) => { const w = im.w, h = im.h, d = im.data;
+      if (wrapX) fx = ((fx % w) + w) % w; else fx = Math.max(0, Math.min(w - 1.001, fx)); if (wrapY) fy = ((fy % h) + h) % h; else fy = Math.max(0, Math.min(h - 1.001, fy));
+      const ix = Math.floor(fx), iy = Math.floor(fy), tx = fx - ix, ty = fy - iy, jx = wrapX ? (ix + 1) % w : Math.min(w - 1, ix + 1), jy = wrapY ? (iy + 1) % h : Math.min(h - 1, iy + 1);
+      for (let c = 0; c < 4; c++) out[c] = (d[(iy * w + ix) * 4 + c] * (1 - tx) + d[(iy * w + jx) * 4 + c] * tx) * (1 - ty) + (d[(jy * w + ix) * 4 + c] * (1 - tx) + d[(jy * w + jx) * 4 + c] * tx) * ty; };
+    const cm = sw.clothMean, cL = 0.3 * cm[0] + 0.59 * cm[1] + 0.11 * cm[2], dye = o.dye || null;
+    // the dye: the cloth's brightness kept (its grain), its colour the dye's; the light paint on it (the band's lines, the print)
+    // keeps its own colour, by how much lighter than the cloth it is
+    const dyed = (c, keepPaint) => { if (!dye) return; const L = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2], r = L / cL, k = keepPaint && BRK !== "dyepaint" ? Math.max(0, Math.min(1, (L - cL - 10) / 40)) : 0;
+      for (let q = 0; q < 3; q++) c[q] = (dye[q] * r) * (1 - k) + c[q] * k; };
+    const bandM = sw.band.h * mu, gapM = (sw.bandHemGap || 0) * sc * unit, nkM = 0.6 * bandM, pxM = BRK === "bandscale" ? S / W : mu;
+    const emW = sw.emblem.w * mu, emH = sw.emblem.h * mu, emCy = neckLow - 0.05 * sc * unit - emH / 2;
+    // (a picture coarser than the swatch takes the swatch shrunk to its scale first, box-averaged, so the band's lines do not
+    // break up into dots; the cloth is read twice, the second time shifted, and the two mixed by a slow noise about 30 cm
+    // across, so its repeat does not show as a grid on a big garment; break clothgrid)
+    const step = (S / W) / pxM, f = step > 1.4 ? Math.round(step) : 1;
+    const shrink = im => { if (f === 1) return im; const w = Math.floor(im.w / f), h = Math.floor(im.h / f), d = new Float32Array(w * h * 4);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c2 = 0; c2 < 4; c2++) { let t = 0; for (let b = 0; b < f; b++) for (let a = 0; a < f; a++) t += im.data[((y * f + b) * im.w + x * f + a) * 4 + c2]; d[(y * w + x) * 4 + c2] = t / (f * f); }
+      return { w, h, data: d }; };
+    const clothI = shrink(sw.cloth), bandI = shrink(sw.band), emI = shrink(sw.emblem), pxF = pxM * f, bandH = bandI.h;
+    const hsh = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+    const vnoise = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), tx = x - ix, ty = y - iy, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      return (hsh(ix, iy) * (1 - sx) + hsh(ix + 1, iy) * sx) * (1 - sy) + (hsh(ix, iy + 1) * (1 - sx) + hsh(ix + 1, iy + 1) * sx) * sy; };
+    const nM = 0.3 * unit, c2 = [0, 0, 0, 0];
+    const c = [0, 0, 0, 0], e = [0, 0, 0, 0];
+    for (let j = 0; j < W; j++) { const V = (j + 0.5) / W, py = (1 - V - 0.01) * S + y0;
+      for (let i = 0; i < W; i++) { const Uu = (i + 0.5) / W, back = Uu >= 0.5, px = (Uu - 0.01 - (back ? 0.5 : 0)) * S + x0;
+        // (the back panel's band and cloth start at its own left edge when broken: they no longer meet the front's at the seams)
+        const sx = BRK === "bandseam" && back ? px - x0 : px;
+        samp(clothI, sx / pxF + (back ? 37 : 0), -py / pxF, true, true, c);
+        if (BRK !== "clothgrid") { const m = Math.max(0, Math.min(1, (vnoise(px / nM + (back ? 17 : 0), py / nM) - 0.35) / 0.3)); if (m > 0) { samp(clothI, sx / pxF + 0.37 * clothI.w + (back ? 37 : 0), -py / pxF + 0.61 * clothI.h, true, true, c2); for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - m) + c2[q] * m; }
+          // (and a third read, mirrored, by a second noise: three reads, one of them turned, leave no row of the same blotches)
+          const m2 = Math.max(0, Math.min(1, (vnoise(px / (0.7 * nM) + 41, py / (0.7 * nM) + 9) - 0.4) / 0.25)); if (m2 > 0) { samp(clothI, -sx / pxF + 0.71 * clothI.w, -py / pxF + 0.23 * clothI.h, true, true, c2); for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - m2) + c2[q] * m2; } }
+        dyed(c, false);
+        // the hem band, then the neck's and the cuffs' (narrower), each by its distance from that edge
+        const dh = py - hemY - gapM; let bandAt = null;
+        if (o.hem !== false && dh >= 0 && dh < bandM) bandAt = [sx / pxF, bandH - 1 - dh / pxF];
+        if (!bandAt && o.neck !== false && neck.length > 1 && py > neckLow - nkM * 1.6) { let dn = Infinity; for (let k = 1; k < neck.length; k++) dn = Math.min(dn, segDist(px, py, neck[k - 1][0], neck[k - 1][1], neck[k][0], neck[k][1]));
+          const dd = dn - 0.012 * sc * unit; if (dd >= 0 && dd < nkM) bandAt = [sx / (pxF * 0.6), bandH - 1 - dd / (pxF * 0.6)]; }
+        if (!bandAt && o.cuffs !== false) for (const [a, b] of cuffLines) { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), t = ((px - a[0]) * dx + (py - a[1]) * dy) / (l * l);
+          if (t < -0.02 || t > 1.02) continue; const dc = Math.abs((px - a[0]) * dy - (py - a[1]) * dx) / l - 0.01 * sc * unit;
+          if (dc >= 0 && dc < nkM) { bandAt = [t * l / (pxF * 0.6), bandH - 1 - dc / (pxF * 0.6)]; break; } }
+        if (bandAt) { samp(bandI, bandAt[0], bandAt[1], true, false, e); dyed(e, true); for (let q = 0; q < 3; q++) c[q] = e[q]; }
+        // the handprint on the chest (front only)
+        if (!back && o.emblem === true && Math.abs(px) < emW / 2 && Math.abs(py - emCy) < emH / 2) { samp(emI, (px + emW / 2) / emW * emI.w, (emCy + emH / 2 - py) / emH * emI.h, false, false, e);
+          const a = e[3] / 255; for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - a) + e[q] * a; }
+        const o4 = (j * W + i) * 4; data[o4] = c[0]; data[o4 + 1] = c[1]; data[o4 + 2] = c[2]; data[o4 + 3] = 255; } }
+    return { w: W, h: W, data, band: { hemY, neck: neck.length, cuffs: cuffLines.length, bandM, emblem: o.emblem === true, dye: o.dyeName || (dye ? "dye" : "cloth") } };
+  }
+
   function carryPaint(pk, src, sz, u, field) {
     sz = sz || 2048; u = u || 1; const W = sz, data = new Uint8ClampedArray(W * W * 4), mask = new Uint8Array(W * W), P0 = pk.P, T = pk.T, U = pk.U, nT = T.length / 3;
     const keep = outerLayer(src, field, u), sT = [];
@@ -1548,13 +1700,14 @@
   }
   function finishGarment(inp) {
     const u = inp.u || 1, g = inp.g, F = new inp.D.BodyField(inp.body.P, inp.body.T, 0.01 * u, 0.15 * u), say = inp.onStep || (() => {});
-    say(inp.paint ? "Carrying your paint onto the new garment" : "Laying out the garment's picture", 0.9);
+    say(inp.band ? "Painting the band's cloth onto the new garment" : inp.paint ? "Carrying your paint onto the new garment" : "Laying out the garment's picture", 0.9);
     const pack = packPanels(g.x, g.T, g.uv, g.side); let pk = pack, pF = F;
     // a reference's paint (Clothe): carried by place, on the reference's own body
     if (inp.paint && inp.paint.ref && BRK !== "paintplace") { const R = inp.paint.ref, RF = new inp.D.BodyField(R.body.P, R.body.T, 0.01 * u, 0.15 * u);
       const pl = placeOnRef(pack.P, pack.T, bodyLandmarks(F, u, inp.body.P), { P: inp.paint.P, T: inp.paint.T }, bodyLandmarks(RF, u, R.body.P));
       pk = Object.assign({}, pack, { P: pl.P, placed: true }); pF = RF; }   // (the garment itself stays where it hangs)
-    const pic = inp.paint ? carryPaint(pk, inp.paint, inp.sz || 2048, u, pF) : null;
+    // (the band's paint, when asked for, in place of the cut's or the reference's: every garment of the band from one swatch)
+    const pic = inp.band && inp.band.swatch ? bandPaint(g, pack, inp.band.swatch, Object.assign({ sz: inp.sz || 2048, u }, inp.band)) : inp.paint ? carryPaint(pk, inp.paint, inp.sz || 2048, u, pF) : null;
     if ((inp.belts || []).length) say("Drawing the belt tight", 0.95);
     // every accessory goes through the fit core's one entry when it is loaded (it measures each fit: inside the body, showing
     // through, gap, stretch, wall thickness, rigid error; fitting plan step 4), else the fits below directly
@@ -1611,7 +1764,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  const api = { refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);
