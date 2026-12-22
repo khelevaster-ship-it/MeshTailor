@@ -897,7 +897,7 @@
   }
   function sleeveReach(m, L, P, arms) {
     if (!m.sleeve || m.sleeve.flat === undefined || BRK === "sleevereach" || BRK === "wristcuff") return m; const path = shoulderPath(L, P, arms), wr = armWrist(L, P, arms); if (!path || !wr) return m;
-    const tip = m.top[m.top.length - 1], half = m.sides[0][1], e = Math.max(m.sleeve.flat - path, 0.04 * L.H), n = Math.min(e, wr), d0 = tip[1] - m.armholeY, w0 = m.sleeve.width, w = BRK === "cuffwidth" ? w0 : d0 + (w0 - d0) * n / e;
+    const tip = m.top[m.top.length - 1], half = m.sides[0][1], e = Math.max(m.sleeve.flat - path, 0.04 * L.H), n = Math.min(e, wr * (m.sleeveCut || 1)), d0 = tip[1] - m.armholeY, w0 = m.sleeve.width, w = BRK === "cuffwidth" ? w0 : d0 + (w0 - d0) * n / e;
     // (the top edge is laid over the whole shoulder, middle to cuff, however far How close drew the body in under it: measured
     // from the drawn-in body a child's cuffs stopped 85% of the way to the wrist)
     const end = Math.max(half + 0.5 * n, path + n), top = m.top.filter(q => q[0] < half - 1e-6).concat([[half, tip[1]], [(half + end) / 2, tip[1]], [end, tip[1]]]);
@@ -1015,7 +1015,7 @@
   // cloth round the hem as a multiple of the cloth round the hip, the extra let in as gores from the waist down, on both sides
   // and in front and back (it hangs in folds). Breaks hemcut, onestrap, flare
   function tailorPattern(m, L, field, u, t) {
-    if (!t || m.openSides || m.skirt) return m; let S = m.sides.slice().sort((a, b) => b[0] - a[0]), out = m;
+    if (!t || m.openSides || m.skirt) return m; if (t.sleeve > 0 && BRK !== "rolledsleeve") m = Object.assign({}, m, { sleeveCut: t.sleeve }); let S = m.sides.slice().sort((a, b) => b[0] - a[0]), out = m;
     const w = y => { if (y >= S[0][0]) return S[0][1]; for (let k = 1; k < S.length; k++) if (y >= S[k][0]) return S[k][1] + (S[k - 1][1] - S[k][1]) * (y - S[k][0]) / (S[k - 1][0] - S[k][0]); const a = S[S.length - 2], b = S[S.length - 1]; return b[1] + Math.max(0, (b[1] - a[1]) * (b[0] - y) / (a[0] - b[0])); };
  if (t.oneShoulder && m.top && BRK !== "onestrap") { const yb = L.armpit - 0.015 * L.H; out = Object.assign({}, out, { oneShoulder: { y: yb, neckCtl: [m.top[0][0] * 0.15, yb + 0.012 * L.H] } }); }
     if (t.hem > 0 && BRK !== "hemcut") { const y = Math.min(t.crop ? L.armpit - 0.08 * L.H : L.crotch - 0.01 * L.H, L.ly + Math.max(0.015, t.hem) * L.H), r = [y, w(y)]; S = S.filter(q => q[0] > y + 0.01 * u).concat([r]); out = Object.assign({}, out, { hemY: y, sides: S }); }
@@ -1369,13 +1369,15 @@
     const start = rows.map(R => { let i0 = 0, b = Infinity; R.forEach((q, i) => { const e = Math.abs(Math.atan2(q[0] - c[0], q[1] - c[1]) - 0.35); if (e < b) { b = e; i0 = i; } }); return i0; }), len = rows.map(perim);
     const at = (k, f) => { const R = rows[k]; let i = start[k], d = ((f % 1) + 1) % 1 * len[k]; for (;;) { const p = R[i], q = R[(i + 1) % R.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d <= l + 1e-9) return [p[0] + (q[0] - p[0]) * d / (l || 1), p[1] + (q[1] - p[1]) * d / (l || 1)]; d -= l; i = (i + 1) % R.length; } };
     const place = (p, x, y) => { const q = at(Math.max(0, Math.min(rows.length - 1, Math.round((y - ring.y0) / 0.005))), (x - W) / girth), o = 0.001 * u + lap(x), dx = q[0] - c[0], dz = q[1] - c[1], l = Math.hypot(dx, dz) || 1; return [q[0] + dx / l * o, y, q[1] + dz / l * o]; };
-    return { parts: [{ edges: [{ pts: [[0, y0 + w], [W, y0 + w]], kind: "waist" }, { pts: [[W, y0 + w], [W, y0]], kind: "edge", corner: "waist" }, { pts: [[W, y0], [0, y0]], kind: "hem" }, { pts: [[0, y0], [0, y0 + w]], kind: "edge", corner: "hem" }] }], place, rings: [{ y: [y0 - 0.01 * u, y0 + w + 0.01 * u], by: 0.005, fold: 0.006, lap, section }], hold: "waist", mesh: 0.012, tight: true, hemY: y0, notes: [] };
+    // (turn: the cloth's outer side faces out; the sash and the cape were inside out until 22 Dec 2026, dark on the page and
+    // not drawn at all by a game that shows one side; break insideout)
+    return { parts: [{ turn: BRK === "insideout" ? 1 : -1, edges: [{ pts: [[0, y0 + w], [W, y0 + w]], kind: "waist" }, { pts: [[W, y0 + w], [W, y0]], kind: "edge", corner: "waist" }, { pts: [[W, y0], [0, y0]], kind: "hem" }, { pts: [[0, y0], [0, y0 + w]], kind: "edge", corner: "hem" }] }], place, rings: [{ y: [y0 - 0.01 * u, y0 + w + 0.01 * u], by: 0.005, fold: 0.006, lap, section }], hold: "waist", mesh: 0.012, tight: true, hemY: y0, notes: [] };
   }
   // a cape: the drawn half circle opened out flat round the neck and let fall on the shoulders, its two front corners pinned at the throat
   function capeSheet(pf, L, field, u, t, P) {
     const B = pf.body, mm = u / 1000, q = pf.pattern.parts[0], rn = Math.abs(q.outline[q.corners.neckR][0]), rh = Math.abs(q.outline[q.corners.hemR][0]), sH = (shoulderTop(L, P, u) - L.ly) / ((B.hpsToWaistBack + B.waistToFloor) * mm), notes = [];
-    const r0 = Math.max(rn * sH * mm, 2 * L.neckHalf + 0.02 * u), r1 = r0 + (rh - rn) * sH * mm * (t.long || 1), arc = (r, a, b) => Array.from({ length: 41 }, (_, k) => { const g = a + (b - a) * k / 40; return [r * Math.cos(g), r * Math.sin(g)]; }), c = L.mid(L.neck), y0 = shoulderTop(L, P, u) + 0.05 * u;
-    const parts = [{ turn: 1, edges: [{ pts: arc(r1, 0, Math.PI), kind: "hem", corner: "hem" }, { pts: [[-r1, 0], [-r0, 0]], kind: "edge", corner: "hem" }, { pts: arc(r0, Math.PI, 0), kind: "neck", corner: "pinA" }, { pts: [[r0, 0], [r1, 0]], kind: "edge", corner: "pinB" }] }];
+    const r0 = Math.max(rn * sH * mm, 2 * L.neckHalf + 0.02 * u) * (t.neck || 1), r1 = r0 + (rh - rn) * sH * mm * (t.long || 1), arc = (r, a, b) => Array.from({ length: 41 }, (_, k) => { const g = a + (b - a) * k / 40; return [r * Math.cos(g), r * Math.sin(g)]; }), c = L.mid(L.neck), y0 = shoulderTop(L, P, u) + 0.05 * u;
+    const parts = [{ turn: BRK === "insideout" ? 1 : -1, edges: [{ pts: arc(r1, 0, Math.PI), kind: "hem", corner: "hem" }, { pts: [[-r1, 0], [-r0, 0]], kind: "edge", corner: "hem" }, { pts: arc(r0, Math.PI, 0), kind: "neck", corner: "pinA" }, { pts: [[r0, 0], [r1, 0]], kind: "edge", corner: "pinB" }] }];
     const over = fallOver(field, c, L.neckHalf + 0.012 * u, y0, r1 - r0, u), place = (p, x, y) => { const g = Math.atan2(y, x), t = Math.max(0, Math.min(1, g / Math.PI)); return over(0.03 + t * (2 * Math.PI - 0.06), Math.hypot(x, y) - r0); };
     return { parts, place, rings: [], pin: ["pinA", "pinB"], hemY: y0 - (r1 - r0), notes };
   }
@@ -1454,7 +1456,38 @@
     return { parts, place, rings: [], fix: "sewn", bendLen: 0.03, still: hi > 1 ? () => true : null, stiff: hi > 1,   // (a tall one is stiff felt, shaped on a block: it keeps the shape it is put in)
       hemY: y0, notes: ["let to the head's own girth, " + (100 * girth / u).toFixed(0) + " cm"] };
   }
-  const SHEETS = { gored_cap: capSheet, sash: sashSheet, fitted_hood: fittedHoodSheet, hood_with_cape: hoodSheet, wrap_skirt: wrapSheet, wrap_mantle: togaSheet, shoulder_cape: capeSheet };
+  // An apron with a bib (22 Dec 2026, the crafter's in the culture dress plan): FreeSewing's Albert, its half front opened out on the
+  // fold. The bib lies on the chest, the skirt goes round the hips to where it is drawn to, tied at the waist; its two straps are laid
+  // on afterwards (TrimCore.apronStraps), as drawn, over the shoulders and crossed behind. t.hem: where it ends (share of height).
+  // Breaks: apronbib (nothing holds the bib up)
+  function apronSheet(pf, L, field, u, t, P) {
+    const B = pf.body, mm = u / 1000, H = L.H, q = pf.pattern.parts.find(z => /front/.test(z.name)), O = q.outline, C = q.corners, waistY = waistAt(field, L, u), yS = shoulderTop(L, P, u), sH = (yS - waistY) / (B.hpsToWaistBack * mm), yw = O[C.topRightBack][1], yt = O[C.topRightHem][1];
+    // (sideways by the chest; its top hem and the side's are turned in, as sewn; the skirt to the hem asked for)
+    const sW = (trunkGirth(L, L.armpit - 0.03 * H) || B.chest * mm) / (B.chest * mm), hemY = t.hem > 0 ? L.ly + t.hem * H : waistY - (O[C.bottomRightHem][1] - yw) * mm * sH, top = waistY + (yw - yt) * mm * sH, Y = y => y <= yw ? top - (y - yt) * mm * sH : waistY, wide = O[C.topRightBack][0] * mm * sW, xT = O[C.topRightHem][0] * mm * sW;
+    const arm = []; for (let i = C.topRightBack; i <= C.topRightHem; i++) arm.push([O[i][0] * mm * sW, Y(O[i][1])]); const flip = l => l.map(z => [-z[0], z[1]]).reverse();
+    const parts = [{ edges: [{ pts: [[-xT, top], [xT, top]], kind: "neck", corner: "bib" }, { pts: arm.slice().reverse(), kind: "armhole", corner: "bib" }, { pts: [[wide, waistY], [wide, hemY]], kind: "edge", corner: "tie" }, { pts: [[wide, hemY], [-wide, hemY]], kind: "hem" }, { pts: [[-wide, hemY], [-wide, waistY]], kind: "edge" }, { pts: flip(arm).reverse(), kind: "armhole", corner: "tie" }] }];
+    // (each height's own outline of what is worn, as 180 radii from the trunk's middle and the way round to each, never narrower than those over it below the hips)
+    const c = L.mid(L.crotch), NP = 180, st = 0.01 * u, yA = L.armpit - 0.03 * H, kT = Math.round(yA / st), kB = Math.floor(hemY / st) - 1, R = new Map(); let prev = null;
+    for (let k = kT; k >= kB; k--) { const h = k * st >= L.crotch - 0.02 * H ? sectionAt(field, k * st, { grid: 0.0065 * u, near: 0.15 * u }) : null, r = new Float64Array(NP); for (let a = 0; a < NP; a++) { const dx = Math.sin(2 * Math.PI * a / NP), dz = Math.cos(2 * Math.PI * a / NP); let b = 0; if (h) for (let i = 0; i < h.length; i++) { const p = h[i], z = h[(i + 1) % h.length], ex = z[0] - p[0], ez = z[1] - p[1], den = dx * ez - dz * ex; if (Math.abs(den) < 1e-12) continue; const w = ((p[0] - c[0]) * ez - (p[1] - c[1]) * ex) / den, v = ((p[0] - c[0]) * dz - (p[1] - c[1]) * dx) / den; if (w > 0 && v >= -1e-9 && v <= 1 + 1e-9) b = Math.max(b, w); } r[a] = prev && k * st < L.crotch + 0.08 * H ? Math.max(prev[a], b) : b; } prev = r; R.set(k, r); }
+    const s = [0, 0, 0, 0], front = (x, y) => { let z = c[1]; for (let d = 0; d < 0.4 * u; d += 0.003 * u) if (field.sample(c[0] + x, y, c[1] + d, s) && s[0] < 0) z = c[1] + d; return z + 0.01 * u; };
+    const place = (p, x, y) => { const r = R.get(Math.max(kB, Math.min(kT, Math.round(y / st)))), sg = Math.sign(x) || 1; if (y > yA) return [c[0] + x, y, front(x, y)]; const at = a => { const i = ((sg * a) % NP + NP) % NP, q = r[i] + 0.012 * u; return [c[0] + q * Math.sin(2 * Math.PI * i / NP), c[1] + q * Math.cos(2 * Math.PI * i / NP)]; };
+      let go = Math.abs(x), A = at(0); for (let a = 1; a <= NP / 2; a++) { const Z = at(a), l = Math.hypot(Z[0] - A[0], Z[1] - A[1]); if (go <= l) { const f = go / (l || 1); return [A[0] + (Z[0] - A[0]) * f, y, A[1] + (Z[1] - A[1]) * f]; } go -= l; A = Z; } return [A[0] + sg * go, y, A[1]]; };
+    return { parts, place, waistY, rings: [{ y: [waistY - 0.03 * u, waistY + 0.015 * u], by: 0.005, fold: 0.012 }], still: (p, x, y) => BRK !== "apronbib" && (y > top - 1e-6 * u || Math.abs(x) > wide - 1e-6 * u && y > waistY - 1e-6 * u), hemY, notes: [] };
+  }
+  // A long cloak (22 Dec 2026, the elder's in the culture dress plan): FreeSewing's Lunetius, the Roman lacerna, one wide piece
+  // with a straight top edge and a round hem. The middle of the top edge goes round the neck and is pinned at the throat, the rest of
+  // it hangs down in front as the cloak's two edges, open. t.hem: where the back ends (share of height). Break capepin
+  function cloakSheet(pf, L, field, u, t, P) {
+    const B = pf.body, mm = u / 1000, O = pf.pattern.parts[0].outline, W0 = Math.max(...O.map(q => q[0])), H0 = Math.max(...O.map(q => q[1])), c = L.mid(L.neck), y0 = shoulderTop(L, P, u) + 0.05 * u, r0 = L.neckHalf + 0.012 * u, nk = Math.PI * r0 + 0.02 * u, k0 = (shoulderTop(L, P, u) - L.ly) / ((B.hpsToWaistBack + B.waistToFloor) * mm) * mm;
+    // (as long as the straight drop from the neck to the hem asked for and a little for the shoulders' slope; as wide as drawn for that body)
+    let k1 = k0; const over = fallOver(field, c, r0, y0, H0 * k0 * 1.4, u); if (t.hem > 0) k1 = BRK === "cloaklong" ? k1 * 1.3 : 1.03 * (y0 - L.ly - t.hem * L.H) / H0;
+    const half = []; for (let i = 0; i < O.length; i++) half.push([O[i][0] * k0, O[i][1] * k1]); const at = n => pf.pattern.parts[0].corners[n], hem = []; for (let i = at("topLeft"); i <= at("topLeft_m"); i++) hem.push(half[i]); const w = W0 * k0;
+    const parts = [{ turn: 1, edges: [{ pts: hem, kind: "hem", corner: "hem" }, { pts: [[w, 0], [nk, 0]], kind: "edge", corner: "hem" }, { pts: [[nk, 0], [-nk, 0]], kind: "neck", corner: "pinB" }, { pts: [[-nk, 0], [-w, 0]], kind: "edge", corner: "pinA" }] }];
+    // (how far a point is from the neck's part of the edge, and how far along the line at that distance: straight behind, a quarter turn round each pin)
+    const place = (p, x, y) => { const e = Math.abs(x) - nk, d = e > 0 ? Math.hypot(e, y) : y, all = 2 * nk + Math.PI * d, a = e > 0 ? nk + d * Math.atan2(e, y) : Math.abs(x), f = 0.5 - Math.sign(x) * -a / all; return over(0.03 + f * (2 * Math.PI - 0.06), d); };
+    return { parts, place, rings: [], pin: ["pinA", "pinB"], hemY: over(Math.PI, H0 * k1)[1], notes: [] };
+  }
+  const SHEETS = { apron: apronSheet, roman_cloak: cloakSheet, gored_cap: capSheet, sash: sashSheet, fitted_hood: fittedHoodSheet, hood_with_cape: hoodSheet, wrap_skirt: wrapSheet, wrap_mantle: togaSheet, shoulder_cape: capeSheet };
   function dressSheet(field, u, S, opts) {
     const D = opts.D; let M = sheetMesh(S.parts, (S.mesh || opts.h || 0.02) * u); const P = new Float32Array(M.n * 3), N = new Uint16Array(M.n); for (const [v, p, x, y] of M.at) { S.place(p, x, y).forEach((q, c) => { P[v * 3 + c] += q; }); N[v]++; } for (let i = 0; i < P.length; i++) P[i] /= N[(i / 3) | 0] || 1;
     const make = (P, M) => { const c = new D.Cloth({ P, tris: M.T }, { bend: 0.55, gap: 0.004 * u, friction: 0.4, damping: 0.02, iters: SOLVER.iters, selfRing: 1, selfTri: true }), rest = legRest(M); for (let e = 0; e < c.L.length; e++) { const l = rest(c.E[e * 2], c.E[e * 2 + 1]); if (l) c.L[e] = l; }
@@ -1465,14 +1498,18 @@
     const still = S.fix ? [...new Set(ofKind(M, S.fix).concat(BRK === "hoodset" || !S.still ? [] : M.at.filter(q => S.still(q[1], q[2], q[3])).map(q => q[0])))] : S.still && BRK !== "hoodset" ? [...new Set(M.at.filter(q => S.still(q[1], q[2], q[3])).map(q => q[0]))] : [], put = still.map(i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]);
     const rings = BRK === "wraptie" ? [] : S.rings.map(r => ({ r, ring: beltRing(field, r.y[0], r.y[1], r.section || { grid: 0.0065 * u, near: (S.tight ? 0.02 : 0.15) * u }) })), g = -9.8 * u, sub = opts.substeps || SOLVER.substeps, frames = Math.round((opts.secs || 2.5) * 60), ff = Math.round((opts.fine || 0) * 60); let band = null;
     const foldRoom = () => { for (const { r } of rings) if (r.lap) { r.folds = new Float32Array(M.n); for (let i = 0; i < M.T.length; i++) r.folds[M.T[i]] = r.fold * u + r.lap(M.FU[i * 2]); } }; foldRoom();
+    // (the two corners are one place, before each step and after it: pulled together only before, a heavy cloak ended 3 cm open)
+    const pinned = () => { if (pins.length !== 2 || BRK === "capepin") return; const [a, b] = pins; for (let c = 0; c < 3; c++) { const m = (cl.x[a * 3 + c] + cl.x[b * 3 + c]) / 2; cl.x[a * 3 + c] = cl.x[b * 3 + c] = m; } };
     for (let f = 0; f < frames + ff; f++) {
       if (f === frames) { const sd = legSplit(M, cl.x); M = sd.mesh; foldRoom(); cl = make(sd.x, M); held = S.hold && BRK !== "wraptie" ? ofKind(M, S.hold) : []; ys = held.map(i => cl.x[i * 3 + 1]);
         if (S.fix) for (const i of S.stiff ? M.kind.keys() : ofKind(M, S.fix)) if (!still.includes(i)) { still.push(i); put.push([cl.x[i * 3], cl.x[i * 3 + 1], cl.x[i * 3 + 2]]); } }   // (the finer cloth's own points on a sewn edge too)
       const t = f / 60, k = Math.min(1, t / 0.5); if (f < frames) for (let e = 0; e < s0.length; e++) cl.size[e] = s0[e] + (1 - s0[e]) * k;
       if (rings.length && !S.tight && (f % 6 === 0 || f === frames)) band = beltBand(cl, ...rings[0].ring.band);
-      for (let s = 0; s < sub; s++) { if (t > 0.3) for (const { r, ring } of rings) { cinchRing(cl, band, ring, S.tight ? r.by * u : Math.max(r.by * u, 0.05 * u * (1 - Math.max(0, t - 0.3))), r.folds || r.fold * u); for (let i = 0; i < cl.n; i++) if (!band || band.inBand[i]) for (let c = 0; c < 3; c++) cl.v[i * 3 + c] *= 0.7; }
-        if (pins.length === 2 && BRK !== "capepin") { const [a, b] = pins; for (let c = 0; c < 3; c++) { const m = (cl.x[a * 3 + c] + cl.x[b * 3 + c]) / 2; cl.x[a * 3 + c] = cl.x[b * 3 + c] = m; } }
-        cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: field, steps: 1, selfHit: s === (sub >> 1) || s === sub - 1 }); held.forEach((i, q) => { cl.x[i * 3 + 1] = cl.prev[i * 3 + 1] = ys[q]; cl.v[i * 3 + 1] = 0; }); still.forEach((i, q) => { for (let c = 0; c < 3; c++) { cl.x[i * 3 + c] = cl.prev[i * 3 + c] = put[q][c]; cl.v[i * 3 + c] = 0; } }); }
+      // (a ring is drawn in once the cloth has settled a little; a sash is held to its own from the start: left to itself it grew by a
+      // tenth in that third of a second, and drawn back in, its spare length curled its outer end under the inner one; break sashlate)
+      for (let s = 0; s < sub; s++) { for (const { r, ring } of rings) { if (t <= 0.3 && !(r.lap && BRK !== "sashlate")) continue; cinchRing(cl, band, ring, S.tight ? r.by * u : Math.max(r.by * u, 0.05 * u * (1 - Math.max(0, t - 0.3))), r.folds || r.fold * u); for (let i = 0; i < cl.n; i++) if (!band || band.inBand[i]) for (let c = 0; c < 3; c++) cl.v[i * 3 + c] *= 0.7; }
+        pinned();
+        cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: field, steps: 1, selfHit: s === (sub >> 1) || s === sub - 1 }); pinned(); held.forEach((i, q) => { cl.x[i * 3 + 1] = cl.prev[i * 3 + 1] = ys[q]; cl.v[i * 3 + 1] = 0; }); still.forEach((i, q) => { for (let c = 0; c < 3; c++) { cl.x[i * 3 + c] = cl.prev[i * 3 + c] = put[q][c]; cl.v[i * 3 + c] = 0; } }); }
       if (opts.progress && f % 3 === 0) opts.progress("hang", 0, f); }
     const fixed = S.fix ? ofKind(M, S.fix) : [], kept = fixed.map(i => [cl.x[i * 3], cl.x[i * 3 + 1], cl.x[i * 3 + 2]]);
     field.exactOut(cl.x, 0.003 * u); if (field.tipsOut) { for (let k = 0; k < 3 && field.tipsOut(cl.x, 0.003 * u, 0.012 * u); k++); field.exactOut(cl.x, 0.003 * u); }
@@ -2290,9 +2327,53 @@
       cold_forest: { name: "Cold forest", man: [L("trousers", 0, "hide", [100, 82, 66]), fur(L("t_tunic", 0.25, "hide", [104, 92, 62], { hem: 0.25, flare: 1.25, belt: true }), "hem", "cuffs"), tie("hide", [92, 68, 44], 0.045), fur(L("fitted_hood", 0, "hide", [104, 92, 62]), "face")], woman: [L("trousers", 0, "hide", [100, 82, 66]), fur(L("t_tunic", 0.5, "hide", [104, 92, 62], { hem: 0.25, flare: 1.25, belt: true }), "hem", "cuffs"), tie("hide", [92, 68, 44], 0.045), fur(L("fitted_hood", 0, "hide", [104, 92, 62]), "face")], child: [L("trousers", 0, "hide", [100, 82, 66]), fur(L("t_tunic", 0.25, "hide", [104, 92, 62], { hem: 0.33, flare: 1.25, belt: true }), "hem", "cuffs"), tie("hide", [92, 68, 44], 0.032), fur(L("fitted_hood", 0, "hide", [104, 92, 62]), "face")] },
     };
   })();
+  // ---------- professions (22 Dec 2026, Joel: "start building the different professions outfits ... For every profession, there is a
+  // different variation of the garb based on their climate", Stone Age and Villager Age only) ----------
+  // The culture dress plan's three layers (Joel, 11 Nov 2026: "the professions dictate the overall type of attire. this is then
+  // modified by where the culture lives for the 'fit' and then we need a distinct color scheme for each culture"): the climate's base
+  // garb is the fit, the profession changes its length and sleeves and puts its own garment on, the people's three colours dye it.
+  // The Stone Age is hide, and bark cloth where it is hot, stained toward the colour with the colour painted on the edges; the Villager
+  // Age is woven and dyed through. What is carried (spear, hoe, basket, net, staff, beads) is made elsewhere. Break jobsame (no change)
+  const JOBS = { hunter: "Hunter", farmer: "Farmer", crafter: "Crafter", fisher: "Fisher", healer: "Healer", keeper: "Keeper", elder: "Elder" }, AGES = { stone: "Stone Age", villager: "Villager Age" };
+  // each climate's people in the plan's own sheet: main, second, accent (Data/Dress/culture_dress.json), and undyed hide there
+  const PEOPLES = { temperate: { name: "Your people", main: [156, 74, 46], second: [217, 185, 138], accent: [242, 227, 192], bare: [176, 142, 98] }, grassland: { name: "Ombek", main: [216, 205, 180], second: [123, 90, 60], accent: [92, 155, 196], bare: [189, 162, 122] }, hot_dry: { name: "Ashe", main: [205, 176, 122], second: [168, 159, 142], accent: [30, 27, 26], bare: [201, 180, 140] },
+    hot_wet: { name: "Ilvane", main: [237, 230, 211], second: [62, 108, 143], accent: [217, 138, 106], bare: [205, 191, 148] }, mountain: { name: "Corvath", main: [61, 63, 69], second: [122, 125, 130], accent: [163, 38, 42], bare: [154, 123, 86] }, cold_forest: { name: "Velka", main: [91, 90, 60], second: [122, 99, 72], accent: [217, 214, 204], bare: [122, 99, 72] } };
+  function jobOutfit(climate, job, age, who) {
+    const set = OUTFITS[climate], base = set && (set[who] || set[/woman/.test(who || "") ? "woman" : "man"]), child = !!set && base === set.child; if (!base) throw new Error("no climate called " + climate); if (!JOBS[job]) throw new Error("no profession called " + job); if (!AGES[age]) throw new Error("no age called " + age);
+    const C = PEOPLES[climate], stone = age === "stone", hot = /^hot/.test(climate), mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k)), sh = (a, k) => a.map(v => Math.round(v * k)), strong = c => stone ? mix(C.bare, c, 0.75) : c;
+    const cloth = stone ? (hot ? "felt" : "hide") : /hot|temperate/.test(climate) ? "linen" : "wool", main = stone ? mix(C.bare, C.main, 0.38) : C.main, second = stone ? mix(sh(C.bare, 0.75), C.second, 0.25) : C.second, accent = strong(C.accent), HIDE = [169, 133, 92], belt = sh(HIDE, 0.6);
+    const J = BRK === "jobsame" ? "" : child ? "child" : job, long = J === "keeper" || J === "elder", woman = base === set.woman, robe = /keeper|elder/.test(J) && climate !== "hot_wet", out = [];
+    // (how high each hem ends, a share of the body's height: the hunter's and the fisher's up out of the way, the healer's low, the keeper's and the elder's near the ground)
+    const H0 = { temperate: 0.38, grassland: 0.18, hot_dry: 0.05, hot_wet: woman ? 0.25 : 0.3, mountain: 0.31, cold_forest: 0.25 }[climate], hem = J === "hunter" ? { grassland: 0.26, hot_dry: 0.3, hot_wet: 0.36, temperate: 0.41 }[climate] || H0 + 0.07 : J === "fisher" ? 0.38 : J === "healer" ? Math.min(H0, 0.17) : long ? 0.05 : J === "crafter" && climate === "temperate" ? 0.36 : H0;
+    const paint = (l, ink) => Object.assign(l, stone || ink ? { paint: { kind: "strokes", ink: ink || strong(C.main) } } : {}), L = (pattern, fit, cl, dye, tailor) => ({ pattern, fit, cloth: cl, dye, tailor: tailor || null });
+    const bareLegs = J === "fisher" && !/mountain|cold/.test(climate), rolled = /farmer|crafter/.test(J) && climate !== "cold_forest" || J === "hunter" && climate !== "cold_forest";
+    for (const b of base) {
+      const l = Object.assign({}, b, { tailor: b.tailor && Object.assign({}, b.tailor) }), k = b.pattern;
+      if (/trousers|leggings/.test(k)) { if (bareLegs) continue; l.cloth = stone || climate === "cold_forest" ? "hide" : cloth; l.dye = climate === "cold_forest" ? [100, 82, 66] : stone ? sh(second, 0.9) : sh(second, climate === "grassland" ? 1 : 0.85); if (l.wraps) l.wraps = Object.assign({}, l.wraps, { dye: sh(second, 1.12) }); }
+      else if (/tunic|shift|long_robe|wrap_mantle/.test(k)) {
+        if (woman && k === "shift" && /hunter|fisher/.test(J)) { l.pattern = "t_tunic"; if (!bareLegs) out.push(L("trousers", 0, stone ? "hide" : cloth, sh(second, 0.85))); }
+        if (robe && k !== "long_robe") { l.pattern = "long_robe"; l.fit = 0.75; l.tailor.flare = climate === "grassland" ? 1.8 : 1.35; }
+        l.cloth = cloth; l.dye = main; if (!child) l.tailor.hem = l.pattern === "shift" && !/healer/.test(J) ? Math.min(hem, 0.2) : hem; if (rolled && l.pattern !== "wrap_mantle") l.tailor.sleeve = J === "hunter" ? 0.45 : 0.52; if (!l.fur) paint(l);
+        // (no wraps are wound under a robe that hides the shins: they only showed as lumps through it)
+        if (l.tailor.hem < 0.2) for (const z of out) delete z.wraps;
+        if (J === "hunter") l.guards = { dye: sh(HIDE, 0.7) }; if (J === "keeper") l.stole = { cloth: stone ? "felt" : "linen", dye: accent, to: 0.09, wide: 0.085 }; }
+      else if (k === "sash") { if (climate === "grassland") l.dye = accent; else if (climate === "hot_wet") l.dye = second; else l.dye = belt; if (l.cloth !== "hide") l.cloth = stone ? "felt" : l.cloth;
+        // (the apron goes on before the belt; the yoke, the cloak and its mantle after it)
+        if (J === "crafter") out.push(Object.assign(L("apron", 0, stone ? "hide" : "leather", sh(HIDE, 0.82), { hem: Math.min(0.27, hem + (hem < 0.2 ? 0.1 : 0)) }), { straps: { wide: 0.045 } })); }
+      else if (k === "shoulder_cape") { if (/crafter|healer|keeper|elder/.test(J)) continue; l.cloth = stone ? "hide" : "wool"; l.dye = second; }
+      else if (k === "gored_cap") { l.cloth = stone ? "hide" : cloth === "linen" ? "linen" : "wool"; l.dye = climate === "grassland" ? main : sh(second, 0.95); if (l.band) l.band = accent; }
+      else if (k === "hood_with_cape") { l.cloth = cloth; l.dye = second; }
+      else if (k === "fitted_hood") { l.cloth = cloth; l.dye = main; }
+      out.push(l);
+      if (k === "sash" && J === "healer") out.push(L("shoulder_cape", 0, stone ? (hot ? "felt" : "hide") : cloth, accent, climate === "cold_forest" ? { long: 0.62, neck: 1.3 } : { long: 0.62 }));
+      if (k === "sash" && J === "elder") out.push(paint(L("roman_cloak", 0, stone ? (hot ? "felt" : "hide") : cloth, second, { hem: 0.07 }), accent), L("shoulder_cape", 0, "fur", [110, 88, 70], { long: 0.55, neck: 1.3 }));
+    }
+    // (from the skin out: a coat's own hood goes on before the yoke or the cloak that lies over its foot; break hoodlast)
+    return BRK === "hoodlast" ? out : out.map((l, i) => [layerOf(l.pattern), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(q => q[2]);
+  }
   // how far out each pattern is worn: a new garment goes over everything on the body with a lower number, and under the rest
-  const LAYER = { trousers: 0, leggings: 0, shorts: 0, wrap_skirt: 1, tabard: 3, sash: 4, shoulder_cape: 5, hood_with_cape: 5, fitted_hood: 5, gored_cap: 5 }, layerOf = key => (LAYER[key] === undefined ? 2 : LAYER[key]);
-  const api = { pressUnder, thickenThin, necklineOf, chinOf, layerOf, OUTFITS, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, readWearer, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  const LAYER = { trousers: 0, leggings: 0, shorts: 0, wrap_skirt: 1, tabard: 3, apron: 3.5, sash: 4, fitted_hood: 4.4, roman_cloak: 4.5, shoulder_cape: 5, hood_with_cape: 5.5, gored_cap: 5 }, layerOf = key => (LAYER[key] === undefined ? 2 : LAYER[key]);
+  const api = { pressUnder, thickenThin, necklineOf, chinOf, layerOf, OUTFITS, JOBS, AGES, PEOPLES, jobOutfit, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, readWearer, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);

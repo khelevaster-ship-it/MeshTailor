@@ -1652,7 +1652,7 @@
   // the paint asked for on a made cloth: a border along the hem, neck and cuffs, a handprint on the chest (22 Dec 2026, Joel: "a hem
   // pattern and a handprint on a muddy red tunic"); a cloth with neither is given back as it is
   async function paintedCloth(p, sw) {
-    const none = { w: 1, h: 1, data: new Uint8ClampedArray(4) }, K = ClothCore.BORDERS[p.opts.border], ink = ClothCore.INKS[p.opts.ink] || ClothCore.INKS.chalk; if (!K && p.opts.hand !== true) return sw;
+    const none = { w: 1, h: 1, data: new Uint8ClampedArray(4) }, K = ClothCore.BORDERS[p.opts.border], ink = ClothCore.INKS[p.opts.ink] || (/^#[0-9a-f]{6}$/i.test(p.opts.ink || "") ? ClothCore.dyeOf(p.opts.ink) : ClothCore.INKS.chalk); if (!K && p.opts.hand !== true) return sw;
     if (p.opts.hand === true && !window.MeshTailorHandprint) await testScript("patterns/handprint.js");
     return Object.assign({}, sw, { painted: true, bandHemGap: 0.012, band: K ? ClothCore.border(p.opts.border, { ink, ink2: p.opts.ink === "soot" ? ClothCore.INKS.chalk : ClothCore.INKS.soot }) : none, emblem: p.opts.hand === true ? ClothCore.handprint(window.MeshTailorHandprint, { ink }) : none });
   }
@@ -1878,10 +1878,11 @@
     ["roman_tunic", "clotheRoman", "Roman tunic", "Wide, belted, no sleeves", "Roman tunic"], ["wrap_mantle", "clotheToga", "Toga", "One piece of cloth, no seams", "Toga", { hem: 0.22 }], ["chiton", "clotheChiton", "Chiton", "Greek, floor length, belted", "Chiton"], ["tabard", "clotheTabard", "Tabard", "Open sides, worn over clothes", "Tabard"], ["tank_top", "clotheTank", "Tank top", "Close fitting, hip length", "Tank top"],
     ["trousers", "clotheTrousers", "Trousers", "Waist to ankle, straight leg", "Trousers"], ["leggings", "clotheLeggings", "Leggings", "Close fitting, waist to ankle", "Leggings"],
     ["wrap_skirt", "clotheWrap", "Wrap skirt", "Wound round, slanted hem", "Wrap skirt", { hem: 0.37, slant: 0.1 }], ["one_strap", "clotheOneStrap", "One-strap top", "Short, one shoulder bare", "One-strap top", { hem: 0.64, crop: true, oneShoulder: true }, "tank_top"],
-    ["sash", "clotheSash", "Sash", "Goes on over the rest", "Sash", { wide: 0.05 }], ["shoulder_cape", "clotheCape", "Shoulder cape", "Half circle, pinned in front", "Shoulder cape"], ["hood_with_cape", "clotheHood", "Hood", "Medieval, with a short cape", "Hood"], ["fitted_hood", "clotheFitHood", "Fitted hood", "Sewn to the neckline of a coat", "Fitted hood"], ["gored_cap", "clotheCap", "Cap", "Six gores, to the head", "Cap"]];
+    ["sash", "clotheSash", "Sash", "Goes on over the rest", "Sash", { wide: 0.05 }], ["shoulder_cape", "clotheCape", "Shoulder cape", "Half circle, pinned in front", "Shoulder cape"], ["hood_with_cape", "clotheHood", "Hood", "Medieval, with a short cape", "Hood"], ["roman_cloak", "clotheCloak", "Long cloak", "Roman, pinned at the throat", "Cloak", { hem: 0.1 }], ["apron", "clotheApron", "Apron", "With a bib, tied at the waist", "Apron", { hem: 0.27 }], ["fitted_hood", "clotheFitHood", "Fitted hood", "Sewn to the neckline of a coat", "Fitted hood"], ["gored_cap", "clotheCap", "Cap", "Six gores, to the head", "Cap"]];
   // whole outfits, a base for each climate (GarmentCore.OUTFITS), a button each; the man's, the woman's or the child's by the body
   const OUTFIT_ABOUT = { temperate: "Belted tunic or dress", grassland: "Full tunic, sash, trousers, tall cap", hot_dry: "Wide robe, belted, hood", hot_wet: "One-piece toga, tie, cap", mountain: "Tunic, leggings, wraps, cape, cap", cold_forest: "Hide coat, trousers, fur hood" };
   (() => { for (const key in GarmentCore.OUTFITS) { const b = document.createElement("button"); b.id = "outfit_" + key; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/outfits/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = GarmentCore.OUTFITS[key].name; w.textContent = OUTFIT_ABOUT[key] || ""; b.append(im, n, w); $("outfitGrid").append(b); } })();
+  for (const [id, of] of [["outfitJob", GarmentCore.JOBS], ["outfitAge", GarmentCore.AGES]]) for (const k in of) { const o = document.createElement("option"); o.value = k; o.textContent = of[k]; $(id).append(o); }
   (() => { for (const [key, id, name, what] of GARMENTS) { const b = document.createElement("button"); b.id = id; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/garments/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = name; w.textContent = what; b.append(im, n, w); $("clotheGrid").append(b); } })();
   function clotheCard() {
     return new Promise(res => { const box = $("clotheCard"); box.hidden = false; S.clotheCardOpen = true;
@@ -1891,6 +1892,8 @@
       if (S.clotheDye[0] === "#") { dy.value = "custom"; dc.value = S.clotheDye; } else dy.value = S.clotheDye; dy.onchange = dc.oninput = keep; keep(); $("clotheWorn").checked = S.clotheWorn !== false; $("clotheWorn").onchange = () => { S.clotheWorn = $("clotheWorn").checked; };
       for (const [id, k] of [["clotheBorder", "clotheBorder"], ["clotheInk", "clotheInk"], ["clotheMud", "clotheMud"]]) { if (S[k] !== undefined) $(id).value = S[k]; $(id).onchange = () => { S[k] = $(id).value; }; } $("clotheHand").checked = S.clotheHand === true; $("clotheHand").onchange = () => { S.clotheHand = $("clotheHand").checked; };
       $("clotheOwnPick").onclick = () => $("clotheOwnFile").click(); $("clotheOwnFile").onchange = e => { const f = e.target.files[0]; if (f) ownCloth(f); e.target.value = ""; }; $("clotheOwnWide").onchange = () => { S.ownClothWide = Math.max(1, Math.min(300, +$("clotheOwnWide").value || 20)); };
+      // (a profession's outfit in the climate picked, in one of the two ages; no profession: the climate's plain base outfit)
+      { const oj = $("outfitJob"), oa = $("outfitAge"), show = () => { oa.disabled = !oj.value; }; oj.value = S.outfitJob || ""; oa.value = S.outfitAge || "stone"; oj.onchange = () => { S.outfitJob = oj.value; show(); }; oa.onchange = () => { S.outfitAge = oa.value; }; show(); }
       clotheDyeRow();
       for (const [key, id] of GARMENTS) $(id).onclick = () => done(key); for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = () => done("outfit:" + k); $("clotheRefTunic").onclick = () => done("tunic"); $("clotheRefDress").onclick = () => done("dress"); $("clotheRefToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
       // (the pattern the figure's own garment is labelled with is offered first: a piece cut as Dress in MeshShears offers the
@@ -1986,16 +1989,18 @@
     afterPiecesChanged(false); return trims.length;
   }
   // a whole outfit: its garments one after the other from the skin out, each hung over those before it, in the outfit's own cloth and
-  // dyes (the card's Cloth choice is left as it was)
+  // dyes (the card's Cloth choice is left as it was); with a profession picked, that profession's garb for the climate and the age
+  // (flags noOutfitJob, noOutfitPaint)
   async function clotheOutfit(key) {
-    const body = S.pieces.find(q => q.role === "body"), set = GarmentCore.OUTFITS[key], w = garmentWearer(), list = set[w] || set[/woman/.test(w || "") ? "woman" : "man"], was = [S.clothePaint, S.clotheDye], made = [];
+    const body = S.pieces.find(q => q.role === "body"), set = GarmentCore.OUTFITS[key], w = garmentWearer(), job = S.noOutfitJob ? "" : S.outfitJob || "", age = S.outfitAge || "stone", list = job ? GarmentCore.jobOutfit(key, job, age, w) : set[w] || set[/woman/.test(w || "") ? "woman" : "man"], was = [S.clothePaint, S.clotheDye, S.clotheBorder, S.clotheInk], made = [], hex = c => "#" + c.map(v => v.toString(16).padStart(2, "0")).join("");
+    const called = job ? set.name + " " + (w === "child" ? "child" : GarmentCore.JOBS[job].toLowerCase()) + ", " + GarmentCore.AGES[age] : set.name;
     // (what the figure wore before, cut or made, is put away: an outfit is the whole of its clothes; Ctrl+Z brings it back)
-    const off = S.pieces.filter(q => q.role !== "body" && q.role !== "hidden" && (q.garment || FitCore.garmentByName(q.name))); if (off.length) { pushUndo(set.name + " outfit"); off.forEach(q => { q.role = "hidden"; }); afterPiecesChanged(false); }
-    try { for (const l of list) { S.clothePaint = l.cloth; S.clotheDye = "#" + l.dye.map(v => v.toString(16).padStart(2, "0")).join(""); const g = await clotheFromPattern(l.pattern, { fresh: true, fit: l.fit, tailor: l.tailor }); if (!g || !S.pieces.includes(body)) break; made.push(g); } }
-    finally { S.clothePaint = was[0]; S.clotheDye = was[1]; }
+    const off = S.pieces.filter(q => q.role !== "body" && q.role !== "hidden" && (q.garment || FitCore.garmentByName(q.name))); if (off.length) { pushUndo(called + " outfit"); off.forEach(q => { q.role = "hidden"; }); afterPiecesChanged(false); }
+    try { for (const l of list) { S.clothePaint = l.cloth; S.clotheDye = l.dye ? hex(l.dye) : "undyed"; if (job && !S.noOutfitPaint) { S.clotheBorder = l.paint ? l.paint.kind : ""; S.clotheInk = l.paint ? hex(l.paint.ink) : was[3]; } const g = await clotheFromPattern(l.pattern, { fresh: true, fit: l.fit, tailor: l.tailor }); if (!g || !S.pieces.includes(body)) break; made.push(g); } }
+    finally { [S.clothePaint, S.clotheDye, S.clotheBorder, S.clotheInk] = was; }
     if (made.length === list.length && !S.noTrims) await sewTrims(list, made.map(g => S.pieces.find(q => q.garment === g)));
-    S.lastOutfit = { key, made: made.length, of: list.length };
-    toast(made.length === list.length ? set.name + " outfit: " + made.length + " garments on, from the skin out." : "The " + set.name.toLowerCase() + " outfit stopped after " + made.length + " of " + list.length + " garments. Ctrl+Z takes them off.", 5000); return made.length ? made : null;
+    S.lastOutfit = { key, job, age: job ? age : "", made: made.length, of: list.length };
+    toast(made.length === list.length ? called + " outfit: " + made.length + " garments on, from the skin out." : "The outfit (" + called + ") stopped after " + made.length + " of " + list.length + " garments. Ctrl+Z takes them off.", 5000); return made.length ? made : null;
   }
   $("clothe").addEventListener("click", () => clothe());
   // Fit accessories (fitting plan step 5): the picked piece, or every worn accessory, fitted onto the body and the new garment
