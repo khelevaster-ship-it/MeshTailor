@@ -213,7 +213,7 @@
   function sectionAt(field, y, opts) {
     const g = opts.grid, near = opts.near, lo = field.lo, s = [0, 0, 0, 0];
     const x0 = lo[0], z0 = lo[2], nx = Math.floor(field.nx * field.cs / g), nz = Math.floor(field.nz * field.cs / g), inside = new Uint8Array(nx * nz);
-    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (field.sample(x0 + i * g, y, z0 + k * g, s) && s[0] < 0) inside[i * nz + k] = 1;
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) if (field.sample(x0 + i * g, y, z0 + k * g, s) && s[0] < 0 && (!opts.within || inPoly(x0 + i * g, z0 + k * g, opts.within))) inside[i * nz + k] = 1;
     const lab = new Int32Array(nx * nz).fill(-1), parts = [];
     for (let c = 0; c < nx * nz; c++) if (inside[c] && lab[c] < 0) {
       const q = [c], cells = []; lab[c] = parts.length;
@@ -1193,14 +1193,14 @@
   // of the body (the fork reaches past it, below nought). Heights: the rise by the body's own, the leg by the body's leg; widths by
   // the seat's girth, and at the waist by the waist's. fit 0 to 1 brings the legs in toward the body's own legs + 8%
   function legPatternM(pf, L, field, u, fit) {
-    const B = pf.body, pat = pf.pattern, sp = Object.assign({}, LEGS[pf.garment]); for (const k of ["wo", "wi"]) if (Array.isArray(sp[k])) sp[k] = sp[k].find(c => pat.parts.filter(q => q.name === sp.front || q.name === sp.back).every(q => q.corners[c] !== undefined)) || sp[k][0]; const mm = u / 1000, H = L.H, notes = [], waistY = waistAt(field, L, u), hipY = L.crotch + 0.05 * H;
+    const B = pf.body, pat = pf.pattern, sp = Object.assign({}, LEGS[pf.garment]); const mm = u / 1000, H = L.H, notes = [], waistY = waistAt(field, L, u), hipY = L.crotch + 0.05 * H;
     const seat = Math.max(...[0.02, 0.05, 0.08].map(k => trunkGirth(L, L.crotch + k * H) || 0)), wg = trunkGirth(L, waistY), sW = seat / (B.seat * mm), sA = Math.max(sW * 0.9, wg / (B.waist * mm)), rise = (waistY - L.crotch) / (B.waistToUpperLeg * mm);
     const part = nm => { const q = pat.parts.find(z => z.name === nm); if (!q) throw new Error("the pattern has no " + nm); return q; }, yf = q => q.outline[q.corners[sp.fork]][1], forkPy = (yf(part(sp.front)) + yf(part(sp.back))) / 2, hemPy = q => (q.outline[q.corners[sp.lo]][1] + q.outline[q.corners[sp.li]][1]) / 2;
     const legPy = (B.waistToFloor - B.waistToUpperLeg), hemMax = Math.max(hemPy(part(sp.front)), hemPy(part(sp.back))) - forkPy; let sL = (L.crotch - L.ly) / (legPy * mm);
     const forkY = L.crotch - Math.max(0.004 * u, (sp.low ? 6 : forkPy - B.waistToUpperLeg) * rise * mm), low = L.ly + 0.018 * H; if (forkY - hemMax * sL * mm < low) { sL = (forkY - low) / (hemMax * mm); notes.push("the legs end at the ankle bone (the pattern reaches past the floor)"); }
     const up = sp.low ? B.waistToUpperLeg - forkPy : 0;   // (how far under the waist the drawing starts)
     const Y = py => py <= forkPy ? waistY - (waistY - forkY) * (py + up) / (forkPy + up) : forkY - (py - forkPy) * sL * mm;
-    const one = nm => { const q = part(nm), n = q.outline.length, x0 = q.outline[q.corners[sp.wi]][0], sg = Math.sign(q.outline[q.corners[sp.wo]][0] - x0), C = [sp.wo, sp.wi, sp.fork, sp.li, sp.lo].map(c => { if (q.corners[c] === undefined) throw new Error("the pattern's " + nm + " has no corner " + c); return q.corners[c]; });
+    const one = nm => { const q = part(nm), nameOf = k => (Array.isArray(sp[k]) ? sp[k].find(c => q.corners[c] !== undefined) || sp[k][0] : sp[k]), wo = nameOf("wo"), wi = nameOf("wi"), n = q.outline.length, x0 = q.outline[q.corners[wi]][0], sg = Math.sign(q.outline[q.corners[wo]][0] - x0), C = [wo, wi, sp.fork, sp.li, sp.lo].map(c => { if (q.corners[c] === undefined) throw new Error("the pattern's " + nm + " has no corner " + c); return q.corners[c]; });
       // (the outline from the side of the waist, over the top to the middle, down the crotch curve, the inseam, the hem, and up)
       const dir = ((C[1] - C[0] + n) % n) <= n / 2 && ((C[2] - C[0] + n) % n) > ((C[1] - C[0] + n) % n) ? 1 : -1, E = [];
       for (let e = 0; e < 5; e++) { const o = []; for (let i = C[e]; ; i = (i + dir + n) % n) { const z = q.outline[i], y = Y(z[1]), k = y >= waistY ? 1 : y <= hipY ? 0 : (y - hipY) / (waistY - hipY); o.push([(z[0] - x0) * sg * mm * (sW + (sA - sW) * k), y]); if (i === C[(e + 1) % 5]) break; } E.push(o); }
@@ -1319,13 +1319,15 @@
   }
   // a sash: a strip of cloth wound round the waist over everything already on, its ends lapped at the front (t.wide: its width in
   // metres). Cut from the wrap skirt's own cloth: the same rectangle's waist edge, a strip of it
+  // (the ring round the trunk alone, no further out than 5 cm from his own waist: wide sleeves hanging beside the hips are cloth too,
+  // and were belted in with it; break sashsleeve)
   function sashSheet(pf, L, field, u, t) {
-    const w = (t.wide || 0.05) * u, y0 = waistAt(field, L, u) - 0.5 * w, g = 0.0065 * u, ring = beltRing(field, y0, y0 + w, { grid: g, near: 0.02 * u }), fineRing = R => R.flatMap((p, i) => { const q = R[(i + 1) % R.length], n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (0.002 * u))); return Array.from({ length: n }, (_, k) => [p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n]); }), rows = ring.rows.map(r => fineRing(inflate(r, 0.004 * u).pts)), girth = Math.max(...rows.map(perim)), W = girth * 1.2, c = L.mid(L.crotch);
+    const w = (t.wide || 0.05) * u, y0 = waistAt(field, L, u) - 0.5 * w, g = 0.0065 * u, bare = field.bare && BRK !== "sashsleeve" ? sectionAt(Object.assign(Object.create(field), { D: field.bare }), y0 + 0.5 * w, { grid: g, near: -1 }) : null, ring = beltRing(field, y0, y0 + w, { grid: g, near: BRK === "sashsleeve" ? 0.02 * u : -1, within: bare ? inflate(bare, 0.05 * u).pts : null }), fineRing = R => R.flatMap((p, i) => { const q = R[(i + 1) % R.length], n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (0.002 * u))); return Array.from({ length: n }, (_, k) => [p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n]); }), rows = ring.rows.map(r => fineRing(inflate(r, 0.006 * u).pts)), girth = Math.max(...rows.map(perim)), W = girth * 1.2, c = L.mid(L.crotch);
     // (each height's own ring, from the front, slightly to the body's left, round by the back; by share of its length)
     const start = rows.map(R => { let i0 = 0, b = Infinity; R.forEach((q, i) => { const e = Math.abs(Math.atan2(q[0] - c[0], q[1] - c[1]) - 0.35); if (e < b) { b = e; i0 = i; } }); return i0; }), len = rows.map(perim);
     const at = (k, f) => { const R = rows[k]; let i = start[k], d = ((f % 1) + 1) % 1 * len[k]; for (;;) { const p = R[i], q = R[(i + 1) % R.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d <= l + 1e-9) return [p[0] + (q[0] - p[0]) * d / (l || 1), p[1] + (q[1] - p[1]) * d / (l || 1)]; d -= l; i = (i + 1) % R.length; } };
-    const place = (p, x, y) => { const q = at(Math.max(0, Math.min(rows.length - 1, Math.round((y - ring.y0) / 0.005))), (x - W) / girth), o = (0.001 + 0.009 * x / W) * u, dx = q[0] - c[0], dz = q[1] - c[1], l = Math.hypot(dx, dz) || 1; return [q[0] + dx / l * o, y, q[1] + dz / l * o]; };
-    return { parts: [{ edges: [{ pts: [[0, y0 + w], [W, y0 + w]], kind: "waist" }, { pts: [[W, y0 + w], [W, y0]], kind: "edge", corner: "waist" }, { pts: [[W, y0], [0, y0]], kind: "hem" }, { pts: [[0, y0], [0, y0 + w]], kind: "edge", corner: "hem" }] }], place, rings: [{ y: [y0 - 0.01 * u, y0 + w + 0.01 * u], by: 0.004, fold: 0.011 }], hold: "waist", mesh: 0.012, tight: true, hemY: y0, notes: [] };
+    const place = (p, x, y) => { const q = at(Math.max(0, Math.min(rows.length - 1, Math.round((y - ring.y0) / 0.005))), (x - W) / girth), o = (0.001 + 0.012 * x / W) * u, dx = q[0] - c[0], dz = q[1] - c[1], l = Math.hypot(dx, dz) || 1; return [q[0] + dx / l * o, y, q[1] + dz / l * o]; };
+    return { parts: [{ edges: [{ pts: [[0, y0 + w], [W, y0 + w]], kind: "waist" }, { pts: [[W, y0 + w], [W, y0]], kind: "edge", corner: "waist" }, { pts: [[W, y0], [0, y0]], kind: "hem" }, { pts: [[0, y0], [0, y0 + w]], kind: "edge", corner: "hem" }] }], place, rings: [{ y: [y0 - 0.01 * u, y0 + w + 0.01 * u], by: 0.006, fold: 0.014 }], hold: "waist", mesh: 0.012, tight: true, hemY: y0, notes: [] };
   }
   // a cape: the drawn half circle opened out flat round the neck and let fall on the shoulders, its two front corners pinned at the throat
   function capeSheet(pf, L, field, u, t, P) {
@@ -1371,7 +1373,7 @@
         cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: field, steps: 1, selfHit: s === (sub >> 1) || s === sub - 1 }); held.forEach((i, q) => { cl.x[i * 3 + 1] = cl.prev[i * 3 + 1] = ys[q]; cl.v[i * 3 + 1] = 0; }); still.forEach((i, q) => { for (let c = 0; c < 3; c++) { cl.x[i * 3 + c] = cl.prev[i * 3 + c] = put[q][c]; cl.v[i * 3 + c] = 0; } }); }
       if (opts.progress && f % 3 === 0) opts.progress("hang", 0, f); }
     field.exactOut(cl.x, 0.003 * u); if (field.tipsOut) { for (let k = 0; k < 3 && field.tipsOut(cl.x, 0.003 * u, 0.012 * u); k++); field.exactOut(cl.x, 0.003 * u); }
-    return { cloth: cl, mesh: M, band };
+    return { cloth: cl, mesh: M, band, pinned: held.concat(pins, still) };
   }
   // the whole step for a garment with legs; what it gives back is makeGarment's, each panel with its own points (a seam's points
   // are one place in space on both), laid out fronts and backs side by side as packPanels takes them
@@ -1384,7 +1386,10 @@
     const abs = pull.map(Math.abs).sort((a, b) => a - b), q95 = l => l[Math.floor(0.95 * (l.length - 1))], ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(X[i * 3 + 1]); ys.sort((a, b) => a - b);
     const own = new Map(), x = [], uv = [], side = [], kind = [], inBand = [], T = new Uint32Array(M.T.length); for (let i = 0; i < M.T.length; i++) { const v = M.T[i], p = M.tp[(i / 3) | 0], key = v * 4 + p; let o = own.get(key); if (o === undefined) { o = side.length; own.set(key, o); x.push(X[v * 3], X[v * 3 + 1], X[v * 3 + 2]); uv.push(M.FU[i * 2], M.FU[i * 2 + 1]); side.push(sheet ? m.parts[p].side || 1 : p < 2 ? 1 : -1); kind.push(M.kind[v]); inBand.push(r.band ? r.band.inBand[v] : 0); } T[i] = o; }
     const type = { family: sheet ? "sheet" : "trousers", guessed: "two", sure: true, shoulders: "two", belt: false, pattern: inp.pattern.garment, sizeFrom: z.id }, notes = ["drafted for the index's " + z.label.toLowerCase() + ", sized to this body"].concat(m.notes);
-    return { x: new Float32Array(x), T, uv: new Float32Array(uv), side: new Int8Array(side), kind, inBand: new Uint8Array(inBand), pattern: m, belt: null, type, sewn: { x: new Float32Array(X), T: M.T, kind: M.kind },
+    return { x: new Float32Array(x), T, uv: new Float32Array(uv), side: new Int8Array(side), kind, inBand: new Uint8Array(inBand), belt: null, type,
+      // (pins: where a wrap's tie, a sash, a cape's pin or a hood's crown is held, for the live cloth to hold it there too; the drawing's own
+      // placing rules stay here, as they cannot be passed between the page and its worker; break sheetsend)
+      pattern: sheet && BRK !== "sheetsend" ? { hemY: m.hemY, notes: m.notes, pins: (r.pinned || []).map(i => [X[i * 3], X[i * 3 + 1], X[i * 3 + 2]]) } : m, sewn: { x: new Float32Array(X), T: M.T, kind: M.kind },
       report: { fit: +(inp.fit || 0), shoulders: null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(X, M.T), inside: F.insideCount(X, 0.001 * u), strain95: q95(abs), pull95: q95(pull), strain95Out: q95(abs), strainUA95: 0, type, readNotes: notes } };
   }
 
@@ -1710,7 +1715,7 @@
     const dyed = (c, keepPaint) => { if (!dye) return; const L = 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2], r = L / cL, k = keepPaint && BRK !== "dyepaint" ? Math.max(0, Math.min(1, (L - cL - 10) / 40)) : 0;
       for (let q = 0; q < 3; q++) c[q] = (dye[q] * r) * (1 - k) + c[q] * k; };
     const bandM = sw.band.h * mu, gapM = (sw.bandHemGap || 0) * sc * unit, nkM = 0.6 * bandM, pxM = BRK === "bandscale" ? S / W : mu;
-    const emW = sw.emblem.w * mu, emH = sw.emblem.h * mu, emCy = neckLow - 0.05 * sc * unit - emH / 2;
+    const muE = sw.emblem.metresPerPixel ? sw.emblem.metresPerPixel * sc * unit : mu, emW = sw.emblem.w * muE, emH = sw.emblem.h * muE, emCy = neckLow - 0.05 * sc * unit - emH / 2;
     // (a picture coarser than the swatch takes the swatch shrunk to its scale first, box-averaged, so the band's lines do not
     // break up into dots; the cloth is read twice, the second time shifted, and the two mixed by a slow noise about 30 cm
     // across, so its repeat does not show as a grid on a big garment; break clothgrid)
@@ -1722,7 +1727,16 @@
     const hsh = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
     const vnoise = (x, y) => { const ix = Math.floor(x), iy = Math.floor(y), tx = x - ix, ty = y - iy, sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
       return (hsh(ix, iy) * (1 - sx) + hsh(ix + 1, iy) * sx) * (1 - sy) + (hsh(ix, iy + 1) * (1 - sx) + hsh(ix + 1, iy + 1) * sx) * sy; };
-    const nM = 0.3 * unit, c2 = [0, 0, 0, 0];
+    const nM = 0.3 * unit, c2 = [0, 0, 0, 0], at = (o.emblemAt || [0, 0]).map(q => q * unit), ct = Math.cos(o.emblemTurn || 0), st = Math.sin(o.emblemTurn || 0), lie = r => Math.max(0.15, Math.min(1, 0.55 + r / 260));
+    // (mud: o.mud 0 to 1; caked along the hem and thinning upward in uneven tongues, flung higher as drops, a few smears where hands
+    // are wiped; break nomud)
+    const mud = BRK === "nomud" ? 0 : o.mud || 0, MUD = o.mudColour || [74, 56, 40], fb = (x, y) => (vnoise(x, y) + 0.5 * vnoise(2 * x + 3, 2 * y + 5) + 0.25 * vnoise(4 * x + 9, 4 * y + 1)) / 1.75, ss = (a, b, v) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+    const mudAt = (x, h, back) => { const X = x / unit + (back ? 7.3 : 0), H = h / unit; if (H > 0.95) return 0;
+      const n = fb(X / 0.09, H / 0.16 + 3), f = fb(X / 0.012 + 40, H / 0.012), reach = (0.012 + 0.34 * n * n * n) * (0.5 + mud); let m = 0.92 * (1 - ss(0.35 * reach, 1.25 * reach, H + 0.10 * (f - 0.5)));
+      // (soaked in: a faint brown wash well above the crust)
+      m = Math.max(m, 0.38 * (1 - ss(0.1, 0.55, H + 0.25 * (n - 0.5))) * ss(0.25, 0.7, fb(X / 0.05 + 11, H / 0.07)));
+      for (const [cell, thr] of [[0.022, 0.50], [0.045, 0.66]]) { const cx = Math.floor(X / cell), cy = Math.floor(H / cell); for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const r1 = hsh(cx + a + 501, cy + b + 77), up = Math.max(0, 1 - (cy + b) * cell / 0.75); if (r1 < 1 - (1 - thr) * mud * up * up) continue; const dx = X - (cx + a + 0.2 + 0.6 * hsh(cx + a, cy + b + 9)) * cell, dy = (H - (cy + b + 0.2 + 0.6 * hsh(cx + a + 5, cy + b)) * cell) * 0.75, rr = cell * (0.06 + 0.22 * hsh(cx + a + 3, cy + b + 31) ** 2); m = Math.max(m, 0.85 * ss(1.15 * rr, 0.75 * rr, Math.hypot(dx, dy) + 0.12 * cell * (f - 0.5))); } }
+      return Math.min(0.94, m * (0.72 + 0.5 * f)) * Math.min(1, 1.4 * mud); };
     const c = [0, 0, 0, 0], e = [0, 0, 0, 0];
     for (let j = 0; j < W; j++) { const V = (j + 0.5) / W, py = (1 - V - 0.01) * S + y0;
       for (let i = 0; i < W; i++) { const Uu = (i + 0.5) / W, back = Uu >= 0.5, px = (Uu - 0.01 - (back ? 0.5 : 0)) * S + x0;
@@ -1741,9 +1755,13 @@
         if (!bandAt && o.cuffs !== false) for (const [a, b] of cuffLines) { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), t = ((px - a[0]) * dx + (py - a[1]) * dy) / (l * l);
           if (t < -0.02 || t > 1.02) continue; const dc = Math.abs((px - a[0]) * dy - (py - a[1]) * dx) / l - 0.01 * sc * unit;
           if (dc >= 0 && dc < nkM) { bandAt = [t * l / (pxF * 0.6), bandH - 1 - dc / (pxF * 0.6)]; break; } }
-        if (bandAt) { samp(bandI, bandAt[0], bandAt[1], true, false, e); dyed(e, true); for (let q = 0; q < 3; q++) c[q] = e[q]; }
+        if (bandAt) { samp(bandI, bandAt[0], bandAt[1], true, false, e); dyed(e, true); if (!sw.painted) for (let q = 0; q < 3; q++) c[q] = e[q];
+          // (a border of our own, ClothCore.border, is paint on the cloth: only where its paint lies, thinner in the weave's hollows)
+          else { const a = e[3] / 255 * lie(c[3]); for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - a) + e[q] * a * (0.75 + 0.25 * c[3] / 170); } }
         // the handprint on the chest (front only)
-        if (!back && o.emblem === true && Math.abs(px) < emW / 2 && Math.abs(py - emCy) < emH / 2) { samp(emI, (px + emW / 2) / emW * emI.w, (emCy + emH / 2 - py) / emH * emI.h, false, false, e);
+        // (o.emblemAt: metres to the side and up from there; o.emblemTurn: radians)
+        const ex = px - at[0], ey = py - emCy - at[1], ax = ex * ct + ey * st, ay = ey * ct - ex * st;
+        if (!back && o.emblem === true && Math.abs(ax) < emW / 2 && Math.abs(ay) < emH / 2) { samp(emI, (ax + emW / 2) / emW * emI.w, (emH / 2 - ay) / emH * emI.h, false, false, e); if (sw.painted) e[3] *= lie(c[3]);
           const a = e[3] / 255; for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - a) + e[q] * a; }
         // (wear: the edges faded and rubbed pale in the first centimetre, grubby above the hem to about a hand's height, both in
         // uneven patches, so a hem looks trodden and not outlined)
@@ -1753,6 +1771,7 @@
           for (const [a, b] of cuffLines) de = Math.min(de, segDist(px, py, a[0], a[1], b[0], b[1]));
           const rub = Math.max(0, 1 - de / ((0.004 + 0.012 * nf) * unit));
           for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - 0.30 * wear * grub) + (cm[q] * 0.25 + 150 - c[q] * 0.25) * 0.35 * wear * rub; }
+        if (mud) { const m = mudAt(px, py - hemY, back); if (m > 0) { const wet = 0.75 + 0.5 * vnoise(px / (0.006 * unit), py / (0.006 * unit) + 90); for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - m) + MUD[q] * wet * (0.8 + 0.2 * c[3] / 128) * m; c[3] = c[3] * (1 - 0.55 * m) + 0.55 * m * (110 + 60 * wet); } }
         if (rel) rel[j * W + i] = c[3];
         const o4 = (j * W + i) * 4; data[o4] = c[0]; data[o4 + 1] = c[1]; data[o4 + 2] = c[2]; data[o4 + 3] = 255; } }
     // the relief as a picture of slopes (a normal map, OpenGL's way up: green toward the top of the cloth), as strong as the
@@ -2122,7 +2141,9 @@
       cold_forest: { name: "Cold forest", man: [L("trousers", 0, "hide", [100, 82, 66]), L("t_tunic", 0.25, "hide", [104, 92, 62], { hem: 0.25, flare: 1.25, belt: true }), tie("hide", [92, 68, 44], 0.045), L("hood_with_cape", 0, "hide", [100, 82, 66])], woman: [L("trousers", 0, "hide", [100, 82, 66]), L("t_tunic", 0.5, "hide", [104, 92, 62], { hem: 0.25, flare: 1.25, belt: true }), tie("hide", [92, 68, 44], 0.045), L("hood_with_cape", 0, "hide", [100, 82, 66])], child: [L("trousers", 0, "hide", [100, 82, 66]), L("t_tunic", 0.25, "hide", [104, 92, 62], { hem: 0.33, flare: 1.25, belt: true }), tie("hide", [92, 68, 44], 0.045), L("hood_with_cape", 0, "hide", [100, 82, 66])] },
     };
   })();
-  const api = { OUTFITS, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  // how far out each pattern is worn: a new garment goes over everything on the body with a lower number, and under the rest
+  const LAYER = { trousers: 0, leggings: 0, shorts: 0, wrap_skirt: 1, tabard: 3, sash: 4, shoulder_cape: 5, hood_with_cape: 5 }, layerOf = key => (LAYER[key] === undefined ? 2 : LAYER[key]);
+  const api = { layerOf, OUTFITS, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);

@@ -1597,6 +1597,9 @@
     if (p.refCut) { const R = p.refCut; return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: new Float32Array(R.cut), from: { P: new Float32Array(R.from.P), T: new Uint32Array(R.from.T) },
       extras: R.extras.map(e => new Float32Array(e)), covers: [], coverNames: [], shoulders: o.gType || null, fit: S.noGarmentFit ? 0 : (o.gFit || 0) / 100, fine: o.gQuick ? 0 : 1, finish: garmentFinishInput(p, ptsOf) }; }
     return { u: S.unit, body: { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, cut: ptsOf(p), pattern: o.pattern && (window.MeshTailorPatterns || {})[o.pattern] ? Object.assign({ wearer: garmentWearer() }, window.MeshTailorPatterns[o.pattern]) : null,
+      // (what the new garment is cut to: its length, flare and belt; and the garments made before it that are worn further in, which
+      // it is measured and hung over; flag noUnderGarments: as if on bare skin)
+      tailor: o.tailor || null, under: o.pattern && !S.noUnderGarments ? S.pieces.filter(q => q !== p && q.garment && q.role === "cloth" && !q.aside && q.opts.pattern && GarmentCore.layerOf(q.opts.pattern) < GarmentCore.layerOf(o.pattern)).map(q => ({ x: ptsOf(q), T: new Uint32Array(q.mesh.geometry.index.array) })) : [],
       extras: S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && (!q.aside || !S.noAsDrawn) && pieceKind(q) === "belt").map(ptsOf),
       // every other worn piece (a pelt, a strap, a cape): a shoulder bare in the cut but under a wide one is read as covered, not sure
       ...(() => { const pn = garmentPaintName(p), cv = S.pieces.filter(q => q !== p && q.role !== "body" && q.role !== "hidden" && (!q.aside || !S.noAsDrawn) && q.name !== pn && pieceKind(q) !== "belt" && pieceKind(q) !== "none");
@@ -1788,10 +1791,13 @@
       // a skirt has no shoulders to hang from: its waist edge is pinned, as its tie would hold it, so it does not slide down
       // when the live cloth wakes (it went 6 to 9 cm; Clear pins lets it go; flag noWaistPins, break waistpins)
       if (r.pattern.skirt && p.cloth && !S.noWaistPins) { const c = p.cloth; for (let i = 0; i < c.n; i++) if (v.set(c.x[i * 3], c.x[i * 3 + 1], c.x[i * 3 + 2]).applyMatrix4(p.mesh.matrixWorld).y > r.pattern.waistY - 0.003 * S.unit) c.pin[i] = 1; }
+      // (a wrap's tie, a sash, a cape's pin and a hood's crown are held the same way)
+      if (r.pattern.pins && p.cloth && !S.noWaistPins) { const c = p.cloth, near = new Set(), key = (x, y, z) => [x, y, z].map(q => Math.round(q / (0.002 * S.unit))).join(); for (const q of r.pattern.pins) for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let d = -1; d < 2; d++) near.add([q[0], q[1], q[2]].map((w, k) => Math.round(w / (0.002 * S.unit)) + [a, b, d][k]).join());
+        for (let i = 0; i < c.n; i++) { v.set(c.x[i * 3], c.x[i * 3 + 1], c.x[i * 3 + 2]).applyMatrix4(p.mesh.matrixWorld); if (near.has(key(v.x, v.y, v.z))) c.pin[i] = 1; } }
       writeMesh(p, true); wearFittedOver(p);
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty(); if (S.pieces.some(q => q.fit)) noteFitShape();
       const rep = r.report;
-      toast("New " + p.name + ": " + ({ two: "two shoulders", one: "one shoulder", skirt: "a skirt" }[r.type.shoulders]) + (p.garment.painted ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
+      toast("New " + p.name + ": " + (p.opts.pattern ? "from its drawn pattern" : { two: "two shoulders", one: "one shoulder", skirt: "a skirt" }[r.type.shoulders]) + (p.garment.painted && p.garment.paintFrom ? ", painted from " + p.garment.paintFrom : "") + (p.garment.finished.length ? ", " + p.garment.finished.join(", ") + " fitted onto it" : "") + (p.garment.leftOff ? ", " + p.garment.leftOff.join(", ") + " left off (" + garmentWearer() + ": belt and boots only)" : "") + ", " + rep.n.toLocaleString("en-US") + " points, " + rep.inside + " inside the body, " + rep.cross + " folded through itself, stretch " + (rep.strain95 * 100).toFixed(1) + "%. Ctrl+Z goes back to the cut.", 6000);
       return p.garment;
     } catch (e) { toast(e.message === "stopped" ? "Stopped. The cut is as it was." : "The new garment could not be made: " + e.message, 5000); return null; }
     finally { S.garmentBusy = false; S.garmentStop = null; $("making").hidden = true; $("newGarment").disabled = false; }
@@ -1816,20 +1822,25 @@
   // tools/make_garment_pictures.js): [key, button id, name, what it is, the piece's name]
   const GARMENTS = [["t_tunic", "clotheTunic", "T-tunic", "Knee length, long sleeves", "Tunic"], ["shift", "clotheDress", "Shift dress", "Mid-calf, elbow sleeves", "Dress"], ["long_robe", "clotheRobe", "Long robe", "Floor length, bell sleeves", "Robe"],
     ["roman_tunic", "clotheRoman", "Roman tunic", "Wide, belted, no sleeves", "Roman tunic"], ["chiton", "clotheChiton", "Chiton", "Greek, floor length, belted", "Chiton"], ["tabard", "clotheTabard", "Tabard", "Open sides, worn over clothes", "Tabard"], ["tank_top", "clotheTank", "Tank top", "Close fitting, hip length", "Tank top"],
-    ["trousers", "clotheTrousers", "Trousers", "Waist to ankle, straight leg", "Trousers"], ["leggings", "clotheLeggings", "Leggings", "Close fitting, waist to ankle", "Leggings"], ["shorts", "clotheShorts", "Shorts", "Short leg, low waist", "Shorts"]];
+    ["trousers", "clotheTrousers", "Trousers", "Waist to ankle, straight leg", "Trousers"], ["leggings", "clotheLeggings", "Leggings", "Close fitting, waist to ankle", "Leggings"],
+    ["wrap_skirt", "clotheWrap", "Wrap skirt", "Wound round, slanted hem", "Wrap skirt", { hem: 0.37, slant: 0.1 }], ["one_strap", "clotheOneStrap", "One-strap top", "Short, one shoulder bare", "One-strap top", { hem: 0.64, crop: true, oneShoulder: true }, "tank_top"],
+    ["sash", "clotheSash", "Sash", "Goes on over the rest", "Sash", { wide: 0.05 }], ["shoulder_cape", "clotheCape", "Shoulder cape", "Half circle, pinned in front", "Shoulder cape"], ["hood_with_cape", "clotheHood", "Hood", "Medieval, with a short cape", "Hood"]];
+  // whole outfits, a base for each climate (GarmentCore.OUTFITS), a button each; the man's, the woman's or the child's by the body
+  const OUTFIT_ABOUT = { temperate: "Belted tunic or dress", grassland: "Full tunic, sash, trousers", hot_dry: "Wide robe, belted", hot_wet: "Wrap skirt, one-strap top", mountain: "Tunic, leggings, cape", cold_forest: "Hide coat, trousers, hood" };
+  (() => { for (const key in GarmentCore.OUTFITS) { const b = document.createElement("button"); b.id = "outfit_" + key; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/outfits/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = GarmentCore.OUTFITS[key].name; w.textContent = OUTFIT_ABOUT[key] || ""; b.append(im, n, w); $("outfitGrid").append(b); } })();
   (() => { for (const [key, id, name, what] of GARMENTS) { const b = document.createElement("button"); b.id = id; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/garments/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = name; w.textContent = what; b.append(im, n, w); $("clotheGrid").append(b); } })();
   function clotheCard() {
     return new Promise(res => { const box = $("clotheCard"); box.hidden = false; S.clotheCardOpen = true;
-      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheRefTunic").onclick = $("clotheRefDress").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; for (const g of GARMENTS) $(g[1]).onclick = null; res(v); };
+      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheRefTunic").onclick = $("clotheRefDress").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; for (const g of GARMENTS) $(g[1]).onclick = null; for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = null; res(v); };
       const cp = $("clothePaint"); cp.value = S.clothePaint || ""; cp.onchange = () => { S.clothePaint = cp.value || null; try { localStorage.setItem("meshtailor:clothePaint", cp.value); } catch (e) {} if (cp.value === "own") { dy.value = "undyed"; keep(); } clotheDyeRow(); };
       if (S.clotheDye === undefined) S.clotheDye = "red_ochre"; const dy = $("clotheDye"), dc = $("clotheDyeColour"), keep = () => { S.clotheDye = dy.value === "custom" ? dc.value : dy.value; dc.hidden = dy.value !== "custom"; };
       if (S.clotheDye[0] === "#") { dy.value = "custom"; dc.value = S.clotheDye; } else dy.value = S.clotheDye; dy.onchange = dc.oninput = keep; keep(); $("clotheWorn").checked = S.clotheWorn !== false; $("clotheWorn").onchange = () => { S.clotheWorn = $("clotheWorn").checked; };
       $("clotheOwnPick").onclick = () => $("clotheOwnFile").click(); $("clotheOwnFile").onchange = e => { const f = e.target.files[0]; if (f) ownCloth(f); e.target.value = ""; }; $("clotheOwnWide").onchange = () => { S.ownClothWide = Math.max(1, Math.min(300, +$("clotheOwnWide").value || 20)); };
       clotheDyeRow();
-      for (const [key, id] of GARMENTS) $(id).onclick = () => done(key); $("clotheRefTunic").onclick = () => done("tunic"); $("clotheRefDress").onclick = () => done("dress"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
+      for (const [key, id] of GARMENTS) $(id).onclick = () => done(key); for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = () => done("outfit:" + k); $("clotheRefTunic").onclick = () => done("tunic"); $("clotheRefDress").onclick = () => done("dress"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
       // (the pattern the figure's own garment is labelled with is offered first: a piece cut as Dress in MeshShears offers the
       // dress; flag noPatternByLabel, break patternlabel)
-      const want = S.noPatternByLabel ? "tunic" : clothePatternOf(); ["Tunic", "Dress", "Robe", "Toga"].forEach(k => $("clothe" + k).classList.toggle("primary", k.toLowerCase() === want)); $("clothe" + want[0].toUpperCase() + want.slice(1)).focus(); });
+      const want = S.noPatternByLabel ? "tunic" : clothePatternOf(); ["Tunic", "Dress", "Robe", "Toga"].forEach(k => $("clothe" + k).classList.toggle("primary", k.toLowerCase() === want)); $("clothe" + want[0].toUpperCase() + want.slice(1)).focus({ preventScroll: true }); document.querySelector(".clothegrids").scrollTop = 0; });
   }
   // which built-in pattern the figure's own garment asks for, by its label: dress (dress, gown, frock), toga (one shoulder), else tunic
   function clothePatternOf() {
@@ -1867,6 +1878,7 @@
     kind = kind || await clotheCard(); if (!kind) return null;
     // (a tunic and a dress from the pattern index's own T-tunic and shift, 22 Dec 2026, Joel's card "Remake both from our patterns";
     // "tunic" and "dress" are the two cut from the test model's figures, kept under their own names)
+    if (kind.startsWith("outfit:")) return clotheOutfit(kind.slice(7));
     if (kind === "robe") kind = "long_robe"; if (GARMENTS.some(g => g[0] === kind)) return clotheFromPattern(kind);
     const name = kind === "toga" ? "Toga" : kind === "dress" ? "Dress" : "Tunic";
     showLoading("Putting the reference " + name.toLowerCase() + " on the body…"); await new Promise(r => setTimeout(r, 30));
@@ -1896,14 +1908,26 @@
   // made in place of the figure's own garment cut (its paint, its belt), or of a plain stand-in when it has none, from the
   // pattern drafted for the index body nearest this one and sized to it (in the background, like any new garment)
   async function loadPattern(key) { if (!(window.MeshTailorPatterns || {})[key]) await testScript("patterns/" + key + ".js"); return window.MeshTailorPatterns[key]; }
-  async function clotheFromPattern(key) {
+  async function clotheFromPattern(name, o) {
+    o = o || {}; const entry = GARMENTS.find(g => g[0] === name) || [], key = entry[6] || name, tailor = o.tailor || entry[5] || null;
     try { await loadPattern(key); } catch (e) { toast("The " + key.replace(/_/g, " ") + " pattern could not be read: " + e.message, 4000); return null; }
-    let p = S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && (FitCore.garmentByName(q.name) || {}).family === "tunic");
-    if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); const nm = (GARMENTS.find(g => g[0] === key) || [])[4] || "Garment"; m.name = nm;
+    let p = o.fresh || GarmentCore.layerOf(key) !== 2 ? null : S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && (FitCore.garmentByName(q.name) || {}).family === "tunic");
+    if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); const nm = entry[4] || "Garment"; m.name = nm;
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], nm + ".glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
     clothePaintOnto(p);
-    p.opts.pattern = key; p.opts.gType = "two"; if (!p.opts.gFit && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
+    p.opts.pattern = key; if (tailor) p.opts.tailor = tailor; if (o.fit !== undefined) p.opts.gFit = Math.round(100 * o.fit); if (S.outfitQuick) p.opts.gQuick = true; p.opts.gType = "two"; if (!p.opts.gFit && o.fit === undefined && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
     return newGarment(p);
+  }
+  // a whole outfit: its garments one after the other from the skin out, each hung over those before it, in the outfit's own cloth and
+  // dyes (the card's Cloth choice is left as it was)
+  async function clotheOutfit(key) {
+    const body = S.pieces.find(q => q.role === "body"), set = GarmentCore.OUTFITS[key], w = garmentWearer(), list = set[w] || set[/woman/.test(w || "") ? "woman" : "man"], was = [S.clothePaint, S.clotheDye], made = [];
+    // (what the figure wore before, cut or made, is put away: an outfit is the whole of its clothes; Ctrl+Z brings it back)
+    const off = S.pieces.filter(q => q.role !== "body" && q.role !== "hidden" && (q.garment || FitCore.garmentByName(q.name))); if (off.length) { pushUndo(set.name + " outfit"); off.forEach(q => { q.role = "hidden"; }); afterPiecesChanged(false); }
+    try { for (const l of list) { S.clothePaint = l.cloth; S.clotheDye = "#" + l.dye.map(v => v.toString(16).padStart(2, "0")).join(""); const g = await clotheFromPattern(l.pattern, { fresh: true, fit: l.fit, tailor: l.tailor }); if (!g || !S.pieces.includes(body)) break; made.push(g); } }
+    finally { S.clothePaint = was[0]; S.clotheDye = was[1]; }
+    S.lastOutfit = { key, made: made.length, of: list.length };
+    toast(made.length === list.length ? set.name + " outfit: " + made.length + " garments on, from the skin out." : "The " + set.name.toLowerCase() + " outfit stopped after " + made.length + " of " + list.length + " garments. Ctrl+Z takes them off.", 5000); return made.length ? made : null;
   }
   $("clothe").addEventListener("click", () => clothe());
   // Fit accessories (fitting plan step 5): the picked piece, or every worn accessory, fitted onto the body and the new garment
@@ -4014,6 +4038,6 @@
   requestAnimationFrame(frame);
 
   // hooks for the checks
-  window.__clothpinApi = { clothe, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { clothe, clotheFromPattern, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();
