@@ -1,6 +1,6 @@
 // Clothe: a tunic or a toga on any body from our own references, never a made-up shape (Joel 1 Dec: "how are we just making
 // things up when we hhave references"): node test/clothe_checks.js
-//   (BREAK=<name> makes one feature wrong on purpose: clothegrade shouldertip bodyhit gradefit; the page's button: test/clothe_page_checks.js)
+//   (BREAK=<name> makes one feature wrong on purpose: clothegrade shouldertip bodyhit lastpush gradefit; the page's button: test/clothe_page_checks.js)
 // The references: Tobb's tunic and belt on his body (test_model/tobb_*.js) and the one-cloth toga cut in Marvelous Designer
 // from the developer's sketch on the boy (test_model/boy_toga.js). Each is brought to the test man's and the test child's
 // height (test/fit_fixtures.js) and graded to them the way the Clothe button does it, quick (no full-detail pass).
@@ -33,7 +33,7 @@ ok("kind: Tobb's tunic comes out covering both shoulders and the boy's toga one 
   ks.every(k => R[k].r && (/tunic/.test(k) ? R[k].r.type.shoulders === "two" && R[k].cov[0] && R[k].cov[1] : R[k].r.type.shoulders === "one" && R[k].cov[0] !== R[k].cov[1])), ks.map(fmt).join(" | "));
 // 2. it goes on: round the chest and hip with room (1.03x to 1.7x the body's girth), nothing inside the body, not folded
 // through itself, not stretched (95% of the cloth under 5%)
-ok("fit: each goes round the chest and hip with room, nothing inside the body or folded through, stretch under 5% (break bodyhit)",
+ok("fit: each goes round the chest and hip with room, nothing inside the body or folded through, stretch under 5% (breaks bodyhit, lastpush)",
   ks.every(k => { const q = R[k]; return q.r && q.chest > 1.03 && q.chest < 1.7 && q.hip > 1.03 && q.hip < 1.7 && q.r.report.inside === 0 && q.r.report.cross === 0 && q.r.report.strain95 < 0.05; }), "");
 // 3. its length is the reference's: the hem at the same share of the height as on the body it was made on (within 5%)
 ok("length: each hem hangs where the reference's does, as a share of the height (within 0.05 H) (break bodyhit)",

@@ -1075,8 +1075,11 @@
   // a few mm across) is smoothed out: only the points within three steps of it, a few rounds, then kept off the skin
   // (break crumple). Moves cloth at most about a centimetre; nothing else is touched.
   function smoothCrumples(field, u, x, T) {
+    // (last of all, the few points left a millimetre or two under the skin, or under the clothes below, are lifted 1 mm out of it: two of a
+    // child's toga and two at the crotch seam of a tall man's trousers, 22 Dec 2026; break lastpush)
+    const lift = () => { if (BRK !== "lastpush") for (let k = 0; k < 2; k++) field.pushOut(x, 0.001 * u); };
     let L = []; selfCrossings(x, T, L); const out = { before: L.length, moved: 0 };
-    if (!L.length) { out.after = 0; return out; }
+    if (!L.length) { lift(); out.after = 0; return out; }
     const n = x.length / 3, nb = Array.from({ length: n }, () => new Set());
     for (let q = 0; q < T.length; q += 3) for (let k = 0; k < 3; k++) { const a = T[q + k], c = T[q + (k + 1) % 3]; nb[a].add(c); nb[c].add(a); }
     for (let round = 0; round < 4 && L.length; round++) {
@@ -1089,7 +1092,7 @@
         x.set(y); field.exactOut(x, 0.003 * u); }
       L = []; selfCrossings(x, T, L);
     }
-    out.after = L.length; return out;
+    lift(); out.after = L.length; return out;
   }
   // the cloth under the arm is drawn in to the side of the trunk (17 Dec 2026, every garment walking; Joel's card "Fit tighter
   // under the arm"): in the walk the upper arm comes within 0.8 cm of the chest, but a two-panel tunic or dress stood 1 to 2.6 cm
@@ -1460,7 +1463,7 @@
       // (pins: where a wrap's tie, a sash, a cape's pin or a hood's crown is held, for the live cloth to hold it there too; the drawing's own
       // placing rules stay here, as they cannot be passed between the page and its worker; break sheetsend)
       pattern: sheet && BRK !== "sheetsend" ? { hemY: m.hemY, notes: m.notes, pins: (r.pinned || []).map(i => [X[i * 3], X[i * 3 + 1], X[i * 3 + 2]]) } : m, sewn: { x: new Float32Array(X), T: M.T, kind: M.kind },
-      report: { fit: +(inp.fit || 0), shoulders: null, ears, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(X, M.T), inside: F.insideCount(r.fixed && r.fixed.length ? X.filter((_, i) => !r.fixed.includes((i / 3) | 0)) : X, 0.001 * u), strain95: q95(abs), pull95: q95(pull), strain95Out: q95(abs), strainUA95: 0, type, readNotes: notes } };
+      report: { fit: +(inp.fit || 0), shoulders: null, ears, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(X, M.T), inside: (/hood|cap$/.test(inp.pattern.garment) ? wornOver(D, u, inp.body, inp.under) : F).insideCount(r.fixed && r.fixed.length ? X.filter((_, i) => !r.fixed.includes((i / 3) | 0)) : X, 0.001 * u), strain95: q95(abs), pull95: q95(pull), strain95Out: q95(abs), strainUA95: 0, type, readNotes: notes } };
   }
 
   // MeshTailor's "New garment" step, the whole route in one call (the page, its worker and the checks all use this):

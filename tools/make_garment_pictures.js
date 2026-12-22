@@ -6,7 +6,7 @@ const fs = require("fs"), path = require("path"), R = path.join(__dirname, "..")
 global.window = global.window || {};
 // [pattern, body, How close, cloth, dye]
 const ALL = [["t_tunic", "man", 0.5, "linen", "red_ochre"], ["shift", "woman", 0.5, "linen", "yellow_ochre"], ["long_robe", "man", 0.75, "wool", "umber"], ["roman_tunic", "man", 0, "linen", "undyed"], ["chiton", "woman", 0, "linen", "#46688c"], ["tabard", "man", 0, "wool", "#7a2430"], ["tank_top", "man", 0.5, "linen", "charcoal"],
-  ["trousers", "man", 0, "wool", "umber"], ["leggings", "man", 0, "wool", "charcoal"], ["shorts", "man", 0, "linen", "#46688c"]];
+  ["trousers", "man", 0, "wool", "umber"], ["leggings", "man", 0, "wool", "charcoal"]];
 // worn over others, or a whole outfit: the climate outfit it comes from (docs/img/outfits/<climate>.jpg is the outfit itself), and
 // which of its layers the picture is of (the ones under it are drawn in plain undyed linen)
 const WORN = { wrap_skirt: ["hot_wet", "wrap_skirt"], one_strap: ["hot_wet", "tank_top"], sash: ["grassland", "sash"], shoulder_cape: ["mountain", "shoulder_cape"], hood_with_cape: ["hot_dry", "hood_with_cape"], fitted_hood: ["cold_forest", "fitted_hood"], gored_cap: ["mountain", "gored_cap"] };
