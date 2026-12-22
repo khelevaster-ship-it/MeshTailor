@@ -354,6 +354,9 @@
     return n;
   }
   function afterPiecesChanged(frame) {
+    // (a trim goes with the garment it is sewn on: put away when that is, and back on with it; flag noTrimWith, break trimwith)
+    if (!S.noTrimWith) for (const p of S.pieces) if (p.trimOf) { const on = S.pieces.find(q => q !== p && q.name === p.trimOf), off = !on || on.role === "hidden"; if (off && p.role !== "hidden") { p.role = "hidden"; p.trimOff = true; } else if (!off && p.role === "hidden" && p.trimOff) { p.role = "solid"; p.trimOff = false; } }
+
     if (poseView) closePose(); setPoseStatus();
     const body = S.pieces.find(p => p.role === "body");
     const box = new THREE.Box3();
@@ -1627,9 +1630,9 @@
     return own && hasPicture(p) ? p.name : null;
   }
   // who the body is (kept with the body): men and women wear all the gear, elders and children only the belt and boots
-  // (GarmentCore.GEAR_BY_WEARER); left unset, a body under 1.45 m is a child, any other a man
+  // (GarmentCore.GEAR_BY_WEARER); left unset, a body under 1.45 m is a child, any other a man or a woman by its build
   function garmentWearer() { const b = S.pieces.find(q => q.role === "body"); if (!b) return null;
-    if (b.opts.wearer) return b.opts.wearer; const P = bodySurf(b).P; return GarmentCore.guessWearer(P, S.unit); }
+    if (b.opts.wearer) return b.opts.wearer; const sf = bodySurf(b), k = S.unit + ":" + sf.P.length + ":" + sf.P[1] + ":" + sf.P[sf.P.length - 2]; if (!b.wearerRead || b.wearerRead[0] !== k) b.wearerRead = [k, GarmentCore.readWearer(DrapeCore, new Float32Array(sf.P), new Uint32Array(sf.T), S.unit)]; return b.wearerRead[1]; }
   // the dye of the band's cloth a garment is painted in (a key of GarmentCore.BAND_PALETTE), or null for the reference's (or
   // the cut's) own paint: the piece's own choice, else Clothe's Cloth choice; a garment with no paint of its own to carry (the
   // long robe from the pattern index) takes the band's cloth in red ochre rather than a plain colour
@@ -1939,7 +1942,7 @@
     const trims = TrimCore.forOutfit(GarmentCore, DrapeCore, list, made.map(q => ({ x: at(q), T: new Uint32Array(q.mesh.geometry.index.array) })), { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, S.unit), px = 512, mpp = 0.0008;
     for (const t of trims) { const sw = ClothCore.makeCloth(t.cloth, { dye: t.dye, seed: 9, px, mpp }), cv = document.createElement("canvas"); cv.width = cv.height = px; const im = new ImageData(new Uint8ClampedArray(sw.cloth.data), px, px); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; cv.getContext("2d").putImageData(im, 0, 0);
       const map = new THREE.CanvasTexture(cv); map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.flipY = false; const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(t.x, 3)); g.setAttribute("uv", new THREE.BufferAttribute(t.uv.map(q => q / (px * mpp * S.unit)), 2)); g.setIndex(new THREE.BufferAttribute(t.T, 1)); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })); m.name = t.name; const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], t.name + ".glb")], { inPlace: true, quiet: true }); const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (p) { p.role = "solid"; p.opts.kind = "none"; p.trimOf = made[t.on].name; } }
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })); m.name = t.name; const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], t.name + ".glb")], { inPlace: true, quiet: true }); const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (p) { p.role = "solid"; p.opts.kind = "none"; p.trimOf = made[t.on].name; p.bendOn = made[t.bend].name; } }
     afterPiecesChanged(false); return trims.length;
   }
   // a whole outfit: its garments one after the other from the skin out, each hung over those before it, in the outfit's own cloth and
@@ -3529,7 +3532,9 @@
       belowHips = (i, P) => (P[i * 3] - hj.x) * F.up.x + (P[i * 3 + 1] - hj.y) * F.up.y + (P[i * 3 + 2] - hj.z) * F.up.z < 0; } }
     // (the swing bones (body_core addSwingBones): their chains and the capsules round the body, for loose cloth; flag noSwing)
     let swRig = null; if (!S.noSwing) { const r0 = boneRoles(sk); if (r0.ok) swRig = RigCore.swingRig(sk.bones, W.map(m => new THREE.Vector3().setFromMatrixPosition(m)), r0.map, bodyW, S.unit); }
-    const parts = [];
+    const parts = []; let sewnOn = null;
+    // the garment a trim is sewn on, rigged (already in this group, or on its own when one piece alone is asked for)
+    const trimBase = p => { if (!p.trimOf || S.noTrimBend) return null; const at = nm => S.pieces.find(q => q !== p && q.name === nm && q.role !== "hidden" && !q.aside), on = (S.noEndBend ? null : at(p.bendOn)) || at(p.trimOf); if (!on) return null; const r = parts.find(q => q.p === on); if (r) return r; const g2 = riggedGroup(false, on, exact); return g2 && g2.parts.find(q => q.p === on) || null; };
     for (const p of S.pieces) {
       if (p.role === "hidden" || (p.aside && !S.noAsideExport) || (p.role === "body" && p !== body)) continue;
       if (p === body && !includeBody) continue;
@@ -3550,6 +3555,10 @@
       else if (p.rig && p.rig.skel !== sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth" && p.rig.skel.bones.every(b => byName.has(b.name))) {
         const re = p.rig.skel.bones.map(b => byName.get(b.name)), idx = new Uint16Array(p.rig.idx.length); for (let i = 0; i < idx.length; i++) idx[i] = re[p.rig.idx[i]]; wt = { idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
       else if (p.rig && p.rig.skel === sk && p.rig.idx.length / (p.rig.k || 4) === n && p.mesh.matrix.equals(new THREE.Matrix4()) && p.role !== "cloth") { wt = { idx: p.rig.idx, w: p.rig.w, k: p.rig.k || 4 }; how = "own"; }
+      else if ((sewnOn = trimBase(p))) {
+        // (fur, a leg wrap, a cap's band, a sash's end: it bends with the cloth it is sewn on, point for point, so it takes that
+        // garment's weights at the nearest place, not the skin's; flag noTrimBend, break trimbend)
+        const { idx, w } = RigCore.transferWeights({ P: sewnOn.rest, T: sewnOn.T, idx: sewnOn.idx, w: sewnOn.w, k: sewnOn.k }, G, geo.index ? geo.index.array : null, { smooth: 0, k: sewnOn.k }); wt = { idx, w, k: sewnOn.k }; how = "as " + sewnOn.p.name; }
       else {
         // (a fitted piece follows the bones its own fit kind says: a belt, boots, a strap or a pelt take the body's weights
         // under them so they bend at the waist, knee and ankle with it; a knife or buckle (a rigid fit) stays on one bone.
@@ -3795,7 +3804,7 @@
       for (const p of S.pieces) if (p.role === "body") p.role = "hidden";
       const name = "new_body_" + (label || "set").replace(/\W+/g, "_") + ".glb";
       await openFiles([new File([bytes], name)], { inPlace: true, quiet: true });
-      const nb = rigBody(); setPoseStatus();
+      const nb = rigBody(); setPoseStatus(); if (nb && nb.name && values && values.gender !== undefined && b.height >= 1.45) nb.opts.wearer = values.gender < 0.5 ? "woman" : "man";
       toast("New body, " + (b.height).toFixed(2) + " m" + (nb && nb.rig.auto ? ", with the game skeleton (" + nb.rig.skel.bones.length + " bones)" : "") + ". The old body is hidden (Hidden in the list).", 5000);
       return b;
     } catch (e) { toast(e.message || String(e), 6000); console.error(e); return null; }
@@ -3884,7 +3893,7 @@
   function stateJson() {
     return { version: 1, tool: "MeshTailor", pins: pinNotes ? pinNotes.get() : null, steps: S.doneSteps, joints: S.noJointSave ? null : S.jointsByClick, grav: S.grav, gStrength: S.gStrength, handCm: S.handCm, live: S.live ? S.pieces.indexOf(S.live) : -1,
       files: S.files.map(f => f.name),
-      pieces: S.pieces.map(p => ({ name: p.name, file: p.file, role: p.role, opts: p.opts, everLive: p.everLive, layer: p.layer, aside: !!p.aside,
+      pieces: S.pieces.map(p => ({ name: p.name, file: p.file, role: p.role, opts: p.opts, trimOf: p.trimOf, bendOn: p.bendOn, trimOff: p.trimOff, everLive: p.everLive, layer: p.layer, aside: !!p.aside,
         pos: p.mesh.position.toArray(), quat: p.mesh.quaternion.toArray(), scale: p.mesh.scale.toArray(),
         stitch: p.stitch && p.stitch.length ? p.stitch.map(s => ({ i: s.i, to: S.pieces.findIndex(q => q.id === s.to), l: s.l })).filter(s => s.to >= 0) : null,
         attach: !S.noAttachSave && p.attach && p.attach.length ? p.attach.map(a => ({ to: S.pieces.findIndex(q => q.id === a.to), rel: a.rel })).filter(a => a.to >= 0) : null,
@@ -3909,7 +3918,7 @@
     const order = st.pieces.map(q => { const p = match(q); if (p) used.add(p); return p; });
     st.pieces.forEach((q, i) => {
       const p = order[i]; if (!p) return;
-      p.role = q.role; Object.assign(p.opts, q.opts); p.everLive = !!q.everLive; p.aside = !!q.aside; if (q.layer !== undefined && q.layer !== null) p.layer = q.layer;
+      p.role = q.role; Object.assign(p.opts, q.opts); if (q.trimOf) { p.trimOf = q.trimOf; p.bendOn = q.bendOn; p.trimOff = !!q.trimOff; } p.everLive = !!q.everLive; p.aside = !!q.aside; if (q.layer !== undefined && q.layer !== null) p.layer = q.layer;
       p.mesh.position.fromArray(q.pos); p.mesh.quaternion.fromArray(q.quat); p.mesh.scale.fromArray(q.scale);
       if (q.oneLayer) setPieceGeometry(p, { P: new Float32Array(unb64(q.oneLayer.P).buffer), UV: q.oneLayer.UV ? new Float32Array(unb64(q.oneLayer.UV).buffer) : null, T: new Uint32Array(unb64(q.oneLayer.T).buffer), groups: q.oneLayer.groups, own: q.oneLayer.own || null });
       if (q.garment && !S.noGarmentSave) { p.garment = q.garment; garmentLook(p); }

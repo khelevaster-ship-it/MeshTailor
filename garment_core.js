@@ -1451,7 +1451,7 @@
     const one = { garment: inp.pattern.garment, pattern: z.pattern, body: z.body }, m = sheet ? sheet(one, L, F, u, inp.tailor || {}, P, inp.under) : legPatternM(one, L, F, u, Math.max(0, +(inp.fit || 0)));
     const r = (sheet ? (F, u, m, L, o) => dressSheet(F, u, m, o) : dressLegs)(F, u, m, L, Object.assign({ D, h: 0.02, fine, progress: say ? (a, b, f) => say(f < 150 ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (Math.min(f, 150) * 2.25 + Math.max(0, f - 150) * 9) / W) : null }, inp.extra || {}));
     if (say) say("Smoothing and measuring the new garment", top); const M = r.mesh, X = r.cloth.x; if (BRK !== "crumple" && !m.tight) smoothCrumples(F, u, X, M.T); if (r.seat) r.seat(X);
-    if (/hood|cap$/.test(inp.pattern.garment)) clearHead(X, M.T, P, L.mid(L.neck), L.neck + 0.03 * L.H, u);
+    const ears = !/hood|cap$/.test(inp.pattern.garment) ? 0 : clearHead(X, M.T, P, L.mid(L.neck), L.neck + 0.03 * L.H, u);
     const rest = legRest(M), pull = [], seen = new Set(); for (let t = 0; t < M.T.length; t += 3) for (let k = 0; k < 3; k++) { const a = M.T[t + k], b = M.T[t + (k + 1) % 3], key = Math.min(a, b) * M.n + Math.max(a, b); if (seen.has(key)) continue; seen.add(key); if (r.band && (r.band.inBand[a] || r.band.inBand[b])) continue; pull.push(Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / rest(a, b) - 1); } pull.sort((a, b) => a - b);
     const abs = pull.map(Math.abs).sort((a, b) => a - b), q95 = l => l[Math.floor(0.95 * (l.length - 1))], ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(X[i * 3 + 1]); ys.sort((a, b) => a - b);
     const own = new Map(), x = [], uv = [], side = [], kind = [], inBand = [], T = new Uint32Array(M.T.length); for (let i = 0; i < M.T.length; i++) { const v = M.T[i], p = M.tp[(i / 3) | 0], key = v * 16 + p; let o = own.get(key); if (o === undefined) { o = side.length; own.set(key, o); x.push(X[v * 3], X[v * 3 + 1], X[v * 3 + 2]); uv.push(M.FU[i * 2], M.FU[i * 2 + 1]); side.push(sheet ? m.parts[p].side || 1 : p < 2 ? 1 : -1); kind.push(M.kind[v]); inBand.push(r.band ? r.band.inBand[v] : 0); } T[i] = o; }
@@ -1460,7 +1460,7 @@
       // (pins: where a wrap's tie, a sash, a cape's pin or a hood's crown is held, for the live cloth to hold it there too; the drawing's own
       // placing rules stay here, as they cannot be passed between the page and its worker; break sheetsend)
       pattern: sheet && BRK !== "sheetsend" ? { hemY: m.hemY, notes: m.notes, pins: (r.pinned || []).map(i => [X[i * 3], X[i * 3 + 1], X[i * 3 + 2]]) } : m, sewn: { x: new Float32Array(X), T: M.T, kind: M.kind },
-      report: { fit: +(inp.fit || 0), shoulders: null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(X, M.T), inside: F.insideCount(r.fixed && r.fixed.length ? X.filter((_, i) => !r.fixed.includes((i / 3) | 0)) : X, 0.001 * u), strain95: q95(abs), pull95: q95(pull), strain95Out: q95(abs), strainUA95: 0, type, readNotes: notes } };
+      report: { fit: +(inp.fit || 0), shoulders: null, ears, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(X, M.T), inside: F.insideCount(r.fixed && r.fixed.length ? X.filter((_, i) => !r.fixed.includes((i / 3) | 0)) : X, 0.001 * u), strain95: q95(abs), pull95: q95(pull), strain95Out: q95(abs), strainUA95: 0, type, readNotes: notes } };
   }
 
   // MeshTailor's "New garment" step, the whole route in one call (the page, its worker and the checks all use this):
@@ -2127,6 +2127,13 @@
   function wearsGear(wearer) { return BRK === "gearall" || !wearer || GEAR_BY_WEARER[wearer] !== false; }
   // a body under 1.45 m (in the model's metres) is taken for a child until told otherwise
   function guessWearer(P, u) { let lo = Infinity, hi = -Infinity; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return (hi - lo) / (u || 1) < 1.45 ? "child" : "man"; }
+  // the same for a grown figure's build: a woman's trunk is widest at the hips, a man's is as wide under the arms (the width under the
+  // arms over the widest below the waist: women 0.75 to 0.82, men 0.93 to 1.00 on the test models and the game's generated bodies, 22 Dec
+  // 2026: every grown body was taken for a man, so a woman was handed the man's outfit; break womanread)
+  function readWearer(D, P, T, u) {
+    const w = guessWearer(P, u); if (w === "child" || BRK === "womanread") return w; const L = bodyLandmarks(new D.BodyField(P, T, 0.01 * u, 0.15 * u), u, P); let hip = 0; for (let y = L.crotch + 0.02 * L.H; y < L.crotch + 0.09 * L.H; y += 0.01 * L.H) hip = Math.max(hip, L.half(y));
+    return L.half(L.armpit - 0.02 * L.H) < 0.875 * hip ? "woman" : w;
+  }
   // paint by place on the garment (Clothe: the paint is a reference's, on another body). Each point of the new garment is taken
   // to the place on the reference garment at the same height between the bodies' marks (floor, armpit, neck) and the same
   // direction round the body; the paint is then carried there, on the reference's own body. (Before: carried by the nearest
@@ -2249,7 +2256,7 @@
   })();
   // how far out each pattern is worn: a new garment goes over everything on the body with a lower number, and under the rest
   const LAYER = { trousers: 0, leggings: 0, shorts: 0, wrap_skirt: 1, tabard: 3, sash: 4, shoulder_cape: 5, hood_with_cape: 5, fitted_hood: 5, gored_cap: 5 }, layerOf = key => (LAYER[key] === undefined ? 2 : LAYER[key]);
-  const api = { pressUnder, thickenThin, necklineOf, chinOf, layerOf, OUTFITS, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  const api = { pressUnder, thickenThin, necklineOf, chinOf, layerOf, OUTFITS, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, readWearer, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);

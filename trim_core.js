@@ -65,14 +65,16 @@
   }
   // every trim an outfit asks for (GarmentCore.OUTFITS), on its garments as they were made: list the outfit's garments, made their
   // points [{ x, T }] in the same order, body { P, T }. Returns [{ name, cloth, dye, x, T, uv, on (which garment it is sewn to) }]
+  // (on: the garment a trim is sewn on, it comes and goes with that; bend: the one it moves with, the same but for a sash's end, which
+  // lies on the skirt under the sash)
   function forOutfit(G, D, list, made, body, u) {
-    const out = [], child = list.some(l => l.fur) && G.bodyLandmarks(new D.BodyField(body.P, body.T, 0.01 * u, 0.15 * u), u, body.P).H < 1.45 * u, k = child ? 0.8 : 1, add = (name, cloth, dye, on, g) => { if (g && g.T.length) out.push({ name, cloth, dye, on, x: g.x, T: g.T, uv: g.uv }); };
+    const out = [], child = list.some(l => l.fur) && G.bodyLandmarks(new D.BodyField(body.P, body.T, 0.01 * u, 0.15 * u), u, body.P).H < 1.45 * u, k = child ? 0.8 : 1, add = (name, cloth, dye, on, g, bend) => { if (g && g.T.length) out.push({ name, cloth, dye, on, bend: bend === undefined ? on : bend, x: g.x, T: g.T, uv: g.uv }); };
     const over = n => { const F = G.wornOver(D, u, body, made.slice(0, n)); return [F, F.marks || G.bodyLandmarks(F, u, body.P)]; }, FUR = { face: [0.055, 0.04], hem: [0.06, 0.03], cuffs: [0.05, 0.03] };
     list.forEach((l, i) => { const g = made[i]; if (!g) return;
       for (const e of l.fur || []) add("Fur " + (e === "face" ? "hood edge" : e), "fur", null, i, furEdge(g, e, u, { wide: k * FUR[e][0], thick: k * FUR[e][1] }));
       if (l.band) add("Cap band", l.cloth, l.band, i, furEdge(g, "hem", u, { flat: true, wide: 0.036, thick: 0.012 }));
       if (l.wraps) { const [F, L] = over(i + 1); add("Leg wraps", "wool", l.wraps.dye, i, legWraps(body.P, F, L, u, { wide: l.wraps.wide })); }
-      if (l.end) { const [F, L] = over(i); add("Sash end", l.cloth, l.dye, i, sashEnd(F, g, L, u, { wide: l.end.wide })); } });
+      if (l.end) { const [F, L] = over(i); add("Sash end", l.cloth, l.dye, i, sashEnd(F, g, L, u, { wide: l.end.wide }), i ? i - 1 : i); } });
     return out;
   }
   const api = { openEdges, furEdge, legWraps, sashEnd, forOutfit };
