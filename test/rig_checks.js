@@ -21,7 +21,7 @@ const BREAKS = {
   // a garment still set to Solid (everything comes in Solid) goes out stiff on one bone, so a leg goes through a skirt
   garmentbend: ["app.js", 'p.guess !== "cloth" || !!S.noGarmentBend);', "true);"],
   // Mixamo's "UpLeg" is not read as a thigh
-  rignames: ["rig_core.js", '["thigh", /^(thigh|upleg|', '["thigh", /^(thigh|'],
+  rignames: ["rig_names.js", '["thigh", /^(thigh|upleg|', '["thigh", /^(thigh|'],
   // forward is not checked against the toes, so a figure facing the other way crouches backwards
   rigfacing: ["rig_core.js", "if (s < 0) fwd.negate();", ""],
   // the pose assumes a T rest pose instead of measuring where each bone points now
@@ -29,7 +29,7 @@ const BREAKS = {
   // Export facing +X does nothing: the figure goes out facing the standard way
   nofacex: ["app.js", "const R = exact && S.exportFaceX ?", "const R = false ?"],
   // a click takes the bone farthest from it, not the nearest
-  rigclick: ["rig_core.js", "if (e < d) { d = e; k = i; }", "if (e > d || d === Infinity) { d = e; k = i; }"],
+  rigclick: ["rig_names.js", "if (e < d) { d = e; k = i; }", "if (e > d || d === Infinity) { d = e; k = i; }"],
   // the clicked joints are not kept with the work
   rigsave: ["app.js", "joints: S.noJointSave ? null : S.jointsByClick,", "joints: null,"],
   // in the pose check a left click still reaches the tools (Grab picks a hidden piece up)
