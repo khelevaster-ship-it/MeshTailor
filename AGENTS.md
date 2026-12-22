@@ -19,6 +19,9 @@ collarbones from the arms and work out the twist and helper bones from the main 
 - Swing and hair bones sit in fixed slots after those 125 (to 172), then the thumb pad's four helpers (177 in all): see
   SKELETON.md, "Swing and hair slots" and "The thumb pad's helpers", and
   `handoff_core.js` (shared with MeshBarber: change it here, and they sync it).
+- `test/suite_pins.txt` is the one master list of the files the tools share, with each one's home. Change a shared file only in its
+  home repo, then run `tools/sync_shared.py` here first and in every other tool after.
+- Files and `pipeline.json` parts this tool does not know go through as they came (`S.pack`, `nextFiles`).
 
 ## If you change code here
 

@@ -195,6 +195,8 @@ room between the arm and the side for it to go; a long skirt stretches between t
 
 Your work is kept in the browser as you go. Reopen the page and press **Continue where you left off**; the cloth stays exactly as it was until you touch it. **File > Save project** writes a `.zip` you can open later or elsewhere. **Export** writes `dressed.glb` (or one file per piece). Each piece keeps its own points, in the same order as they came in, and its textures. Export warns you if any piece still pokes into the body. With a rigged body the export carries its bones (see Bones and pose check).
 
+**Send to** passes the dressed figure on to MeshGrip, which opens in its own tab with it. Nothing is uploaded. Whatever you left lying beside the body that can be held (a sword and its handle, a cup) goes along as its own file, and so does everything that came in from the tools before; the line under Saving says what the file carries. Opened from disk, the button saves a zip for you to drop on the next tool. **File > Export for the next tool** saves the same zip.
+
 ## What it does not do yet
 
 - **No one-click "Put on" yet.** You place each piece by hand. Anything left inside the body comes out by itself once the piece moves.

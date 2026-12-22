@@ -64,6 +64,7 @@
           <hr>
           <button id="exportDressed" role="menuitem">Export the dressed model (.glb)…</button>
           <button id="exportEach" role="menuitem">Export each piece (.zip of .glb)…</button>
+          <button id="exportNext" role="menuitem" title="The dressed figure, anything held as its own file, and what came with the work, in one zip that MeshGrip and MeshPoses open">Export for the next tool (.zip)…</button>
           <hr>
           <button id="saveProject" role="menuitem">Save the project to a file…</button>
           <button id="openProject" role="menuitem">Open a project file…</button>
@@ -295,6 +296,7 @@
     <section class="card">
       <h2>Saving</h2>
       <div class="row"><span id="saveStatus" class="sub grow">Nothing yet</span></div>
+      <div id="carries" class="sub" hidden title="What the open zip holds from the other tools. It goes along when you send this on"></div>
     </section>
   </aside>
 </div>
@@ -322,6 +324,7 @@
 <script src="body_core.js"></script>
 <script src="game_skeleton.js"></script>
 <script src="cover_core.js"></script>
+<script src="labels.js"></script>
 <script src="pin_notes.js"></script>
 <script src="suite.js"></script>
 <script src="glb_core.js"></script>
