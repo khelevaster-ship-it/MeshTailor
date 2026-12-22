@@ -26,9 +26,16 @@
     run(new DataView(bytes.buffer, bytes.byteOffset, whole), whole); run(tv, tail.length);
     return Array.from(h, x => (x >>> 0).toString(16).padStart(8, "0")).join("");
   }
-  // a figure's body: its skinned meshes' names, points and weights, its bones' names and bind matrices
+  // a figure's body: its skinned meshes' names, points and weights, its bones' names and bind matrices. The hair is not
+  // the body: MeshBarber's meshes (hair_solid_..., hair_cards_...), the skins only they use and the bones named hair_...
+  // are left out, so a grip or a pose made before the hair still holds after it.
   function bodyOf(bytes) {
-    const g = G.parse(bytes), parts = []; for (const m of G.skinnedMeshes(g)) parts.push(m.name, m.P, m.J, m.W, m.T); for (const s of g.json.skins || []) { parts.push(s.joints.map(j => g.json.nodes[j].name).join()); if (s.inverseBindMatrices !== undefined) parts.push(g.accessor(s.inverseBindMatrices)); }
+    const g = G.parse(bytes), json = g.json, name = i => json.nodes[i].name || "", hair = n => BRK !== "haircounts" && /^hair_(solid|cards)_/.test(n || ""), parts = [], users = (json.skins || []).map(() => []); json.nodes.forEach(n => { if (n.mesh !== undefined && n.skin !== undefined) users[n.skin].push(n.name); });
+    for (const m of G.skinnedMeshes(g)) if (!hair(m.name)) parts.push(m.name, m.P, m.J, m.W, m.T);
+    (json.skins || []).forEach((s, k) => {
+      if (users[k].length && users[k].every(hair)) return; const own = s.joints.map((_, i) => i).filter(i => BRK === "haircounts" || !/^hair_/.test(name(s.joints[i]))); parts.push(own.map(i => json.nodes[s.joints[i]].name).join()); if (s.inverseBindMatrices === undefined) return;
+      const M = g.accessor(s.inverseBindMatrices); parts.push(own.length === s.joints.length ? M : Float64Array.from(own.flatMap(i => Array.from(M.subarray(i * 16, i * 16 + 16)))));
+    });
     return sha256(new TextEncoder().encode(parts.map(p => (typeof p === "string" ? p : sha256(new Uint8Array(p.buffer, p.byteOffset, p.byteLength)))).join("\n")));
   }
 
