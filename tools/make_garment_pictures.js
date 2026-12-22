@@ -9,7 +9,9 @@ const ALL = [["t_tunic", "man", 0.5, "linen", "red_ochre"], ["shift", "woman", 0
   ["trousers", "man", 0, "wool", "umber"], ["leggings", "man", 0, "wool", "charcoal"]];
 // worn over others, or a whole outfit: the climate outfit it comes from (docs/img/outfits/<climate>.jpg is the outfit itself), and
 // which of its layers the picture is of (the ones under it are drawn in plain undyed linen)
-const WORN = { wrap_skirt: ["hot_wet", "wrap_skirt"], one_strap: ["hot_wet", "tank_top"], sash: ["grassland", "sash"], shoulder_cape: ["mountain", "shoulder_cape"], hood_with_cape: ["hot_dry", "hood_with_cape"], fitted_hood: ["cold_forest", "fitted_hood"], gored_cap: ["mountain", "gored_cap"] };
+// (the skirt and the one-strap top were the hot and wet outfit until its toga became one piece of cloth, 22 Dec 2026)
+const PAIR = { man: [{ pattern: "wrap_skirt", fit: 0, cloth: "linen", dye: [200, 190, 158], tailor: { hem: 0.37, slant: 0.1 } }, { pattern: "tank_top", fit: 0.8, cloth: "linen", dye: [226, 220, 198], tailor: { hem: 0.64, crop: true, oneShoulder: true } }] }, SETS = Object.assign({ pair: PAIR }, G.OUTFITS);
+const WORN = { wrap_skirt: ["pair", "wrap_skirt"], one_strap: ["pair", "tank_top"], wrap_mantle: ["hot_wet", "wrap_mantle"], sash: ["grassland", "sash"], shoulder_cape: ["mountain", "shoulder_cape"], hood_with_cape: ["hot_dry", "hood_with_cape"], fitted_hood: ["cold_forest", "fitted_hood"], gored_cap: ["mountain", "gored_cap"] };
 for (const k in WORN) ALL.push([k, "man", WORN[k]]); for (const k in G.OUTFITS) ALL.push(["outfit_" + k, "man", [k, null]]);
 const W = 360, H = 480, SZ = 1536, CACHE = process.env.CACHE || "";
 function body(who) { const m = require("../test/glb_read.js")(path.join(R, "test_model", who === "woman" ? "mara_dress.js" : "tobb_body.js")).meshes, b = m.find(q => /body/i.test(q.name)) || m[0], P = new Float32Array(b.P); let lo = 1e9, hi = -1e9; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return { P, T: new Uint32Array(b.T), u: (hi - lo) / (who === "woman" ? 1.66 : 1.78) }; }
@@ -21,7 +23,7 @@ function made(key, who, layers) { const f = CACHE && path.join(CACHE, "pic_" + k
   const br = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader"] }), pg = await br.newPage({ viewport: { width: W, height: H } });
   await pg.setContent(`<body style="margin:0"><canvas id="c" width="${W}" height="${H}"></canvas>`); await pg.addScriptTag({ path: path.join(R, "vendor", "three.min.js") });
   for (const [key, who, fit, kind, dye] of ALL.filter(a => !want.length || want.includes(a[0]))) {
-    const worn = Array.isArray(fit), all = worn ? G.OUTFITS[fit[0]][who] : [{ pattern: key, fit, cloth: kind, dye: C.dyeOf(dye), tailor: null }], layers = worn && fit[1] ? all.slice(0, all.findIndex(l => l.pattern === fit[1]) + 1) : all;
+    const worn = Array.isArray(fit), all = worn ? SETS[fit[0]][who] : [{ pattern: key, fit, cloth: kind, dye: C.dyeOf(dye), tailor: null }], layers = worn && fit[1] ? all.slice(0, all.findIndex(l => l.pattern === fit[1]) + 1) : all;
     const sz = worn ? 1024 : SZ;   // (four layers at the full size are too much for one page)
     const gs = (worn && CACHE ? made("outfit_" + fit[0], who, all) : made(key, who, layers)).slice(0, layers.length), b = body(who), g = gs[gs.length - 1], b64 = q => Buffer.from(q.buffer).toString("base64");
     const pics = gs.map((q, k) => { const l = layers[k], plain = worn && fit[1] && k < gs.length - 1, sw = C.makeCloth(plain ? "linen" : l.cloth, { dye: plain ? C.dyeOf("undyed") : l.dye, seed: 5 + k }), p = G.bandPaint(q, null, sw, { u: b.u, sz, scale: 1, hem: false, neck: false, cuffs: false, relief: true, wear: 0.7 }); return { P: q.P, T: q.T, U: q.U, c: b64(p.data), n: b64(p.normal) }; });

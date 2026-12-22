@@ -1401,6 +1401,7 @@
     $("layerIn").disabled = li <= 0; $("layerOut").disabled = li < 0 || li >= L.length - 1;
     $("gType").value = p.opts.gType || ""; $("gFit").value = p.opts.gFit || 0; $("gFitVal").textContent = (p.opts.gFit || 0) + "%"; $("gQuick").checked = !!p.opts.gQuick;
     $("garmentBox").hidden = p.role === "body"; $("newGarment").disabled = !!p.garment;
+    { const t = p.opts.tex || {}, can = !!(p.garment && p.garment.close); $("texBox").hidden = !can; if (can) { $("texKind").value = t.kind || p.garment.close.kind; $("texGrain").value = Math.round(50 * Math.log2(t.grain || 1)); $("texGrainVal").textContent = (t.grain || 1).toFixed(1) + "×"; const s = Math.round(100 * (t.strong === undefined ? 1 : t.strong)); $("texStrong").value = s; $("texStrongVal").textContent = s + "%"; } }
     // Paint from: the cut's own paint first (on by default when the cut is painted), then any other painted piece
     { const sel = $("gPaint"), names = S.pieces.filter(q => q.role !== "body" && hasPicture(q)).map(q => q.name).sort((a, b) => (b === p.name) - (a === p.name)), pick = garmentPaintName(p);
       sel.innerHTML = '<option value="">None (one colour)</option>' + names.map(n => '<option value="' + n.replace(/[<&"]/g, "") + '">' + (n === p.name ? "Its own paint (" + n.replace(/[<&"]/g, "") + ")" : n.replace(/[<&"]/g, "")) + '</option>').join("");
@@ -1642,7 +1643,7 @@
   }
   // a made cloth's swatch (ClothCore; or the piece's own cloth picture, kept with the piece as a small picture), made once a pick
   async function madeCloth(p, ck) {
-    if (ck.kind !== "own") { const key = ck.kind + ":" + ck.dye; if (!S.madeCloths) S.madeCloths = {}; return S.madeCloths[key] || (S.madeCloths[key] = ClothCore.makeCloth(ck.kind, { dye: ClothCore.dyeOf(ck.dye), seed: 5 })); }
+    if (ck.kind !== "own") { const plain = !S.noCloseUp, key = ck.kind + ":" + ck.dye + (plain ? ":plain" : ""); if (!S.madeCloths) S.madeCloths = {}; return S.madeCloths[key] || (S.madeCloths[key] = ClothCore.makeCloth(ck.kind, { dye: ClothCore.dyeOf(ck.dye), seed: 5, plain })); }
     if (!p.opts.clothPic) throw new Error("choose a picture of the cloth first");
     const im = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("that picture could not be opened")); i.src = p.opts.clothPic; });
     const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.drawImage(im, 0, 0);
@@ -1720,7 +1721,43 @@
       if (n) c = "#" + [r, gg, b].map(v => Math.round(v / n).toString(16).padStart(2, "0")).join(""); } } catch (e) {}
     return c;
   }
-  function reliefOn(m, cv) { const t = new THREE.CanvasTexture(cv); t.flipY = false; m.normalMap = t; m.userData.reliefCanvas = cv; m.needsUpdate = true; }
+  function reliefOn(m, cv) { const t = new THREE.CanvasTexture(cv); t.flipY = false; m.normalMap = t; if (!S.noReliefUp) m.normalScale.set(1, -1);   // (the picture's green points up the cloth, as in a file; three.js takes it as down unless told, and lit every fold from below; flag noReliefUp)
+    m.userData.reliefCanvas = cv; m.needsUpdate = true; }
+  // The close-up of a cloth (22 Dec 2026, Joel: "Every material looks like linen if you zoom in"). A garment's picture has a dot every
+  // 1.5 mm, as wide as a thread, so it cannot hold a weave. It keeps the dye, folds and wear; over it goes a square of the cloth itself
+  // (ClothCore.tile, a dot every quarter millimetre), repeated at its real size: its light and dark, its slopes, its shine and its
+  // fuzz. Seen from far off it evens out. p.opts.tex: { kind, grain (how coarse, 1 as made), strong (1 as made) }. Flag noCloseUp
+  function closeTile(kind) { if (!S.closeTiles) S.closeTiles = {}; if (S.closeTiles[kind]) return S.closeTiles[kind];
+    const t = ClothCore.tile(kind, { seed: 5 }), x = new THREE.DataTexture(new Uint8Array(t.data.buffer), t.w, t.h, THREE.RGBAFormat); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.magFilter = THREE.LinearFilter; x.minFilter = THREE.LinearMipmapLinearFilter; x.generateMipmaps = true; x.anisotropy = 8; x.flipY = false; x.needsUpdate = true;
+    return S.closeTiles[kind] = { x, metres: t.metres, tile: t }; }
+  // on a material (its userData.close: { kind, flat: metres across the garment's picture, grain, strong }, which a copy of it keeps)
+  function closeUpOn(m) {
+    const c = m.userData.close; if (!c || !m.map || S.noCloseUp) return m; const K = ClothCore.CLOTHS[c.kind], t = closeTile(c.kind), uni = { closeMap: { value: t.x }, closeRep: { value: c.flat / (t.metres * (c.grain || 1)) }, closeOn: { value: c.strong === undefined ? 1 : c.strong }, closeRim: { value: K.rim } };
+    // (three.js binds a material's numbers once for a program it already has: a second cloth on the same material goes into the same slots)
+    if (m.closeUni) { for (const k in uni) m.closeUni[k].value = uni[k].value; m.roughness = K.rough; return m; }
+    m.roughness = K.rough; m.onBeforeCompile = s => { Object.assign(s.uniforms, uni); const C = THREE.ShaderChunk, put = (n, f) => { s.fragmentShader = s.fragmentShader.replace("#include <" + n + ">", f(C[n])); };
+      s.fragmentShader = "uniform sampler2D closeMap; uniform float closeRep, closeOn, closeRim;\n" + s.fragmentShader;
+      put("map_fragment", a => a + "\nvec4 closeT = texture2D(closeMap, vUv * closeRep); diffuseColor.rgb *= max(0.0, 1.0 + closeOn * (closeT.r * 1.9922 - 1.0));");
+      put("roughnessmap_fragment", a => a + "\nroughnessFactor = clamp(roughnessFactor + closeOn * 0.25 * (0.6 - closeT.g), 0.2, 1.0);");
+      put("normal_fragment_maps", a => a.replace("mapN.xy *= normalScale;", "mapN.xy = mapN.xy / max(mapN.z, 0.2) * normalScale - closeOn * 4.0 * (closeT.ba - 0.5); mapN = normalize(vec3(mapN.xy, 1.0));") + "\ndiffuseColor.rgb *= 1.0 + closeOn * closeRim * pow(1.0 - min(1.0, abs(dot(normal, normalize(vViewPosition)))), 2.5);"); };
+    m.customProgramCacheKey = () => "closeUp"; m.closeUni = uni; m.needsUpdate = true; return m;
+  }
+  // the close-up as this piece has it now: its cloth, and what the Texture controls say
+  function closeUpOf(p) { const g = p.garment, o = p.opts.tex || {}, ck = g && ClothCore.pick(bandDye(p)), kind = o.kind || (g && g.close && g.close.kind) || null; if (!g || !g.close || kind === "none" || !ClothCore.CLOTHS[kind]) return null; return { kind, flat: g.close.flat, grain: o.grain || 1, strong: o.strong === undefined ? 1 : o.strong }; }
+  function texOnto(p) { const m = Array.isArray(p.mesh.material) ? p.mesh.material[0] : p.mesh.material; if (!m || !p.garment || !p.garment.close) return; const c = closeUpOf(p); if (c) { m.userData.close = c; closeUpOn(m); } else { delete m.userData.close; if (m.closeUni) m.closeUni.closeOn.value = 0; m.roughness = 0.9; } }
+  // for a file, which cannot say "repeat this small picture over that one": the close-up laid into the garment's own picture and its
+  // relief, as fine as that picture is
+  function closeUpBaked(m) {
+    const c = m.userData && m.userData.close; if (!c || S.noCloseUp || !m.map || !m.map.image) return m; const im = m.map.image, W = im.width, H = im.height, t = closeTile(c.kind).tile, step = c.flat / W / (t.metres / t.w * (c.grain || 1)), f = Math.max(1, Math.round(step)), n = Math.floor(t.w / f), small = new Float32Array(n * n * 4), rep = c.flat / (t.metres * (c.grain || 1)), on = c.strong === undefined ? 1 : c.strong;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let k = 0; k < 4; k++) { let s = 0; for (let b = 0; b < f; b++) for (let a = 0; a < f; a++) s += t.data[((y * f + b) * t.w + x * f + a) * 4 + k]; small[(y * n + x) * 4 + k] = s / (f * f); }
+    const cvOf = i => { const cv = document.createElement("canvas"); cv.width = W; cv.height = H; const g = cv.getContext("2d"); g.drawImage(i, 0, 0, W, H); return [cv, g, g.getImageData(0, 0, W, H)]; }, [cv, g, d] = cvOf(im), rl = m.normalMap && m.normalMap.image ? cvOf(m.normalMap.image) : null, D = d.data, R = rl && rl[2].data;
+    // (light is measured in the eye's scale in the picture and in the lamp's on the page: a share r there is r to the 1/2.2 here)
+    const lut = new Float32Array(512); for (let i = 0; i < 512; i++) lut[i] = Math.pow(Math.max(0, 1 + on * (i / 2 / 128 - 1)), 1 / 2.2);
+    for (let j = 0; j < H; j++) { const ty = Math.floor(((j + 0.5) / H * rep % 1) * n); for (let i = 0; i < W; i++) { const q = (j * W + i) * 4, s = (ty * n + Math.floor(((i + 0.5) / W * rep % 1) * n)) * 4, k = lut[Math.min(511, Math.round(small[s] * 2))]; D[q] *= k; D[q + 1] *= k; D[q + 2] *= k;
+      if (R) { const z = Math.max(0.2, R[q + 2] / 127.5 - 1), a = (R[q] / 127.5 - 1) / z - on * 4 * (small[s + 2] / 255 - 0.5), b = (R[q + 1] / 127.5 - 1) / z + on * 4 * (small[s + 3] / 255 - 0.5), l = Math.hypot(a, b, 1); R[q] = 127.5 + 127.5 * a / l; R[q + 1] = 127.5 + 127.5 * b / l; R[q + 2] = 127.5 + 127.5 / l; } } }
+    g.putImageData(d, 0, 0); if (rl) rl[1].putImageData(rl[2], 0, 0); const o = new THREE.MeshStandardMaterial({ name: m.name, color: m.color, roughness: ClothCore.CLOTHS[c.kind].rough, metalness: 0, side: m.side }), tx = (v, like) => { const x = new THREE.CanvasTexture(v); x.flipY = like.flipY; x.encoding = like.encoding; return x; };
+    o.map = tx(cv, m.map); if (rl) { o.normalMap = tx(rl[0], m.normalMap); o.normalScale.copy(m.normalScale); } o.userData.cloth = { kind: c.kind, metresAcross: c.flat, grain: c.grain || 1 }; return o;
+  }
   function garmentLook(p, pic) {
     const g = p.garment; if (!g) return;
     const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(g.painted ? "#ffffff" : g.color || "#8a7a60"), roughness: 0.9, side: THREE.DoubleSide });
@@ -1729,6 +1766,7 @@
       const tex = new THREE.CanvasTexture(cv); tex.flipY = false; tex.encoding = THREE.sRGBEncoding; m.map = tex; m.userData.paintCanvas = cv;
       // (a made cloth's threads and creases as a picture of slopes, which goes out with the file; flag noClothRelief)
       if (pic && pic.normal && !S.noClothRelief) { const nc = document.createElement("canvas"); nc.width = pic.w; nc.height = pic.h; nc.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(pic.normal.buffer || pic.normal), pic.w, pic.h), 0, 0); reliefOn(m, nc); } }
+    if (g.close) { const c = closeUpOf(p); if (c) { m.userData.close = c; closeUpOn(m); } }
     p.mesh.material = m;
   }
   // a worn piece given its finished place (world points): kept as a solid with no placement of its own
@@ -1794,6 +1832,8 @@
       if (!p.opts.gType) p.opts.gType = r.type.shoulders;
       p.garment = { from: p.name, type: r.type.shoulders, guessed: r.type.guessed, sure: r.type.sure !== false, readNotes: (r.report && r.report.readNotes) || [], fit: p.opts.gFit || 0, fine: inp.fine, color, report: r.report, pattern: r.pattern, secs: +((performance.now() - t0) / 1000).toFixed(1),
         fitReports: fin && fin.reports ? fin.reports : [], belt: r.belt || null, painted: !!(fin && fin.picture), paintPlaced: fin && fin.picture ? fin.picture.placed || null : null, paintFrom: fin && fin.picture ? garmentPaintName(p) : null, picSize: fin && fin.picture ? fin.picture.w : 0, paintApart: fin && fin.picture ? fin.picture.d95 : null, finished: [] };
+      // (metres across the garment's picture, by the pack's own layout: what the close-up needs to lie at its real size)
+      if (S.madeClothNow && S.madeClothNow.plain && fin && fin.picture) { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let i = 0; i < r.uv.length; i += 2) { x0 = Math.min(x0, r.uv[i]); x1 = Math.max(x1, r.uv[i]); y0 = Math.min(y0, r.uv[i + 1]); y1 = Math.max(y1, r.uv[i + 1]); } p.garment.close = { kind: S.madeClothNow.kind, flat: Math.max((x1 - x0) * 2.08, (y1 - y0) * 1.04) / S.unit }; }
       garmentLook(p, fin && fin.picture);
       if (fin) { const fp = finishParts(p), fi = inp.finish; let ri = 0; [[fp.belts, fin.belts, fi.belts], [fp.boots, fin.boots, fi.boots], [fp.gear, fin.gear, fi.gear.map(x => x.P)]].forEach(([qs, Ws, Src]) => qs.forEach((q, k) => { const rep = Ws[k] ? p.garment.fitReports[ri] : null; if (rep) { rep.piece = q.name; ri++; }
           if (Ws[k]) { const kind = pieceKind(q), rigid = Ws === fin.gear ? !!fi.gear[k].rigid : false; placeWorn(q, Ws[k]); q.fit = { kind, rigid, src: Src[k], method: rep ? rep.method : null, report: rep || null }; p.garment.finished.push(q.name); } else if (Ws === fin.gear) { q.role = "hidden"; (p.garment.leftOff = p.garment.leftOff || []).push(q.name); } }));
@@ -1823,7 +1863,7 @@
   // marks (floor, armpit, neck) and its paint kept, then made like any new garment from that cut, read on the body it was
   // made on and graded to this one (heights by the body's marks, widths by girth): in the background with the bar and Stop,
   // belts, boots and gear fitted onto it
-  const MADE_CLOTHS = ["linen", "wool", "hide", "own"];
+  const MADE_CLOTHS = Object.keys(ClothCore.CLOTHS).concat("own");
   function clotheDyeRow() { const v = $("clothePaint").value; $("clotheDyeRow").hidden = $("clothePaintRow").hidden = !MADE_CLOTHS.includes(v); $("clotheOwnRow").hidden = v !== "own"; $("clotheOwnName").textContent = S.ownCloth ? S.ownCloth.name : "No picture yet."; }
   // your own cloth picture, kept at 1024 pixels at most (it stays on this computer, and in the fitting you save)
   function ownCloth(f) { return new Promise(res => { const im = new Image(), url = URL.createObjectURL(f); im.onerror = () => { URL.revokeObjectURL(url); toast("That picture could not be opened.", 3000); res(null); };
@@ -1835,24 +1875,24 @@
   // Clothe's garments made from drawn patterns (patterns/<key>.js), as a picture each to pick from (docs/img/garments/<key>.jpg,
   // tools/make_garment_pictures.js): [key, button id, name, what it is, the piece's name]
   const GARMENTS = [["t_tunic", "clotheTunic", "T-tunic", "Knee length, long sleeves", "Tunic"], ["shift", "clotheDress", "Shift dress", "Mid-calf, elbow sleeves", "Dress"], ["long_robe", "clotheRobe", "Long robe", "Floor length, bell sleeves", "Robe"],
-    ["roman_tunic", "clotheRoman", "Roman tunic", "Wide, belted, no sleeves", "Roman tunic"], ["chiton", "clotheChiton", "Chiton", "Greek, floor length, belted", "Chiton"], ["tabard", "clotheTabard", "Tabard", "Open sides, worn over clothes", "Tabard"], ["tank_top", "clotheTank", "Tank top", "Close fitting, hip length", "Tank top"],
+    ["roman_tunic", "clotheRoman", "Roman tunic", "Wide, belted, no sleeves", "Roman tunic"], ["wrap_mantle", "clotheToga", "Toga", "One piece of cloth, no seams", "Toga", { hem: 0.22 }], ["chiton", "clotheChiton", "Chiton", "Greek, floor length, belted", "Chiton"], ["tabard", "clotheTabard", "Tabard", "Open sides, worn over clothes", "Tabard"], ["tank_top", "clotheTank", "Tank top", "Close fitting, hip length", "Tank top"],
     ["trousers", "clotheTrousers", "Trousers", "Waist to ankle, straight leg", "Trousers"], ["leggings", "clotheLeggings", "Leggings", "Close fitting, waist to ankle", "Leggings"],
     ["wrap_skirt", "clotheWrap", "Wrap skirt", "Wound round, slanted hem", "Wrap skirt", { hem: 0.37, slant: 0.1 }], ["one_strap", "clotheOneStrap", "One-strap top", "Short, one shoulder bare", "One-strap top", { hem: 0.64, crop: true, oneShoulder: true }, "tank_top"],
     ["sash", "clotheSash", "Sash", "Goes on over the rest", "Sash", { wide: 0.05 }], ["shoulder_cape", "clotheCape", "Shoulder cape", "Half circle, pinned in front", "Shoulder cape"], ["hood_with_cape", "clotheHood", "Hood", "Medieval, with a short cape", "Hood"], ["fitted_hood", "clotheFitHood", "Fitted hood", "Sewn to the neckline of a coat", "Fitted hood"], ["gored_cap", "clotheCap", "Cap", "Six gores, to the head", "Cap"]];
   // whole outfits, a base for each climate (GarmentCore.OUTFITS), a button each; the man's, the woman's or the child's by the body
-  const OUTFIT_ABOUT = { temperate: "Belted tunic or dress", grassland: "Full tunic, sash, trousers, tall cap", hot_dry: "Wide robe, belted, hood", hot_wet: "Wrap skirt, one-strap top, cap", mountain: "Tunic, leggings, wraps, cape, cap", cold_forest: "Hide coat, trousers, fur hood" };
+  const OUTFIT_ABOUT = { temperate: "Belted tunic or dress", grassland: "Full tunic, sash, trousers, tall cap", hot_dry: "Wide robe, belted, hood", hot_wet: "One-piece toga, tie, cap", mountain: "Tunic, leggings, wraps, cape, cap", cold_forest: "Hide coat, trousers, fur hood" };
   (() => { for (const key in GarmentCore.OUTFITS) { const b = document.createElement("button"); b.id = "outfit_" + key; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/outfits/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = GarmentCore.OUTFITS[key].name; w.textContent = OUTFIT_ABOUT[key] || ""; b.append(im, n, w); $("outfitGrid").append(b); } })();
   (() => { for (const [key, id, name, what] of GARMENTS) { const b = document.createElement("button"); b.id = id; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/garments/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = name; w.textContent = what; b.append(im, n, w); $("clotheGrid").append(b); } })();
   function clotheCard() {
     return new Promise(res => { const box = $("clotheCard"); box.hidden = false; S.clotheCardOpen = true;
-      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheRefTunic").onclick = $("clotheRefDress").onclick = $("clotheToga").onclick = $("clotheCancel").onclick = null; for (const g of GARMENTS) $(g[1]).onclick = null; for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = null; res(v); };
+      const done = v => { box.hidden = true; S.clotheCardOpen = false; $("clotheRefTunic").onclick = $("clotheRefDress").onclick = $("clotheRefToga").onclick = $("clotheCancel").onclick = null; for (const g of GARMENTS) $(g[1]).onclick = null; for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = null; res(v); };
       const cp = $("clothePaint"); cp.value = S.clothePaint || ""; cp.onchange = () => { S.clothePaint = cp.value || null; try { localStorage.setItem("meshtailor:clothePaint", cp.value); } catch (e) {} if (cp.value === "own") { dy.value = "undyed"; keep(); } clotheDyeRow(); };
       if (S.clotheDye === undefined) S.clotheDye = "red_ochre"; const dy = $("clotheDye"), dc = $("clotheDyeColour"), keep = () => { S.clotheDye = dy.value === "custom" ? dc.value : dy.value; dc.hidden = dy.value !== "custom"; };
       if (S.clotheDye[0] === "#") { dy.value = "custom"; dc.value = S.clotheDye; } else dy.value = S.clotheDye; dy.onchange = dc.oninput = keep; keep(); $("clotheWorn").checked = S.clotheWorn !== false; $("clotheWorn").onchange = () => { S.clotheWorn = $("clotheWorn").checked; };
       for (const [id, k] of [["clotheBorder", "clotheBorder"], ["clotheInk", "clotheInk"], ["clotheMud", "clotheMud"]]) { if (S[k] !== undefined) $(id).value = S[k]; $(id).onchange = () => { S[k] = $(id).value; }; } $("clotheHand").checked = S.clotheHand === true; $("clotheHand").onchange = () => { S.clotheHand = $("clotheHand").checked; };
       $("clotheOwnPick").onclick = () => $("clotheOwnFile").click(); $("clotheOwnFile").onchange = e => { const f = e.target.files[0]; if (f) ownCloth(f); e.target.value = ""; }; $("clotheOwnWide").onchange = () => { S.ownClothWide = Math.max(1, Math.min(300, +$("clotheOwnWide").value || 20)); };
       clotheDyeRow();
-      for (const [key, id] of GARMENTS) $(id).onclick = () => done(key); for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = () => done("outfit:" + k); $("clotheRefTunic").onclick = () => done("tunic"); $("clotheRefDress").onclick = () => done("dress"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
+      for (const [key, id] of GARMENTS) $(id).onclick = () => done(key); for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = () => done("outfit:" + k); $("clotheRefTunic").onclick = () => done("tunic"); $("clotheRefDress").onclick = () => done("dress"); $("clotheRefToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
       // (the pattern the figure's own garment is labelled with is offered first: a piece cut as Dress in MeshShears offers the
       // dress; flag noPatternByLabel, break patternlabel)
       const want = S.noPatternByLabel ? "tunic" : clothePatternOf(); ["Tunic", "Dress", "Robe", "Toga"].forEach(k => $("clothe" + k).classList.toggle("primary", k.toLowerCase() === want)); $("clothe" + want[0].toUpperCase() + want.slice(1)).focus({ preventScroll: true }); document.querySelector(".clothegrids").scrollTop = 0; });
@@ -1939,7 +1979,7 @@
   // garment (it is not simulated); flag noTrims
   async function sewTrims(list, made) {
     const body = S.pieces.find(q => q.role === "body"), sf = bodySurf(body), v = new THREE.Vector3(), at = q => { const A = new Float32Array(q.mesh.geometry.attributes.position.array); q.mesh.updateMatrixWorld(); for (let i = 0; i < A.length; i += 3) { v.fromArray(A, i).applyMatrix4(q.mesh.matrixWorld); v.toArray(A, i); } return A; };
-    const trims = TrimCore.forOutfit(GarmentCore, DrapeCore, list, made.map(q => ({ x: at(q), T: new Uint32Array(q.mesh.geometry.index.array) })), { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, S.unit), px = 512, mpp = 0.0008;
+    const trims = TrimCore.forOutfit(GarmentCore, DrapeCore, list, made.map(q => ({ x: at(q), T: new Uint32Array(q.mesh.geometry.index.array) })), { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, S.unit), px = 1024, mpp = 0.0004;
     for (const t of trims) { const sw = ClothCore.makeCloth(t.cloth, { dye: t.dye, seed: 9, px, mpp }), cv = document.createElement("canvas"); cv.width = cv.height = px; const im = new ImageData(new Uint8ClampedArray(sw.cloth.data), px, px); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; cv.getContext("2d").putImageData(im, 0, 0);
       const map = new THREE.CanvasTexture(cv); map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.flipY = false; const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(t.x, 3)); g.setAttribute("uv", new THREE.BufferAttribute(t.uv.map(q => q / (px * mpp * S.unit)), 2)); g.setIndex(new THREE.BufferAttribute(t.T, 1)); g.computeVertexNormals();
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })); m.name = t.name; const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], t.name + ".glb")], { inPlace: true, quiet: true }); const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (p) { p.role = "solid"; p.opts.kind = "none"; p.trimOf = made[t.on].name; p.bendOn = made[t.bend].name; } }
@@ -2092,6 +2132,9 @@
       (skirt ? $("typeSkirt") : two ? $("typeTwo") : $("typeOne")).focus();
     });
   }
+  // the Texture controls: a made garment's cloth changed as you look at it, with nothing cut again
+  { const set = (k, v) => { const p = S.sel; if (!p || !p.garment || !p.garment.close) return; p.opts.tex = Object.assign({}, p.opts.tex, { [k]: v }); texOnto(p); refreshPieceCard(); markDirty(); };
+    $("texKind").addEventListener("change", e => { pushUndo("Texture: " + S.sel.name); set("kind", e.target.value); }); $("texGrain").addEventListener("input", e => set("grain", +Math.pow(2, e.target.value / 50).toFixed(2))); $("texStrong").addEventListener("input", e => set("strong", e.target.value / 100)); }
   $("gFit").addEventListener("input", e => { if (S.sel) { S.sel.opts.gFit = +e.target.value; $("gFitVal").textContent = S.sel.opts.gFit + "%"; markDirty(); } });
   $("gPaint").addEventListener("change", () => { if (S.sel) { S.sel.opts.gPaint = $("gPaint").value; markDirty(); } });
   $("gWearer").addEventListener("change", () => { const b = S.pieces.find(q => q.role === "body"); if (b) { b.opts.wearer = $("gWearer").value; markDirty(); } });
@@ -3453,6 +3496,7 @@
       p.mesh.position.copy(q.pos); p.mesh.quaternion.copy(q.quat); p.mesh.scale.copy(q.scale); p.solidVersion = (p.solidVersion || 0) + 1;
       // a heal changes the piece's faces: undoing it puts the whole piece (faces, net, drape) back as it was
       if (q.topo && q.topo.geo !== p.mesh.geometry) { const o = q.topo; p.mesh.geometry = o.geo; p.base = o.base; p.cloth = o.cloth; p.proxy = o.proxy; p.bind = o.bind; p.heals = o.heals; p.tris = o.tris; if (o.origBase) { p.origBase = o.origBase; p.origTris = o.origTris; p.oneLayer = o.oneLayer; p.finder = null; p.coverCache = null; } if (o.mat) p.mesh.material = o.mat; p.garment = o.garment; p.fit = o.fit; }
+      if (p.garment && p.garment.close) texOnto(p);   // (the Texture controls' own undo)
       if (q.cloth && p.cloth) { p.cloth.restore(q.cloth); applyPieceOpts(p); writeMesh(p); }
       else if (!q.cloth && p.cloth) { p.cloth = null; p.proxy = null; p.bind = null; p.mesh.geometry.attributes.position.array.set(p.base); p.mesh.geometry.attributes.position.needsUpdate = true; p.mesh.geometry.computeVertexNormals(); }
     }
@@ -3592,7 +3636,7 @@
       geo.setAttribute("skinIndex", new THREE.BufferAttribute(I0, 4)); geo.setAttribute("skinWeight", new THREE.BufferAttribute(W0, 4));
       if (exact && K > 4 && !S.noEightWeights) { const I1 = new Uint16Array(n * 4), W1 = new Float32Array(n * 4); for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { I1[i * 4 + k] = wt.idx[i * K + 4 + k]; W1[i * 4 + k] = wt.w[i * K + 4 + k]; } geo.setAttribute("JOINTS_1", new THREE.BufferAttribute(I1, 4)); geo.setAttribute("WEIGHTS_1", new THREE.BufferAttribute(W1, 4)); }
       // three.js r128 draws a skinned mesh only with skinning switched on in its material (a copy: the fitting's own stays as it is)
-      const skinMat = mt => { const c = mt.clone(); c.skinning = true; return c; }, mat = Array.isArray(p.mesh.material) ? p.mesh.material.map(skinMat) : skinMat(p.mesh.material);
+      const skinMat = mt => { const c = mt.clone(); c.skinning = true; return exact ? c : closeUpOn(c); }, mat = Array.isArray(p.mesh.material) ? p.mesh.material.map(skinMat) : skinMat(p.mesh.material);
       const m = new THREE.SkinnedMesh(geo, mat); m.name = p.name; if (how.includes("thumb base finer")) m.userData.handDetail = n - p.mesh.geometry.attributes.position.count; g.add(m); m.bind(skeleton, new THREE.Matrix4());
       parts.push({ p, mesh: m, how, rest: new Float32Array(G), T: geo.index ? geo.index.array : null, idx: wt.idx, w: wt.w, k: K, triFrom });
     }
@@ -3831,7 +3875,10 @@
   $("emptyTest").addEventListener("click", () => loadTestModel().then(firstGuide));
   $("loadTestModel").addEventListener("click", () => { closeMenu(); loadTestModel(); });
   $("nbAge").addEventListener("input", nbAgeLabel); nbAgeLabel();
-  function glbOf(obj) { return new Promise((res, rej) => new THREE.GLTFExporter().parse(obj, r => res(new Uint8Array(r)), { binary: true, onlyVisible: false })); }
+  function glbOf(obj) {
+    // (each cloth's close-up is laid into its picture for the file, the piece's own look put back after)
+    const was = [], done = new Map(), bake = m => { if (!done.has(m)) done.set(m, closeUpBaked(m)); return done.get(m); }; obj.traverse(o => { if (o.isMesh && o.material) { was.push([o, o.material]); o.material = Array.isArray(o.material) ? o.material.map(bake) : bake(o.material); } });
+    return new Promise((res, rej) => new THREE.GLTFExporter().parse(obj, r => res(new Uint8Array(r)), { binary: true, onlyVisible: false })).finally(() => { for (const [o, m] of was) o.material = m; }); }
   function download(bytes, name, type) {
     const url = URL.createObjectURL(new Blob([bytes], { type })), a = document.createElement("a");
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);

@@ -20,7 +20,7 @@ const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
 const BREAKS = {
   clothebutton: ["app.js", '$("clothe").addEventListener("click", () => clothe());', ""],
   fitdefault: ["app.js", "const CLOTHE_FIT = { tunic: 50, toga: 25, dress: 25, long_robe: 75, t_tunic: 50, shift: 50 };", "const CLOTHE_FIT = {};"],
-  clothecard: ["app.js", '$("clotheToga").onclick = () => done("toga");', '$("clotheToga").onclick = () => done(null);'],
+  clothecard: ["app.js", '$("clotheRefToga").onclick = () => done("toga");', '$("clotheRefToga").onclick = () => done(null);'],
   clotheref: ["app.js", "if (!S.noClotheRef) p.refCut =", "if (false) p.refCut ="],
   clothepaint: ["app.js", "const m = ref.cutMesh;", "const m = ref.cutMesh; m.material = new THREE.MeshStandardMaterial();"],
   clothedress: ["app.js", '$("clotheRefDress").onclick = () => done("dress");', '$("clotheRefDress").onclick = () => done(null);'],
@@ -51,7 +51,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   await pg.waitForFunction(() => window.__clothpin.pieces.some(p => p.role === "body") && document.getElementById("loading").hidden, null, { timeout: 120000 });
   // 1. Clothe asks tunic or toga
   await pg.click("#clothe"); await pg.waitForTimeout(300); const card = await pg.isVisible("#clotheCard");
-  const asks = card && await pg.isVisible("#clotheTunic") && await pg.isVisible("#clotheToga");
+  const asks = card && await pg.isVisible("#clotheTunic") && await pg.isVisible("#clotheRefToga");
   check("asks: Clothe asks for a tunic, a dress, a long robe or a toga (break clothebutton)", asks && await pg.isVisible("#clotheDress") && await pg.isVisible("#clotheRobe"), "card " + card);
   const made = async name => { const ok = await pg.waitForFunction(n => window.__clothpin.pieces.find(q => q.garment && q.name.startsWith(n)), name, { timeout: 500000, polling: 1000 }).then(() => true, () => false); if (!ok) return null;
     return pg.evaluate(n => { const S = window.__clothpin, box = m => { m.updateMatrixWorld(); return new THREE.Box3().setFromObject(m); }, b = box(S.pieces.find(p => p.role === "body").mesh), H = b.max.y - b.min.y;
@@ -73,7 +73,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         painted: !!g.garment.painted, fit: g.garment.report.fit, spread: +(k ? Math.sqrt(s2 / k - (s1 / k) * (s1 / k)) : 0).toFixed(1), inside: g.garment.report.inside, cross: g.garment.report.cross, strain95: +(100 * g.garment.report.strain95).toFixed(1) }; }, name); };
   const good = (r, name, sh) => !!r && r.shoulders === sh && Math.abs(r.hem - HEM[name]) < 0.05 && r.y1 > 0.75 && Math.abs(r.cx) < 0.1 && r.inside === 0 && r.cross === 0 && r.strain95 < (name === "Tunic" ? 3 : 5);
   // 2. a toga: one shoulder, its hem where the boy's toga hangs, on the body, the reference's paint
-  let toga = null; if (card) { await pg.click("#clotheToga"); toga = await made("Toga"); }
+  let toga = null; if (card) { await pg.click("#clotheRefToga"); toga = await made("Toga"); }
   check("toga: picking a toga makes the boy's one-shoulder toga graded to this body: hem as on the reference (within 0.05 H), nothing inside or folded through (break clothecard)",
     good(toga, "Toga", "one"), JSON.stringify(toga) + " reference hem " + HEM.Toga.toFixed(3));
   // 3. a tunic: two shoulders, its hem where Tobb's tunic hangs
