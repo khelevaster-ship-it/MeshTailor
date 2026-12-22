@@ -6,13 +6,16 @@ const fs = require("fs"), path = require("path"), [dir, ...rest] = process.argv.
 const NOTE = { long_robe: "The long robe with bell sleeves", t_tunic: "The T-tunic (knee length, sleeves to the wrist)", shift: "The shift or chemise (mid-calf, elbow sleeves)" };
 const bodies = JSON.parse(fs.readFileSync(path.join(dir, "bodies.json"), "utf8"));
 const LEGS = ["trousers", "leggings", "shorts", "wrap_skirt"];   // (these need the seat, the waist and the rise as well)
+// a garment that is a part of an index pattern: the pattern it is in and which of its parts it is (the hood of the hoodie, sewn onto a coat)
+const PART = { fitted_hood: { from: "hoodie", name: "Fitted hood", parts: /hood/ } };
 let bad = 0;
+function part(g, q) { const p = PART[g]; if (!p) return q; const parts = q.parts.filter(z => p.parts.test(z.name)); return Object.assign({}, q, { garment: g, name: p.name, parts, seams: q.seams.filter(z => parts.some(k => k.name === z.a.part) && parts.some(k => k.name === z.b.part)) }); }
 for (const g of names) {
   const sizes = [], legs = LEGS.includes(g);
   for (const b of bodies) {
-    const f = path.join(dir, "patterns", g, b.id + ".json"); if (!fs.existsSync(f)) continue;
+    const f = path.join(dir, "patterns", PART[g] ? PART[g].from : g, b.id + ".json"); if (!fs.existsSync(f)) continue;
     const m = b.measurements_mm, body = { stature: b.stature_mm, chest: m.chest, hpsToWaistBack: m.hpsToWaistBack, waistToFloor: m.waistToFloor }; if (legs) for (const k of ["waist", "seat", "waistToUpperLeg"]) body[k] = m[k];
-    sizes.push({ id: b.id, label: b.label, body, pattern: JSON.parse(fs.readFileSync(f, "utf8")) });
+    sizes.push({ id: b.id, label: b.label, body, pattern: part(g, JSON.parse(fs.readFileSync(f, "utf8"))) });
   }
   if (!sizes.length) throw new Error("the index has no " + g);
   const data = JSON.stringify({ name: sizes[0].pattern.name, garment: g, sizes }), out = path.join(__dirname, "..", "patterns", g + ".js");

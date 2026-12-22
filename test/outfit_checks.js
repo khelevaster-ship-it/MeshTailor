@@ -64,6 +64,6 @@ if (!isMainThread) {
   for (const k of ["hood", "hoodw"]) if (L(k)) { const r = L(k); check("hood, " + k + ": two halves sewn into one, open only at the face and the hem (break sheetseam)", r.loops.loops === 2 && r.pieces === 1, r.loops.loops + " openings, " + r.pieces + " piece(s)");
     check("hood, " + k + ": closes under the chin, not over the mouth (break hoodchin)", r.chin > 0, f(r.chin) + " cm under it");
     check("hood, " + k + ": covers the crown and comes forward to within 4 cm of the forehead (break hoodset)", r.crown > 0 && r.front < 4, f(r.crown) + " cm over the crown, " + f(r.front) + " cm behind the forehead");
-    check("hood, " + k + ": as tall as the head asks, not bunched up round the neck: nine tenths of its edges within 28% of their cut length (break hoodhead)", r.s95 < 28, f(r.s95) + "%"); }
+    check("hood, " + k + ": as tall as the head asks, not bunched up round the neck: fewer than 650 pieces of its cloth there (break hoodhead)", r.neckCloth < 650, String(r.neckCloth)); }
   console.log("time " + ((Date.now() - t0) / 1000).toFixed(0) + " s"); console.log(fails ? fails + " outfit check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all outfit checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : "")); process.exit(fails ? 1 : 0);
 })();

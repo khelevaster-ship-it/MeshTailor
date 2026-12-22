@@ -14,6 +14,7 @@
   const CLOTHS = {
     linen: { name: "Linen", thread: 0.0016, over: 1, slub: 0.5, shade: 0.10, blotch: 0.07, fuzz: 0.04, colour: [176, 158, 126] },
     wool: { name: "Wool", thread: 0.0025, over: 2, slub: 0.35, shade: 0.09, blotch: 0.10, fuzz: 0.09, colour: [148, 128, 100] },
+    fur: { name: "Fur", thread: 0, over: 0, slub: 0, shade: 0, blotch: 0.10, fuzz: 0.03, colour: [118, 92, 70] },
     hide: { name: "Hide", thread: 0, over: 0, slub: 0, shade: 0, blotch: 0.20, fuzz: 0.08, colour: [134, 98, 66] },
   };
   const hash = (a, b, s) => { let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -39,6 +40,9 @@
       else if (kind === "hide") { // (suede's nap in two directions, the veins and creases where two noises cross their middles)
         const g = cloud(x, y, 0.006, W, seed + 11, 3), c = Math.abs(cloud(x, y, 0.09, W, seed + 23, 3)), c2 = Math.max(0, 1 - c / 0.012);
         h = 0.5 + g - 0.5 * c2; L *= 1 + 0.35 * g - 0.10 * c2; }
+      else if (kind === "fur") { // (hair lying down the square, in locks: fine noise drawn out along it, bent a little; the ends of the locks lighter, dark between them)
+        const bx = x + 0.004 * cloud(x, y, 0.03, W, seed + 5, 2), nx = Math.round(W / 0.0008), ny = Math.round(W / 0.022), lx = Math.round(W / 0.006), ly = Math.round(W / 0.03), hair = noise(bx / W * nx, y / W * ny, nx, ny, seed + 61), lock = noise(bx / W * lx, y / W * ly, lx, ly, seed + 67);
+        h = 0.55 * hair + 0.45 * lock; L *= 0.62 + 0.42 * hair + 0.34 * lock; }
       const f = cloud(x, y, 0.0025, W, seed + 41, 2), b1 = cloud(x, y, 0.13, W, seed + 53, 3); L *= 1 + 2 * K.fuzz * f + 2 * K.blotch * b1;
       // (the dye: where it took less the cloth's own colour shows through, in soft patches)
       const take = o.dye ? Math.max(0, Math.min(1, 1 - uneven * (0.30 + 1.6 * cloud(x, y, 0.17, W, seed + 97, 3)))) : 1, q = (j * px + i) * 4;
