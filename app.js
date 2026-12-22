@@ -1613,7 +1613,8 @@
     const k = q => pieceKind(q);
     // the boots onto the legs by the boot fit (fitting step 8: each turned, sized and moved over its foot, its shaft over the
     // shin, eased where the leg came through; the old fit tore them, Joel 1 Dec "it mangles the booots"; flag noFitBoots: as drawn)
-    return { belts: others.filter(q => k(q) === "belt"), boots: S.noFitBoots ? [] : others.filter(q => k(q) === "footwear"),
+    return { belts: others.filter(q => k(q) === "belt" && !(q.garment && q.opts.pattern)),   // (a sash made from its pattern is tied already)
+      boots: S.noFitBoots ? [] : others.filter(q => k(q) === "footwear"),
       gear: others.filter(q => !["belt", "footwear", "none"].includes(k(q)) && !q.garment) };
   }
   function hasPicture(q) { return (Array.isArray(q.mesh.material) ? q.mesh.material : [q.mesh.material]).some(m => m && m.map && m.map.image); }
@@ -1803,7 +1804,7 @@
         for (let i = 0; i < c.n; i++) { v.set(c.x[i * 3], c.x[i * 3 + 1], c.x[i * 3 + 2]).applyMatrix4(p.mesh.matrixWorld); if (near.has(key(v.x, v.y, v.z))) c.pin[i] = 1; } }
       writeMesh(p, true); wearFittedOver(p);
       // a sash pulled tight presses down the cloth it goes over (GarmentCore.pressUnder; flag noSashPress)
-      if (p.opts.pattern === "sash" && p.cloth && !S.noSashPress) { const wx = q => { const o = new Float32Array(q.cloth.x); q.mesh.updateMatrixWorld(); for (let i = 0; i < o.length; i += 3) { v.fromArray(o, i).applyMatrix4(q.mesh.matrixWorld); v.toArray(o, i); } return o; }, sash = { x: ptsOf(p), T: new Uint32Array(p.mesh.geometry.index.array) }; let k = 0;
+      if (p.opts.pattern === "sash" && p.cloth && !S.noSashPress) { const wx = q => { const o = new Float32Array(q.cloth.x); q.mesh.updateMatrixWorld(); for (let i = 0; i < o.length; i += 3) { v.fromArray(o, i).applyMatrix4(q.mesh.matrixWorld); v.toArray(o, i); } return o; }, sash = { x: wx(p), T: new Uint32Array(p.mesh.geometry.index.array) }; let k = 0;
         for (const q of S.pieces) if (q !== p && q.garment && q.role === "cloth" && !q.aside && q.cloth && q.opts.pattern && GarmentCore.layerOf(q.opts.pattern) < GarmentCore.layerOf("sash")) { const X = wx(q), m = GarmentCore.pressUnder(X, sash, S.unit); if (!m) continue; k += m; const inv = new THREE.Matrix4().copy(q.mesh.matrixWorld).invert(); for (let i = 0; i < X.length; i += 3) { v.fromArray(X, i).applyMatrix4(inv); v.toArray(X, i); } q.cloth.x.set(X); q.cloth.prev.set(X); writeMesh(q, true); } p.garment.pressed = k; }
       S.asleep = true; S.still = 0; S.colDirty = true; refreshPieceCard(); markDirty(); if (S.pieces.some(q => q.fit)) noteFitShape();
       const rep = r.report;
@@ -1834,7 +1835,7 @@
     ["roman_tunic", "clotheRoman", "Roman tunic", "Wide, belted, no sleeves", "Roman tunic"], ["chiton", "clotheChiton", "Chiton", "Greek, floor length, belted", "Chiton"], ["tabard", "clotheTabard", "Tabard", "Open sides, worn over clothes", "Tabard"], ["tank_top", "clotheTank", "Tank top", "Close fitting, hip length", "Tank top"],
     ["trousers", "clotheTrousers", "Trousers", "Waist to ankle, straight leg", "Trousers"], ["leggings", "clotheLeggings", "Leggings", "Close fitting, waist to ankle", "Leggings"],
     ["wrap_skirt", "clotheWrap", "Wrap skirt", "Wound round, slanted hem", "Wrap skirt", { hem: 0.37, slant: 0.1 }], ["one_strap", "clotheOneStrap", "One-strap top", "Short, one shoulder bare", "One-strap top", { hem: 0.64, crop: true, oneShoulder: true }, "tank_top"],
-    ["sash", "clotheSash", "Sash", "Goes on over the rest", "Sash", { wide: 0.05 }], ["shoulder_cape", "clotheCape", "Shoulder cape", "Half circle, pinned in front", "Shoulder cape"], ["hood_with_cape", "clotheHood", "Hood", "Medieval, with a short cape", "Hood"]];
+    ["sash", "clotheSash", "Sash", "Goes on over the rest", "Sash", { wide: 0.05 }], ["shoulder_cape", "clotheCape", "Shoulder cape", "Half circle, pinned in front", "Shoulder cape"], ["hood_with_cape", "clotheHood", "Hood", "Medieval, with a short cape", "Hood"], ["fitted_hood", "clotheFitHood", "Fitted hood", "Sewn to the neckline of a coat", "Fitted hood"], ["gored_cap", "clotheCap", "Cap", "Six gores, to the head", "Cap"]];
   // whole outfits, a base for each climate (GarmentCore.OUTFITS), a button each; the man's, the woman's or the child's by the body
   const OUTFIT_ABOUT = { temperate: "Belted tunic or dress", grassland: "Full tunic, sash, trousers", hot_dry: "Wide robe, belted", hot_wet: "Wrap skirt, one-strap top", mountain: "Tunic, leggings, cape", cold_forest: "Hide coat, trousers, hood" };
   (() => { for (const key in GarmentCore.OUTFITS) { const b = document.createElement("button"); b.id = "outfit_" + key; b.className = "garment"; const im = document.createElement("img"); im.src = "docs/img/outfits/" + key + ".jpg"; im.alt = ""; im.loading = "lazy"; const n = document.createElement("b"), w = document.createElement("span"); n.textContent = GarmentCore.OUTFITS[key].name; w.textContent = OUTFIT_ABOUT[key] || ""; b.append(im, n, w); $("outfitGrid").append(b); } })();
@@ -1927,9 +1928,19 @@
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], nm + ".glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
     clothePaintOnto(p);
     // (a border goes on what is seen of an outfit: not on trousers, a belt or a hood; a handprint only on a chest)
-    { const made = MADE_CLOTHS.includes(S.clothePaint), edge = !/trousers|leggings|shorts|sash|hood/.test(key), chest = edge && !/skirt|cape/.test(key); p.opts.border = made && edge ? S.clotheBorder || "" : ""; p.opts.ink = S.clotheInk || "chalk"; p.opts.hand = made && chest && S.clotheHand === true; }
+    { const made = MADE_CLOTHS.includes(S.clothePaint), edge = !/trousers|leggings|shorts|sash|hood|cap$/.test(key), chest = edge && !/skirt|cape/.test(key); p.opts.border = made && edge ? S.clotheBorder || "" : ""; p.opts.ink = S.clotheInk || "chalk"; p.opts.hand = made && chest && S.clotheHand === true; }
     p.opts.pattern = key; if (tailor) p.opts.tailor = tailor; if (o.fit !== undefined) p.opts.gFit = Math.round(100 * o.fit); if (S.outfitQuick) p.opts.gQuick = true; p.opts.gType = "two"; if (!p.opts.gFit && o.fit === undefined && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
     return newGarment(p);
+  }
+  // the fur edges, cap band, leg wraps and sash end of an outfit (TrimCore), each a piece of its own that keeps its place on the
+  // garment (it is not simulated); flag noTrims
+  async function sewTrims(list, made) {
+    const body = S.pieces.find(q => q.role === "body"), sf = bodySurf(body), v = new THREE.Vector3(), at = q => { const A = new Float32Array(q.mesh.geometry.attributes.position.array); q.mesh.updateMatrixWorld(); for (let i = 0; i < A.length; i += 3) { v.fromArray(A, i).applyMatrix4(q.mesh.matrixWorld); v.toArray(A, i); } return A; };
+    const trims = TrimCore.forOutfit(GarmentCore, DrapeCore, list, made.map(q => ({ x: at(q), T: new Uint32Array(q.mesh.geometry.index.array) })), { P: new Float32Array(sf.P), T: new Uint32Array(sf.T) }, S.unit), px = 512, mpp = 0.0008;
+    for (const t of trims) { const sw = ClothCore.makeCloth(t.cloth, { dye: t.dye, seed: 9, px, mpp }), cv = document.createElement("canvas"); cv.width = cv.height = px; const im = new ImageData(new Uint8ClampedArray(sw.cloth.data), px, px); for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; cv.getContext("2d").putImageData(im, 0, 0);
+      const map = new THREE.CanvasTexture(cv); map.wrapS = map.wrapT = THREE.RepeatWrapping; map.encoding = THREE.sRGBEncoding; map.flipY = false; const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(t.x, 3)); g.setAttribute("uv", new THREE.BufferAttribute(t.uv.map(q => q / (px * mpp * S.unit)), 2)); g.setIndex(new THREE.BufferAttribute(t.T, 1)); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })); m.name = t.name; const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], t.name + ".glb")], { inPlace: true, quiet: true }); const p = S.pieces.slice(n0).find(q => q.role !== "body"); if (p) { p.role = "solid"; p.opts.kind = "none"; p.trimOf = made[t.on].name; } }
+    afterPiecesChanged(false); return trims.length;
   }
   // a whole outfit: its garments one after the other from the skin out, each hung over those before it, in the outfit's own cloth and
   // dyes (the card's Cloth choice is left as it was)
@@ -1939,6 +1950,7 @@
     const off = S.pieces.filter(q => q.role !== "body" && q.role !== "hidden" && (q.garment || FitCore.garmentByName(q.name))); if (off.length) { pushUndo(set.name + " outfit"); off.forEach(q => { q.role = "hidden"; }); afterPiecesChanged(false); }
     try { for (const l of list) { S.clothePaint = l.cloth; S.clotheDye = "#" + l.dye.map(v => v.toString(16).padStart(2, "0")).join(""); const g = await clotheFromPattern(l.pattern, { fresh: true, fit: l.fit, tailor: l.tailor }); if (!g || !S.pieces.includes(body)) break; made.push(g); } }
     finally { S.clothePaint = was[0]; S.clotheDye = was[1]; }
+    if (made.length === list.length && !S.noTrims) await sewTrims(list, made.map(g => S.pieces.find(q => q.garment === g)));
     S.lastOutfit = { key, made: made.length, of: list.length };
     toast(made.length === list.length ? set.name + " outfit: " + made.length + " garments on, from the skin out." : "The " + set.name.toLowerCase() + " outfit stopped after " + made.length + " of " + list.length + " garments. Ctrl+Z takes them off.", 5000); return made.length ? made : null;
   }

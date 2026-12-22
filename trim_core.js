@@ -63,6 +63,18 @@
     for (let pass = 0; pass < 3; pass++) { const G = grid.map(r => r.map(v => v.slice())); for (let k = 0; k <= rows; k++) for (let q = 0; q <= cols; q++) { const m = (G[Math.max(0, k - 1)][q][1] + G[Math.min(rows, k + 1)][q][1] + G[k][Math.max(0, q - 1)][1] + G[k][Math.min(cols, q + 1)][1]) / 4; grid[k][q][1] = Math.max(G[k][q][1], m); } }
     return join([strip(rows, cols, (a, b) => { const g = grid[Math.round(a * rows)][Math.round(b * cols)], q = Math.round(b * cols), r = g[1] + 0.0025 * u * Math.sin(q * 1.9 + 0.6) * a; return [c[0] + dirs[q][0] * r, g[0], c[1] + dirs[q][1] * r]; }, wide, long)]);
   }
-  const api = { openEdges, furEdge, legWraps, sashEnd };
+  // every trim an outfit asks for (GarmentCore.OUTFITS), on its garments as they were made: list the outfit's garments, made their
+  // points [{ x, T }] in the same order, body { P, T }. Returns [{ name, cloth, dye, x, T, uv, on (which garment it is sewn to) }]
+  function forOutfit(G, D, list, made, body, u) {
+    const out = [], child = list.some(l => l.fur) && G.bodyLandmarks(new D.BodyField(body.P, body.T, 0.01 * u, 0.15 * u), u, body.P).H < 1.45 * u, k = child ? 0.8 : 1, add = (name, cloth, dye, on, g) => { if (g && g.T.length) out.push({ name, cloth, dye, on, x: g.x, T: g.T, uv: g.uv }); };
+    const over = n => { const F = G.wornOver(D, u, body, made.slice(0, n)); return [F, F.marks || G.bodyLandmarks(F, u, body.P)]; }, FUR = { face: [0.055, 0.04], hem: [0.06, 0.03], cuffs: [0.05, 0.03] };
+    list.forEach((l, i) => { const g = made[i]; if (!g) return;
+      for (const e of l.fur || []) add("Fur " + (e === "face" ? "hood edge" : e), "fur", null, i, furEdge(g, e, u, { wide: k * FUR[e][0], thick: k * FUR[e][1] }));
+      if (l.band) add("Cap band", l.cloth, l.band, i, furEdge(g, "hem", u, { flat: true, wide: 0.036, thick: 0.012 }));
+      if (l.wraps) { const [F, L] = over(i + 1); add("Leg wraps", "wool", l.wraps.dye, i, legWraps(body.P, F, L, u, { wide: l.wraps.wide })); }
+      if (l.end) { const [F, L] = over(i); add("Sash end", l.cloth, l.dye, i, sashEnd(F, g, L, u, { wide: l.end.wide })); } });
+    return out;
+  }
+  const api = { openEdges, furEdge, legWraps, sashEnd, forOutfit };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TrimCore = api;
 })(typeof self !== "undefined" ? self : this);
