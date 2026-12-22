@@ -13,7 +13,7 @@ const BREAK = process.env.BREAK || ""; process.env.DRAPE_BREAK = BREAK;
 const { Worker, isMainThread, workerData, parentPort } = require("worker_threads"), path = require("path");
 const T1 = { hem: 0.2, flare: 2, belt: true };
 // name, body, layers from the skin out: [pattern, fit, tailor]; the measures are of the last one
-const ALL = { trousers: ["tobb", [["trousers", 0.5]]], leggings: ["mara", [["leggings", 0.5]]], shorts: ["tobb", [["shorts", 0]]], layers: ["tobb", [["trousers", 0], ["t_tunic", 0.5, T1], ["sash", 0, { wide: 0.05 }]]],
+const ALL = { robe: ["tobb", [["long_robe", 0.75, { hem: 0.05, flare: 2.3, belt: true }], ["sash", 0, { wide: 0.045 }]]], trousers: ["tobb", [["trousers", 0.5]]], leggings: ["mara", [["leggings", 0.5]]], shorts: ["tobb", [["shorts", 0]]], layers: ["tobb", [["trousers", 0], ["t_tunic", 0.5, T1], ["sash", 0, { wide: 0.05 }]]],
   wrap: ["mara", [["wrap_skirt", 0, { hem: 0.37, slant: 0.1 }]]], top: ["mara", [["tank_top", 0.8, { hem: 0.64, crop: true, oneShoulder: true }]]], cape: ["tobb", [["shoulder_cape", 0]]], hood: ["tobb", [["hood_with_cape", 0]]], hoodw: ["mara", [["hood_with_cape", 0]]] };
 const JOBS = Object.keys(ALL).filter(k => !process.env.JOBS || process.env.JOBS.split(",").includes(k));
 if (!isMainThread) {

@@ -1644,6 +1644,13 @@
     const cv = document.createElement("canvas"); cv.width = im.width; cv.height = im.height; const cx = cv.getContext("2d"); cx.drawImage(im, 0, 0);
     return ClothCore.fromPicture({ w: cv.width, h: cv.height, data: cx.getImageData(0, 0, cv.width, cv.height).data }, (p.opts.clothPicWide || 20) / 100);
   }
+  // the paint asked for on a made cloth: a border along the hem, neck and cuffs, a handprint on the chest (22 Dec 2026, Joel: "a hem
+  // pattern and a handprint on a muddy red tunic"); a cloth with neither is given back as it is
+  async function paintedCloth(p, sw) {
+    const none = { w: 1, h: 1, data: new Uint8ClampedArray(4) }, K = ClothCore.BORDERS[p.opts.border], ink = ClothCore.INKS[p.opts.ink] || ClothCore.INKS.chalk; if (!K && p.opts.hand !== true) return sw;
+    if (p.opts.hand === true && !window.MeshTailorHandprint) await testScript("patterns/handprint.js");
+    return Object.assign({}, sw, { painted: true, bandHemGap: 0.012, band: K ? ClothCore.border(p.opts.border, { ink, ink2: p.opts.ink === "soot" ? ClothCore.INKS.chalk : ClothCore.INKS.soot }) : none, emblem: p.opts.hand === true ? ClothCore.handprint(window.MeshTailorHandprint, { ink }) : none });
+  }
   function bodyHeightM() { const b = S.pieces.find(q => q.role === "body"); if (!b) return 1.8; const P = bodySurf(b).P; let lo = Infinity, hi = -Infinity;
     for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); } return (hi - lo) / (S.unit || 1); }
   // the band's swatch (patterns/band_swatch.js, made by tools/make_band_swatch.py): its three pictures read once
@@ -1667,7 +1674,7 @@
     const gearRigid = q => q.fit ? q.fit.rigid : q.role === "solid" && pieceKind(q) === "gear", from = q => q.fit && !S.noFitSrc ? new Float32Array(q.fit.src) : ptsOf(q);
     // the band's cloth (Clothe's Cloth choice): every garment of the band painted from one swatch of Tobb's tunic, in a dye of
     // the palette, its bands and print sized with the body (Tobb 1.8 m) (flag noBandPaint: the reference's paint, or none)
-    const dn = bandDye(p), ck = ClothCore.pick(dn), band = ck ? (S.madeClothNow && !S.noBandPaint ? { swatch: S.madeClothNow, dye: ck.kind === "own" ? ClothCore.dyeOf(ck.dye) : null, dyeName: dn, scale: 1, hem: false, neck: false, cuffs: false, relief: true, wear: p.opts.worn === false ? 0 : 0.7 } : null) : dn !== null && S.bandSwatchData && !S.noBandPaint ? { swatch: S.bandSwatchData, dye: GarmentCore.BAND_PALETTE[dn] || null, dyeName: dn, scale: bodyHeightM() / 1.8, emblem: S.bandEmblem === true } : null;
+    const dn = bandDye(p), ck = ClothCore.pick(dn), band = ck ? (S.madeClothNow && !S.noBandPaint ? { swatch: S.madeClothNow, dye: ck.kind === "own" ? ClothCore.dyeOf(ck.dye) : null, dyeName: dn, scale: 1, hem: !!S.madeClothNow.painted, neck: !!S.madeClothNow.painted, cuffs: !!S.madeClothNow.painted, emblem: p.opts.hand === true && !!S.madeClothNow.emblem.metresPerPixel, mud: p.opts.mud || 0, relief: true, wear: p.opts.worn === false ? 0 : 0.7 } : null) : dn !== null && S.bandSwatchData && !S.noBandPaint ? { swatch: S.bandSwatchData, dye: GarmentCore.BAND_PALETTE[dn] || null, dyeName: dn, scale: bodyHeightM() / 1.8, emblem: S.bandEmblem === true } : null;
     return { paint: band ? null : paint, band, wearer: garmentWearer(), sz: S.garmentPicSize || 2048, belts: fp.belts.map(from), boots: fp.boots.map(from), beltsT: fp.belts.map(q => new Uint32Array(q.mesh.geometry.index.array)), bootsT: fp.boots.map(q => new Uint32Array(q.mesh.geometry.index.array)),
       gear: fp.gear.map(q => ({ name: q.name, P: from(q), T: new Uint32Array(q.mesh.geometry.index.array), rigid: gearRigid(q), kind: pieceKind(q) })) };
   }
@@ -1735,7 +1742,7 @@
     if (p.role === "body") { toast("Pick a garment, not the body.", 2000); return null; }
     if (p.garment) { toast(p.name + " is already a new garment. Ctrl+Z goes back to the cut.", 3000); return null; }
     if (S.garmentBusy) { toast("A garment is being made already.", 2000); return null; }
-    { const ck = ClothCore.pick(bandDye(p)); S.madeClothNow = null; if (ck) { try { S.madeClothNow = await madeCloth(p, ck); } catch (e) { toast("The cloth could not be made: " + e.message + ".", 4000); return null; } } }
+    { const ck = ClothCore.pick(bandDye(p)); S.madeClothNow = null; if (ck) { try { S.madeClothNow = await paintedCloth(p, await madeCloth(p, ck)); } catch (e) { toast("The cloth could not be made: " + e.message + ".", 4000); return null; } } }
     if (bandDye(p) !== null && !S.madeClothNow) { try { await loadBandSwatch(); } catch (e) { toast("The band's cloth could not be read: " + e.message, 4000); return null; } }
     const inp = garmentInput(p); if (!inp) { toast("A new garment is cut to a body: open the body too.", 3000); return null; }
     S.garmentBusy = true; $("making").hidden = false; $("newGarment").disabled = true; makingNote("Making a new " + p.name + ": starting…", 0);
@@ -1810,14 +1817,14 @@
   // made on and graded to this one (heights by the body's marks, widths by girth): in the background with the bar and Stop,
   // belts, boots and gear fitted onto it
   const MADE_CLOTHS = ["linen", "wool", "hide", "own"];
-  function clotheDyeRow() { const v = $("clothePaint").value; $("clotheDyeRow").hidden = !MADE_CLOTHS.includes(v); $("clotheOwnRow").hidden = v !== "own"; $("clotheOwnName").textContent = S.ownCloth ? S.ownCloth.name : "No picture yet."; }
+  function clotheDyeRow() { const v = $("clothePaint").value; $("clotheDyeRow").hidden = $("clothePaintRow").hidden = !MADE_CLOTHS.includes(v); $("clotheOwnRow").hidden = v !== "own"; $("clotheOwnName").textContent = S.ownCloth ? S.ownCloth.name : "No picture yet."; }
   // your own cloth picture, kept at 1024 pixels at most (it stays on this computer, and in the fitting you save)
   function ownCloth(f) { return new Promise(res => { const im = new Image(), url = URL.createObjectURL(f); im.onerror = () => { URL.revokeObjectURL(url); toast("That picture could not be opened.", 3000); res(null); };
     im.onload = () => { URL.revokeObjectURL(url); const k = Math.min(1, 1024 / Math.max(im.width, im.height)), cv = document.createElement("canvas"); cv.width = Math.max(2, Math.round(im.width * k)); cv.height = Math.max(2, Math.round(im.height * k)); cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
       S.ownCloth = { name: f.name, url: cv.toDataURL("image/jpeg", 0.92) }; clotheDyeRow(); res(S.ownCloth); }; im.src = url; }); }
   // the card's choice put on the piece that is about to be made
   function clothePaintOnto(p) { const v = S.clothePaint; if (!v) return; if (!MADE_CLOTHS.includes(v)) { p.opts.band = v; return; }
-    p.opts.band = v + ":" + (S.clotheDye || (v === "own" ? "undyed" : "red_ochre")); p.opts.worn = S.clotheWorn !== false; if (v === "own" && S.ownCloth) { p.opts.clothPic = S.ownCloth.url; p.opts.clothPicWide = S.ownClothWide || 20; } }
+    p.opts.band = v + ":" + (S.clotheDye || (v === "own" ? "undyed" : "red_ochre")); p.opts.worn = S.clotheWorn !== false; p.opts.mud = +S.clotheMud || 0; if (v === "own" && S.ownCloth) { p.opts.clothPic = S.ownCloth.url; p.opts.clothPicWide = S.ownClothWide || 20; } }
   // Clothe's garments made from drawn patterns (patterns/<key>.js), as a picture each to pick from (docs/img/garments/<key>.jpg,
   // tools/make_garment_pictures.js): [key, button id, name, what it is, the piece's name]
   const GARMENTS = [["t_tunic", "clotheTunic", "T-tunic", "Knee length, long sleeves", "Tunic"], ["shift", "clotheDress", "Shift dress", "Mid-calf, elbow sleeves", "Dress"], ["long_robe", "clotheRobe", "Long robe", "Floor length, bell sleeves", "Robe"],
@@ -1835,6 +1842,7 @@
       const cp = $("clothePaint"); cp.value = S.clothePaint || ""; cp.onchange = () => { S.clothePaint = cp.value || null; try { localStorage.setItem("meshtailor:clothePaint", cp.value); } catch (e) {} if (cp.value === "own") { dy.value = "undyed"; keep(); } clotheDyeRow(); };
       if (S.clotheDye === undefined) S.clotheDye = "red_ochre"; const dy = $("clotheDye"), dc = $("clotheDyeColour"), keep = () => { S.clotheDye = dy.value === "custom" ? dc.value : dy.value; dc.hidden = dy.value !== "custom"; };
       if (S.clotheDye[0] === "#") { dy.value = "custom"; dc.value = S.clotheDye; } else dy.value = S.clotheDye; dy.onchange = dc.oninput = keep; keep(); $("clotheWorn").checked = S.clotheWorn !== false; $("clotheWorn").onchange = () => { S.clotheWorn = $("clotheWorn").checked; };
+      for (const [id, k] of [["clotheBorder", "clotheBorder"], ["clotheInk", "clotheInk"], ["clotheMud", "clotheMud"]]) { if (S[k] !== undefined) $(id).value = S[k]; $(id).onchange = () => { S[k] = $(id).value; }; } $("clotheHand").checked = S.clotheHand === true; $("clotheHand").onchange = () => { S.clotheHand = $("clotheHand").checked; };
       $("clotheOwnPick").onclick = () => $("clotheOwnFile").click(); $("clotheOwnFile").onchange = e => { const f = e.target.files[0]; if (f) ownCloth(f); e.target.value = ""; }; $("clotheOwnWide").onchange = () => { S.ownClothWide = Math.max(1, Math.min(300, +$("clotheOwnWide").value || 20)); };
       clotheDyeRow();
       for (const [key, id] of GARMENTS) $(id).onclick = () => done(key); for (const k in GarmentCore.OUTFITS) $("outfit_" + k).onclick = () => done("outfit:" + k); $("clotheRefTunic").onclick = () => done("tunic"); $("clotheRefDress").onclick = () => done("dress"); $("clotheToga").onclick = () => done("toga"); $("clotheCancel").onclick = () => done(null);
@@ -1915,6 +1923,8 @@
     if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); const nm = entry[4] || "Garment"; m.name = nm;
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], nm + ".glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
     clothePaintOnto(p);
+    // (a border goes on what is seen of an outfit: not on trousers, a belt or a hood; a handprint only on a chest)
+    { const made = MADE_CLOTHS.includes(S.clothePaint), edge = !/trousers|leggings|shorts|sash|hood/.test(key), chest = edge && !/skirt|cape/.test(key); p.opts.border = made && edge ? S.clotheBorder || "" : ""; p.opts.ink = S.clotheInk || "chalk"; p.opts.hand = made && chest && S.clotheHand === true; }
     p.opts.pattern = key; if (tailor) p.opts.tailor = tailor; if (o.fit !== undefined) p.opts.gFit = Math.round(100 * o.fit); if (S.outfitQuick) p.opts.gQuick = true; p.opts.gType = "two"; if (!p.opts.gFit && o.fit === undefined && !S.noClotheFit) p.opts.gFit = CLOTHE_FIT[key] || 0; p.opts.gTypeConfirmed = true; p.opts.gTypeFrom = "pattern"; select(p);
     return newGarment(p);
   }

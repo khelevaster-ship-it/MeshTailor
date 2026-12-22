@@ -1320,14 +1320,14 @@
   // a sash: a strip of cloth wound round the waist over everything already on, its ends lapped at the front (t.wide: its width in
   // metres). Cut from the wrap skirt's own cloth: the same rectangle's waist edge, a strip of it
   // (the ring round the trunk alone, no further out than 5 cm from his own waist: wide sleeves hanging beside the hips are cloth too,
-  // and were belted in with it; break sashsleeve)
+  // and were belted in with it; the solver tightens to the same ring, at the bare body's own waist height; break sashsleeve)
   function sashSheet(pf, L, field, u, t) {
-    const w = (t.wide || 0.05) * u, y0 = waistAt(field, L, u) - 0.5 * w, g = 0.0065 * u, bare = field.bare && BRK !== "sashsleeve" ? sectionAt(Object.assign(Object.create(field), { D: field.bare }), y0 + 0.5 * w, { grid: g, near: -1 }) : null, ring = beltRing(field, y0, y0 + w, { grid: g, near: BRK === "sashsleeve" ? 0.02 * u : -1, within: bare ? inflate(bare, 0.05 * u).pts : null }), fineRing = R => R.flatMap((p, i) => { const q = R[(i + 1) % R.length], n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (0.002 * u))); return Array.from({ length: n }, (_, k) => [p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n]); }), rows = ring.rows.map(r => fineRing(inflate(r, 0.006 * u).pts)), girth = Math.max(...rows.map(perim)), W = girth * 1.2, c = L.mid(L.crotch);
+    const w = (t.wide || 0.05) * u, bareF = field.bare && BRK !== "sashsleeve" ? Object.assign(Object.create(field), { D: field.bare }) : null, y0 = waistAt(bareF || field, L, u) - 0.5 * w, g = 0.0065 * u, bare = bareF ? sectionAt(bareF, y0 + 0.5 * w, { grid: g, near: -1 }) : null, section = { grid: g, near: BRK === "sashsleeve" ? 0.02 * u : -1, within: bare ? inflate(bare, 0.05 * u).pts : null }, ring = beltRing(field, y0, y0 + w, section), fineRing = R => R.flatMap((p, i) => { const q = R[(i + 1) % R.length], n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / (0.002 * u))); return Array.from({ length: n }, (_, k) => [p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n]); }), rows = ring.rows.map(r => fineRing(inflate(r, 0.007 * u).pts)), girth = Math.max(...rows.map(perim)), W = girth * 1.2, c = L.mid(L.crotch);
     // (each height's own ring, from the front, slightly to the body's left, round by the back; by share of its length)
     const start = rows.map(R => { let i0 = 0, b = Infinity; R.forEach((q, i) => { const e = Math.abs(Math.atan2(q[0] - c[0], q[1] - c[1]) - 0.35); if (e < b) { b = e; i0 = i; } }); return i0; }), len = rows.map(perim);
     const at = (k, f) => { const R = rows[k]; let i = start[k], d = ((f % 1) + 1) % 1 * len[k]; for (;;) { const p = R[i], q = R[(i + 1) % R.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d <= l + 1e-9) return [p[0] + (q[0] - p[0]) * d / (l || 1), p[1] + (q[1] - p[1]) * d / (l || 1)]; d -= l; i = (i + 1) % R.length; } };
-    const place = (p, x, y) => { const q = at(Math.max(0, Math.min(rows.length - 1, Math.round((y - ring.y0) / 0.005))), (x - W) / girth), o = (0.001 + 0.012 * x / W) * u, dx = q[0] - c[0], dz = q[1] - c[1], l = Math.hypot(dx, dz) || 1; return [q[0] + dx / l * o, y, q[1] + dz / l * o]; };
-    return { parts: [{ edges: [{ pts: [[0, y0 + w], [W, y0 + w]], kind: "waist" }, { pts: [[W, y0 + w], [W, y0]], kind: "edge", corner: "waist" }, { pts: [[W, y0], [0, y0]], kind: "hem" }, { pts: [[0, y0], [0, y0 + w]], kind: "edge", corner: "hem" }] }], place, rings: [{ y: [y0 - 0.01 * u, y0 + w + 0.01 * u], by: 0.006, fold: 0.014 }], hold: "waist", mesh: 0.012, tight: true, hemY: y0, notes: [] };
+    const place = (p, x, y) => { const q = at(Math.max(0, Math.min(rows.length - 1, Math.round((y - ring.y0) / 0.005))), (x - W) / girth), o = (0.001 + 0.018 * x / W) * u, dx = q[0] - c[0], dz = q[1] - c[1], l = Math.hypot(dx, dz) || 1; return [q[0] + dx / l * o, y, q[1] + dz / l * o]; };
+    return { parts: [{ edges: [{ pts: [[0, y0 + w], [W, y0 + w]], kind: "waist" }, { pts: [[W, y0 + w], [W, y0]], kind: "edge", corner: "waist" }, { pts: [[W, y0], [0, y0]], kind: "hem" }, { pts: [[0, y0], [0, y0 + w]], kind: "edge", corner: "hem" }] }], place, rings: [{ y: [y0 - 0.01 * u, y0 + w + 0.01 * u], by: 0.007, fold: 0.02, section }], hold: "waist", mesh: 0.012, tight: true, hemY: y0, notes: [] };
   }
   // a cape: the drawn half circle opened out flat round the neck and let fall on the shoulders, its two front corners pinned at the throat
   function capeSheet(pf, L, field, u, t, P) {
@@ -1363,7 +1363,7 @@
     let cl = make(P, M), held = S.hold && BRK !== "wraptie" ? ofKind(M, S.hold) : [], ys = held.map(i => cl.x[i * 3 + 1]); const s0 = new Float32Array(cl.L.length); for (let e = 0; e < s0.length; e++) { const a = cl.E[e * 2] * 3, b = cl.E[e * 2 + 1] * 3; s0[e] = Math.max(0.2, Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) / (cl.L[e] || 1e-9)); }
     // (a hood is set on the crown: the front of its top seam stays where it was put, as a hand holds it; break hoodset)
     const still = S.still && BRK !== "hoodset" ? [...new Set(M.at.filter(q => S.still(q[1], q[2], q[3])).map(q => q[0]))] : [], put = still.map(i => [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]]);
-    const rings = BRK === "wraptie" ? [] : S.rings.map(r => ({ r, ring: beltRing(field, r.y[0], r.y[1], { grid: 0.0065 * u, near: (S.tight ? 0.02 : 0.15) * u }) })), g = -9.8 * u, sub = opts.substeps || SOLVER.substeps, frames = Math.round((opts.secs || 2.5) * 60), ff = Math.round((opts.fine || 0) * 60); let band = null;
+    const rings = BRK === "wraptie" ? [] : S.rings.map(r => ({ r, ring: beltRing(field, r.y[0], r.y[1], r.section || { grid: 0.0065 * u, near: (S.tight ? 0.02 : 0.15) * u }) })), g = -9.8 * u, sub = opts.substeps || SOLVER.substeps, frames = Math.round((opts.secs || 2.5) * 60), ff = Math.round((opts.fine || 0) * 60); let band = null;
     for (let f = 0; f < frames + ff; f++) {
       if (f === frames) { const sd = legSplit(M, cl.x); M = sd.mesh; cl = make(sd.x, M); held = S.hold && BRK !== "wraptie" ? ofKind(M, S.hold) : []; ys = held.map(i => cl.x[i * 3 + 1]); }
       const t = f / 60, k = Math.min(1, t / 0.5); if (f < frames) for (let e = 0; e < s0.length; e++) cl.size[e] = s0[e] + (1 - s0[e]) * k;
@@ -1378,7 +1378,7 @@
   // the whole step for a garment with legs; what it gives back is makeGarment's, each panel with its own points (a seam's points
   // are one place in space on both), laid out fronts and backs side by side as packPanels takes them
   function makeLegs(inp) {
-    const u = inp.u, D = inp.D, P = inp.body.P, F = wornOver(D, u, inp.body, inp.under), L = bodyLandmarks(F, u, P), sheet = SHEETS[inp.pattern.garment], z = inp.pattern.sizes.length ? nearestSize(inp.pattern, L, P, u) : { id: null, label: "this body" }, fine = inp.fine === undefined ? 1 : inp.fine, say = inp.onStep || null, top = inp.finish ? 0.88 : 0.98, W = 150 * 2.25 + fine * 60 * 9;
+    const u = inp.u, D = inp.D, P = inp.body.P, F = wornOver(D, u, inp.body, inp.under, inp.pattern.garment === "sash" ? 0.06 * u : 0), L = bodyLandmarks(F, u, P), sheet = SHEETS[inp.pattern.garment], z = inp.pattern.sizes.length ? nearestSize(inp.pattern, L, P, u) : { id: null, label: "this body" }, fine = inp.fine === undefined ? 1 : inp.fine, say = inp.onStep || null, top = inp.finish ? 0.88 : 0.98, W = 150 * 2.25 + fine * 60 * 9;
     const one = { garment: inp.pattern.garment, pattern: z.pattern, body: z.body }, m = sheet ? sheet(one, L, F, u, inp.tailor || {}, P) : legPatternM(one, L, F, u, Math.max(0, +(inp.fit || 0)));
     const r = (sheet ? (F, u, m, L, o) => dressSheet(F, u, m, o) : dressLegs)(F, u, m, L, Object.assign({ D, h: 0.02, fine, progress: say ? (a, b, f) => say(f < 150 ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (Math.min(f, 150) * 2.25 + Math.max(0, f - 150) * 9) / W) : null }, inp.extra || {}));
     if (say) say("Smoothing and measuring the new garment", top); const M = r.mesh, X = r.cloth.x; if (BRK !== "crumple" && !m.tight) smoothCrumples(F, u, X, M.T);
@@ -1402,10 +1402,10 @@
   // clothes already on (inp.under: [{ x, T }], from the skin out) are part of what the new garment is measured and hung over: the
   // body's distance grid is grown to their outside, plus 3 mm of cloth and air, so sizes, seams and every push outward keep
   // clear of them. The body's own marks (armpit, crotch, waist) stay the bare body's. Break underlayer: hung as if on bare skin
-  function wornOver(D, u, body, under) {
+  function wornOver(D, u, body, under, reach) {   // (reach: cloth hanging further off the body than this is not under the new piece; a sash passes a wide sleeve by; break sashreach)
     const F = new D.BodyField(body.P, body.T, 0.01 * u, 0.15 * u); if (!(under || []).length || BRK === "underlayer") return F;
     F.marks = bodyLandmarks(F, u, body.P); F.bare = F.D.slice();
-    for (const q of under) { const pts = Array.from(q.x); for (let t = 0; t < q.T.length; t += 3) for (let k = 0; k < 3; k++) pts.push((q.x[q.T[t] * 3 + k] + q.x[q.T[t + 1] * 3 + k] + q.x[q.T[t + 2] * 3 + k]) / 3); F.addLayer(pts, 0.003 * u, 0.012 * u); }
+    for (const q of under) { const pts = Array.from(q.x); for (let t = 0; t < q.T.length; t += 3) for (let k = 0; k < 3; k++) pts.push((q.x[q.T[t] * 3 + k] + q.x[q.T[t + 1] * 3 + k] + q.x[q.T[t + 2] * 3 + k]) / 3); const near = [], d = [0, 0, 0, 0]; if (reach && BRK !== "sashreach") for (let i = 0; i < pts.length; i += 3) if (F.sample(pts[i], pts[i + 1], pts[i + 2], d) && d[0] < reach) near.push(pts[i], pts[i + 1], pts[i + 2]); F.addLayer(reach && BRK !== "sashreach" ? near : pts, 0.003 * u, 0.012 * u); }
     F.smoothLayers(0.7); for (let k = 0; k < F.D.length; k++) F.D[k] -= F.F[k]; F.clearLayers(); return F;
   }
   function makeGarment(inp) {
@@ -1749,10 +1749,10 @@
         dyed(c, false);
         // the hem band, then the neck's and the cuffs' (narrower), each by its distance from that edge
         const dh = py - hemY - gapM; let bandAt = null;
-        if (o.hem !== false && dh >= 0 && dh < bandM) bandAt = [sx / pxF, bandH - 1 - dh / pxF];
-        if (!bandAt && o.neck !== false && neck.length > 1 && py > neckLow - nkM * 1.6) { let dn = Infinity; for (let k = 1; k < neck.length; k++) dn = Math.min(dn, segDist(px, py, neck[k - 1][0], neck[k - 1][1], neck[k][0], neck[k][1]));
+        if (o.hem !== false && bandH > 1 && dh >= 0 && dh < bandM) bandAt = [sx / pxF, bandH - 1 - dh / pxF];
+        if (!bandAt && o.neck !== false && bandH > 1 && neck.length > 1 && py > neckLow - nkM * 1.6) { let dn = Infinity; for (let k = 1; k < neck.length; k++) dn = Math.min(dn, segDist(px, py, neck[k - 1][0], neck[k - 1][1], neck[k][0], neck[k][1]));
           const dd = dn - 0.012 * sc * unit; if (dd >= 0 && dd < nkM) bandAt = [sx / (pxF * 0.6), bandH - 1 - dd / (pxF * 0.6)]; }
-        if (!bandAt && o.cuffs !== false) for (const [a, b] of cuffLines) { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), t = ((px - a[0]) * dx + (py - a[1]) * dy) / (l * l);
+        if (!bandAt && o.cuffs !== false && bandH > 1) for (const [a, b] of cuffLines) { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy), t = ((px - a[0]) * dx + (py - a[1]) * dy) / (l * l);
           if (t < -0.02 || t > 1.02) continue; const dc = Math.abs((px - a[0]) * dy - (py - a[1]) * dx) / l - 0.01 * sc * unit;
           if (dc >= 0 && dc < nkM) { bandAt = [t * l / (pxF * 0.6), bandH - 1 - dc / (pxF * 0.6)]; break; } }
         if (bandAt) { samp(bandI, bandAt[0], bandAt[1], true, false, e); dyed(e, true); if (!sw.painted) for (let q = 0; q < 3; q++) c[q] = e[q];
@@ -1761,7 +1761,7 @@
         // the handprint on the chest (front only)
         // (o.emblemAt: metres to the side and up from there; o.emblemTurn: radians)
         const ex = px - at[0], ey = py - emCy - at[1], ax = ex * ct + ey * st, ay = ey * ct - ex * st;
-        if (!back && o.emblem === true && Math.abs(ax) < emW / 2 && Math.abs(ay) < emH / 2) { samp(emI, (ax + emW / 2) / emW * emI.w, (emH / 2 - ay) / emH * emI.h, false, false, e); if (sw.painted) e[3] *= lie(c[3]);
+        if (!back && o.emblem === true && neck.length > 1 && Math.abs(ax) < emW / 2 && Math.abs(ay) < emH / 2) { samp(emI, (ax + emW / 2) / emW * emI.w, (emH / 2 - ay) / emH * emI.h, false, false, e); if (sw.painted) e[3] *= lie(c[3]);
           const a = e[3] / 255; for (let q = 0; q < 3; q++) c[q] = c[q] * (1 - a) + e[q] * a; }
         // (wear: the edges faded and rubbed pale in the first centimetre, grubby above the hem to about a hand's height, both in
         // uneven patches, so a hem looks trodden and not outlined)
