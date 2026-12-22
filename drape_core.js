@@ -818,6 +818,17 @@
     let worst = 0; for (let b = 0; b < IW.length; b++) for (let c = 0; c < 2; c++) { let v = 0, m = 0; for (let k = 0; k < 4; k++) { v += IK[b * 4 + k] * flat[IB[b * 4 + k] * 2 + c]; m += Math.abs(IK[b * 4 + k] * flat[IB[b * 4 + k] * 2 + c]); } worst = Math.max(worst, Math.abs(v) / (m || 1)); }
     return worst;
   };
+  // the same for cloth of several panels, where a point on a seam lies at a different place on each: flat is two numbers a corner
+  // of every triangle (its own panel's), and each side of a hinge is measured on its own panel
+  Cloth.prototype.setIsoBendCorners = function (flat, bendLen, g) {
+    const T = this.T, n = this.n, map = new Map(), A = new Float64Array(n), q = c => [flat[c * 2], flat[c * 2 + 1]];
+    const cot = (o, a, b) => { const ux = a[0] - o[0], uy = a[1] - o[1], vx = b[0] - o[0], vy = b[1] - o[1]; return (ux * vx + uy * vy) / (Math.abs(ux * vy - uy * vx) || 1e-12); };
+    for (let t = 0; t < T.length; t += 3) { const p = [q(t), q(t + 1), q(t + 2)], ar = Math.abs((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])) / 2;
+      for (let k = 0; k < 3; k++) { A[T[t + k]] += ar / 3; const i = T[t + k], j = T[t + (k + 1) % 3], o = T[t + (k + 2) % 3], pi = p[k], pj = p[(k + 1) % 3], po = p[(k + 2) % 3], lo = i < j, key = lo ? i * n + j : j * n + i, h = { a: Math.min(i, j), b: Math.max(i, j), o, ar, ca: cot(lo ? pi : pj, lo ? pj : pi, po), cb: cot(lo ? pj : pi, lo ? pi : pj, po) }, l = map.get(key); if (l) l.push(h); else map.set(key, [h]); } }
+    const IB = [], IK = [], IW = []; for (const l of map.values()) { if (l.length !== 2) continue; const [h, k] = l; IB.push(h.a, h.b, h.o, k.o); IK.push(h.cb + k.cb, h.ca + k.ca, -h.ca - h.cb, -k.ca - k.cb);
+      const av = (A[h.a] + A[h.b] + A[h.o] + A[k.o]) / 4; IW.push((h.ar + k.ar) * av / (3 * g * bendLen * bendLen * bendLen)); }
+    this.IB = new Uint32Array(IB); this.IK = new Float32Array(IK); this.IW = new Float32Array(IW); this.Il = new Float32Array(IW.length * 3); this.Ioff = new Uint8Array(IW.length);
+  };
   Cloth.prototype.solveIso = function (h2) {
     const x = this.x, IB = this.IB, IK = this.IK, IW = this.IW, L = this.Il, off = this.Ioff;
     for (let b = 0; b < IW.length; b++) { if (off[b]) continue; const i4 = b * 4;

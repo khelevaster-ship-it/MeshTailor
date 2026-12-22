@@ -933,6 +933,9 @@
     const m = { top, sides, hemY, armholeY: sides[0][0], openSides: !!sp.open && BRK !== "sewnsides" }; if (BRK !== "drawnneck") m.neckPts = neckPts; if (arm && arm.length) m.armholePts = arm; if (top[top.length - 1][0] > 0.14 * H && BRK !== "capwings") m.capFrom = sp.full ? -1 : 0.09 * H; m.full = !!sp.full; if (!flat) m.hemPts = hp;
     return { m, notes, belted: !!sp.belted, size: { heightRatio: sH, widthRatio: sW, shoulderY: y0, chest } };
   }
+  // the index size nearest this body, as indexPatternM picks it
+  function nearestSize(pf, L, P, u) { const mm = u / 1000, y = shoulderTop(L, P, u), ch = trunkGirth(L, L.armpit - 0.03 * L.H), W = { man: /^man_/, woman: /^woman_/, elder: /_elder$/, child: /^(infant|toddler|child|teen)/ }[pf.wearer || ((L.H / u) < 1.45 ? "child" : "")] || /_(adult|elder)$/, own = pf.sizes.filter(z => W.test(z.id)); let best = null, bs = Infinity;
+    for (const z of own.length ? own : pf.sizes) { const s = Math.abs(Math.log((y - L.ly) / ((z.body.hpsToWaistBack + z.body.waistToFloor) * mm))) + (ch ? Math.abs(Math.log(ch / (z.body.chest * mm))) : 0); if (s < bs) { bs = s; best = z; } } return best; }
   // pf.sizes: the same garment at several index bodies; the one nearest this body (its shoulder height and chest) is used
   function indexPatternM(pf, L, bodyP, u) {
     if (pf.sizes) { const H0 = L.H, y = shoulderTop(L, bodyP, u), ch = trunkGirth(L, L.armpit - 0.03 * H0), mm = u / 1000; let best = null, bs = Infinity;
@@ -1158,6 +1161,112 @@
   }
 
 
+  // ---------- trousers: four panels, a front and a back for each leg (22 Dec 2026, Joel: "add patterns") ----------
+  // The index's drawn outlines, sewn by their own seams: outseam and inseam join each leg's front to its back, the two fronts are
+  // joined up the crotch curve and the two backs up the seat's. corners: the top at the side and at the middle, the fork, and the
+  // leg's end outside and inside (a list: the first the drawing has); low: drawn from the hips down, not from the waist
+  const LEGS = {
+    trousers: { front: "titan.front", back: "titan.back", wo: "styleWaistOut", wi: "styleWaistIn", fork: "fork", lo: "floorOut", li: "floorIn" },
+    leggings: { front: "lily.front", back: "lily.back", wo: ["styleWaistOutLily", "styleWaistOut"], wi: ["styleWaistInLily", "styleWaistIn"], fork: "fork", lo: "floorOut", li: "floorIn" },
+    shorts: { front: "shin.front", back: "shin.back", wo: "hipSide", wi: "hipCb", fork: "reducedCrossSeam", lo: "legSide", li: "reducedLegInner", low: true },
+  };
+  // the drawn panels on this body: { top, forkY, hemY, F, B } with each panel's five edges as [d, y] points, d out from the middle
+  // of the body (the fork reaches past it, below nought). Heights: the rise by the body's own, the leg by the body's leg; widths by
+  // the seat's girth, and at the waist by the waist's. fit 0 to 1 brings the legs in toward the body's own legs + 8%
+  function legPatternM(pf, L, field, u, fit) {
+    const B = pf.body, pat = pf.pattern, sp = Object.assign({}, LEGS[pf.garment]); for (const k of ["wo", "wi"]) if (Array.isArray(sp[k])) sp[k] = sp[k].find(c => pat.parts.filter(q => q.name === sp.front || q.name === sp.back).every(q => q.corners[c] !== undefined)) || sp[k][0]; const mm = u / 1000, H = L.H, notes = [], waistY = waistAt(field, L, u), hipY = L.crotch + 0.05 * H;
+    const seat = Math.max(...[0.02, 0.05, 0.08].map(k => trunkGirth(L, L.crotch + k * H) || 0)), wg = trunkGirth(L, waistY), sW = seat / (B.seat * mm), sA = Math.max(sW * 0.9, wg / (B.waist * mm)), rise = (waistY - L.crotch) / (B.waistToUpperLeg * mm);
+    const part = nm => { const q = pat.parts.find(z => z.name === nm); if (!q) throw new Error("the pattern has no " + nm); return q; }, yf = q => q.outline[q.corners[sp.fork]][1], forkPy = (yf(part(sp.front)) + yf(part(sp.back))) / 2, hemPy = q => (q.outline[q.corners[sp.lo]][1] + q.outline[q.corners[sp.li]][1]) / 2;
+    const legPy = (B.waistToFloor - B.waistToUpperLeg), hemMax = Math.max(hemPy(part(sp.front)), hemPy(part(sp.back))) - forkPy; let sL = (L.crotch - L.ly) / (legPy * mm);
+    const forkY = L.crotch - Math.max(0.004 * u, (sp.low ? 6 : forkPy - B.waistToUpperLeg) * rise * mm), low = L.ly + 0.018 * H; if (forkY - hemMax * sL * mm < low) { sL = (forkY - low) / (hemMax * mm); notes.push("the legs end at the ankle bone (the pattern reaches past the floor)"); }
+    const up = sp.low ? B.waistToUpperLeg - forkPy : 0;   // (how far under the waist the drawing starts)
+    const Y = py => py <= forkPy ? waistY - (waistY - forkY) * (py + up) / (forkPy + up) : forkY - (py - forkPy) * sL * mm;
+    const one = nm => { const q = part(nm), n = q.outline.length, x0 = q.outline[q.corners[sp.wi]][0], sg = Math.sign(q.outline[q.corners[sp.wo]][0] - x0), C = [sp.wo, sp.wi, sp.fork, sp.li, sp.lo].map(c => { if (q.corners[c] === undefined) throw new Error("the pattern's " + nm + " has no corner " + c); return q.corners[c]; });
+      // (the outline from the side of the waist, over the top to the middle, down the crotch curve, the inseam, the hem, and up)
+      const dir = ((C[1] - C[0] + n) % n) <= n / 2 && ((C[2] - C[0] + n) % n) > ((C[1] - C[0] + n) % n) ? 1 : -1, E = [];
+      for (let e = 0; e < 5; e++) { const o = []; for (let i = C[e]; ; i = (i + dir + n) % n) { const z = q.outline[i], y = Y(z[1]), k = y >= waistY ? 1 : y <= hipY ? 0 : (y - hipY) / (waistY - hipY); o.push([(z[0] - x0) * sg * mm * (sW + (sA - sW) * k), y]); if (i === C[(e + 1) % 5]) break; } E.push(o); }
+      return E; };
+    const F = one(sp.front), K = one(sp.back);
+    // How close: the two panels' width round a leg brought toward the leg's own girth + 8%, coming in over 12 cm under the fork
+    if (fit > 0 && BRK !== "legfit") { const at = (l, y) => { let b = l[0], d = Infinity; for (let i = 1; i < l.length; i++) { const p = l[i - 1], q = l[i]; if ((p[1] - y) * (q[1] - y) <= 0 && p[1] !== q[1]) { const t = (y - p[1]) / (q[1] - p[1]); return p[0] + t * (q[0] - p[0]); } for (const z of [p, q]) if (Math.abs(z[1] - y) < d) { d = Math.abs(z[1] - y); b = z; } } return b[0]; };
+      const girth = new Map(), leg = y => { const k = Math.round(y / (0.01 * u)); if (!girth.has(k)) { const ps = sliceParts(field, k * 0.01 * u, 0.0065 * u).slice(0, 2); girth.set(k, ps.length ? Math.max(...ps.map(p => perim(hull2(p.pts)))) + 0.02 * u : 0); } return girth.get(k); };
+      const W0 = [F, K].map(E => E.map(l => l.map(q => q.slice()))), wid = (E, y) => at(E[4], y) - at(E[2], y);
+      [F, K].forEach((E, e) => { for (const j of [2, 3, 4]) for (const q of E[j]) { const y = Math.min(q[1], forkY); if (q[1] >= forkY) continue; const tot = wid(W0[0], y) + wid(W0[1], y), g = 1.08 * leg(Math.max(y, L.ly + 0.05 * H)), k = Math.min(1, (forkY - y) / (0.12 * u)), f = tot > 0 ? 1 - fit * k * Math.max(0, 1 - g / tot) : 1, c = (at(W0[e][4], y) + at(W0[e][2], y)) / 2; q[0] = c + (q[0] - c) * f; } }); }
+    const tops = F[0].concat(K[0]).map(q => q[1]), tieY = tops.reduce((a, b) => a + b, 0) / tops.length;
+    return { F, B: K, waistY, tieY, forkY, hemY: Math.min(...F[3].map(q => q[1])), notes, size: { widthRatio: sW, waistRatio: sA, riseRatio: rise, legRatio: sL } };
+  }
+  function legMesh(m, h) {
+    const len = l => { let s = 0; for (let i = 1; i < l.length; i++) s += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); return s; };
+    const cut = (l, k) => { const L = len(l), o = []; let i = 1, a = 0; for (let s = 0; s < k; s++) { const w = L * s / k; while (i < l.length - 1 && a + Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]) < w) { a += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); i++; } const d = Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]) || 1, t = (w - a) / d; o.push([l[i - 1][0] + (l[i][0] - l[i - 1][0]) * t, l[i - 1][1] + (l[i][1] - l[i - 1][1]) * t]); } return o; };
+    // (edges sewn together get the same number of points: 0 waist, 1 crotch, 2 inseam, 3 hem, 4 outseam)
+    const num = [0, 1, 2, 3, 4].map(e => Math.max(2, Math.round((e === 2 || e === 4 ? (len(m.F[e]) + len(m.B[e])) / 2 : 0) / h))), kinds = ["waist", "crotch", "inseam", "hem", "outseam"];
+    const off = 0.5 * h + Math.max(...[m.F, m.B].map(E => Math.max(...E.flat().map(q => -q[0])))), ids = new Map(), kind = [], T = [], FU = [], tp = []; const id = (key, kd) => { let v = ids.get(key); if (v === undefined) { v = kind.length; ids.set(key, v); kind.push(kd); } return v; }, P0 = [], pan = [];
+    [[1, 1, m.F], [-1, 1, m.F], [1, -1, m.B], [-1, -1, m.B]].forEach(([sg, fb, E], p) => { const poly = [], vid = [];
+      for (let e = 0; e < 5; e++) { const k = e === 2 || e === 4 ? num[e] : Math.max(2, Math.round(len(E[e]) / h)), pts = cut(E[e], k);
+        pts.forEach((q, s) => { poly.push(q); let key;
+          if (e === 0) key = s === 0 ? "S" + sg : "w" + p + ":" + s; else if (e === 1) key = s === 0 ? "M" + fb : "c" + fb + ":" + s; else if (e === 2) key = s === 0 ? "fork" : "i" + sg + ":" + s; else if (e === 3) key = s === 0 ? "hi" + sg : "h" + p + ":" + s; else key = s === 0 ? "ho" + sg : "o" + sg + ":" + s;
+          vid.push(id(BRK === "crotchseam" && e === 1 ? key + "x" + p : key, s === 0 ? { 0: "waist", 1: "waist", 2: "crotch", 3: "hem", 4: "hem" }[e] : kinds[e])); }); }
+      // the outline must run counter-clockwise for the mesher; turned over for the other side of the body and the back
+      let A = 0; for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; A += a[0] * b[1] - b[0] * a[1]; } const pl = A < 0 ? poly.slice().reverse() : poly, vd = A < 0 ? vid.slice().reverse() : vid;
+      const inn = lattice(pl, h, 7 + p * 6), tr = meshPanel(pl, inn, pl), all = pl.concat(inn), v0 = inn.map((_, i) => id("n" + p + ":" + i, ""));
+      all.forEach((q, i) => { const v = i < pl.length ? vd[i] : v0[i - pl.length]; P0.push([v, p, q[0], q[1]]); });
+      for (const t0 of tr) { const q = t0.map(i => all[i]), ar = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]), flip = (ar > 0 ? 1 : -1) * sg * fb < 0, t = flip ? [t0[0], t0[2], t0[1]] : t0; for (const i of t) { T.push(i < pl.length ? vd[i] : v0[i - pl.length]); FU.push(sg * (all[i][0] + off), all[i][1]); } tp.push(p); }
+    });
+    return { T: new Uint32Array(T), FU: new Float64Array(FU), tp: new Uint8Array(tp), kind, n: kind.length, at: P0, h, off };
+  }
+  function legSplit(M, x) {   // every triangle in four, as subdivide: a new point in the middle of each edge, flat and hung
+    const X = Array.from(x), kind = M.kind.slice(), mid = new Map(), T = [], FU = [], tp = []; const cnt = new Map(); for (let t = 0; t < M.T.length; t += 3) for (let k = 0; k < 3; k++) { const a = M.T[t + k], b = M.T[t + (k + 1) % 3], key = Math.min(a, b) * M.n + Math.max(a, b); cnt.set(key, (cnt.get(key) || 0) + 1); }
+    for (let t = 0; t < M.T.length; t += 3) { const v = [0, 1, 2].map(k => M.T[t + k]), f = [0, 1, 2].map(k => [M.FU[(t + k) * 2], M.FU[(t + k) * 2 + 1]]), m = [], fm = [];
+      for (let k = 0; k < 3; k++) { const a = v[k], b = v[(k + 1) % 3], key = Math.min(a, b) * M.n + Math.max(a, b); let q = mid.get(key); if (q === undefined) { q = kind.length; mid.set(key, q); for (let c = 0; c < 3; c++) X.push((x[a * 3 + c] + x[b * 3 + c]) / 2); const e = cnt.get(key) === 1; kind.push(e ? (M.kind[a] === "waist" && M.kind[b] === "waist" ? "waist" : "hem") : M.kind[a] && M.kind[a] === M.kind[b] ? M.kind[a] : ""); } m.push(q); fm.push([(f[k][0] + f[(k + 1) % 3][0]) / 2, (f[k][1] + f[(k + 1) % 3][1]) / 2]); }
+      for (const [a, b, c] of [[[v[0], f[0]], [m[0], fm[0]], [m[2], fm[2]]], [[m[0], fm[0]], [v[1], f[1]], [m[1], fm[1]]], [[m[2], fm[2]], [m[1], fm[1]], [v[2], f[2]]], [[m[0], fm[0]], [m[1], fm[1]], [m[2], fm[2]]]]) { for (const q of [a, b, c]) { T.push(q[0]); FU.push(...q[1]); } tp.push(M.tp[t / 3]); } }
+    return { mesh: { T: new Uint32Array(T), FU: new Float64Array(FU), tp: new Uint8Array(tp), kind, n: kind.length, h: M.h / 2 }, x: new Float32Array(X) };
+  }
+  // each edge's flat length (a seam's is the mean of its two panels')
+  function legRest(M) { const L = new Map(); for (let t = 0; t < M.T.length; t += 3) for (let k = 0; k < 3; k++) { const i = t + k, j = t + (k + 1) % 3, a = M.T[i], b = M.T[j], key = Math.min(a, b) * M.n + Math.max(a, b), l = Math.hypot(M.FU[i * 2] - M.FU[j * 2], M.FU[i * 2 + 1] - M.FU[j * 2 + 1]), o = L.get(key); if (o) { o[0] += l; o[1]++; } else L.set(key, [l, 1]); } return (a, b) => { const o = L.get(Math.min(a, b) * M.n + Math.max(a, b)); return o ? o[0] / o[1] : 0; }; }
+  // round the body: each leg's panels half round the leg, the seat's half round the trunk, the crotch curve through the middle
+  function legPlace(M, m, field, L, u) {
+    const g = 0.0065 * u, rows = new Map(), box = (y, sg) => { const k = Math.round(y / (0.01 * u)), key = k + ":" + sg; if (!rows.has(key)) { const ps = sliceParts(field, Math.max(L.ly + 0.01 * u, k * 0.01 * u), g), c = L.mid(L.crotch)[0]; let q = sg ? ps.filter(p => (p.cx - c) * sg > 0)[0] : ps[0]; if (!q && ps[0]) q = ps[0]; let lz = Infinity, hz = -Infinity; if (q) for (const p of q.pts) { lz = Math.min(lz, p[1]); hz = Math.max(hz, p[1]); } rows.set(key, q ? { cx: (q.lx + q.hx) / 2, cz: (lz + hz) / 2, rx: (q.hx - q.lx) / 2 + 0.02 * u, rz: (hz - lz) / 2 + 0.02 * u } : null); } return rows.get(key); };
+    const xs = (l, y) => { for (let i = 1; i < l.length; i++) { const p = l[i - 1], q = l[i]; if ((p[1] - y) * (q[1] - y) <= 0 && p[1] !== q[1]) return p[0] + (y - p[1]) / (q[1] - p[1]) * (q[0] - p[0]); } return Math.abs(l[0][1] - y) < Math.abs(l[l.length - 1][1] - y) ? l[0][0] : l[l.length - 1][0]; };
+    const S = new Float64Array(M.n * 3), N = new Uint16Array(M.n), mid = L.mid(L.crotch);
+    for (const [v, p, d, y] of M.at) { const sg = p % 2 ? -1 : 1, fb = p < 2 ? 1 : -1, E = p < 2 ? m.F : m.B, out = xs(E[4], y); let X, Z;
+      if (y < m.forkY) { const b = box(y, sg), inn = xs(E[2], y), t = Math.max(0, Math.min(1, (d - inn) / ((out - inn) || 1))); X = b.cx - sg * Math.cos(Math.PI * t) * b.rx; if ((X - mid[0]) * sg < 0.003 * u) X = mid[0] + sg * 0.003 * u; Z = b.cz + fb * Math.sin(Math.PI * t) * b.rz; }
+      else { const b = box(Math.max(y, L.crotch + 0.01 * u), 0), fk = -E[2][0][0]; if (d >= 0) { const t = Math.min(1, d / (out || 1)); X = b.cx + sg * Math.sin(Math.PI / 2 * t) * b.rx; Z = b.cz + fb * Math.cos(Math.PI / 2 * t) * b.rz; } else { X = b.cx; Z = b.cz + fb * b.rz * Math.max(0, 1 + d / (fk || 1)); } }
+      S[v * 3] += X; S[v * 3 + 1] += y; S[v * 3 + 2] += Z; N[v]++; }
+    const P = new Float32Array(M.n * 3); for (let v = 0; v < M.n; v++) for (let c = 0; c < 3; c++) P[v * 3 + c] = S[v * 3 + c] / N[v]; return P;
+  }
+  function dressLegs(field, u, m, L, opts) {
+    const D = opts.D; let M = legMesh(m, (opts.h || 0.02) * u), P = legPlace(M, m, field, L, u);
+    const make = (P, M) => { const c = new D.Cloth({ P, tris: M.T }, { bend: 0.55, gap: 0.004 * u, friction: 0.4, damping: 0.02, iters: SOLVER.iters, selfRing: 1, selfTri: true }), rest = legRest(M); for (let e = 0; e < c.L.length; e++) { const l = rest(c.E[e * 2], c.E[e * 2 + 1]); if (l) c.L[e] = l; }
+      c.setIsoBendCorners(M.FU, 0.012 * u, 9.8 * u); const bk = opts.buckle === undefined ? 0.8 : opts.buckle; c.buckle = new Uint8Array(c.L.length).fill(Math.round(256 * bk)); c.slack = c.buckle.slice(); return c; };
+    const hold = M => { const o = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "waist") o.push(i * 3 + 1); return o; };
+    let cl = make(P, M), held = hold(M), ys = held.map(j => cl.x[j]); const s0 = new Float32Array(cl.L.length); for (let e = 0; e < s0.length; e++) { const a = cl.E[e * 2] * 3, b = cl.E[e * 2 + 1] * 3; s0[e] = Math.max(0.2, Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) / (cl.L[e] || 1e-9)); }
+    const tie = BRK === "notie" ? null : [m.tieY - 0.03 * u, m.tieY + 0.02 * u], ring = tie ? beltRing(field, tie[0], tie[1], { grid: 0.0065 * u, near: 0.15 * u }) : null; let band = ring ? beltBand(cl, ...ring.band) : null;
+    const g = -9.8 * u, sub = opts.substeps || SOLVER.substeps, frames = Math.round((opts.secs || 2.5) * 60), ff = Math.round((opts.fine || 0) * 60);
+    for (let f = 0; f < frames + ff; f++) {
+      if (f === frames) { const sd = legSplit(M, cl.x); M = sd.mesh; cl = make(sd.x, M); held = hold(M); ys = held.map(j => cl.x[j]); if (ring) band = beltBand(cl, ...ring.band); }
+      const t = f / 60, k = Math.min(1, t / 0.5); if (f < frames) for (let e = 0; e < s0.length; e++) cl.size[e] = s0[e] + (1 - s0[e]) * k;
+      if (ring && f % 6 === 0) band = beltBand(cl, ...ring.band); const by = Math.max(0.005 * u, 0.05 * u * (1 - Math.max(0, t - 0.3)));
+      for (let s = 0; s < sub; s++) { if (ring && t > 0.3) { cinchRing(cl, band, ring, by, 0.006 * u); for (let i = 0; i < cl.n; i++) if (band.inBand[i]) for (let c = 0; c < 3; c++) cl.v[i * 3 + c] *= 0.7; }
+        cl.step(1 / (60 * sub), { gravity: [0, g * k, 0], sdf: field, steps: 1, selfHit: s === (sub >> 1) || s === sub - 1 }); held.forEach((j, q) => { cl.x[j] = cl.prev[j] = ys[q]; cl.v[j] = 0; }); }
+      if (opts.progress && f % 3 === 0) opts.progress("hang", 0, f); }
+    field.exactOut(cl.x, 0.003 * u); if (field.tipsOut) { for (let k = 0; k < 3 && field.tipsOut(cl.x, 0.003 * u, 0.012 * u); k++); field.exactOut(cl.x, 0.003 * u); }
+    return { cloth: cl, mesh: M, band };
+  }
+  // the whole step for a garment with legs; what it gives back is makeGarment's, each panel with its own points (a seam's points
+  // are one place in space on both), laid out fronts and backs side by side as packPanels takes them
+  function makeLegs(inp) {
+    const u = inp.u, D = inp.D, P = inp.body.P, F = new D.BodyField(P, inp.body.T, 0.01 * u, 0.15 * u), L = bodyLandmarks(F, u, P), z = nearestSize(inp.pattern, L, P, u), fine = inp.fine === undefined ? 1 : inp.fine, say = inp.onStep || null, top = inp.finish ? 0.88 : 0.98, W = 150 * 2.25 + fine * 60 * 9;
+    const m = legPatternM({ garment: inp.pattern.garment, pattern: z.pattern, body: z.body }, L, F, u, Math.max(0, +(inp.fit || 0)));
+    const r = dressLegs(F, u, m, L, Object.assign({ D, h: 0.02, fine, progress: say ? (a, b, f) => say(f < 150 ? "Hanging the garment" : "Hanging the garment at full detail", 0.02 + (top - 0.02) * (Math.min(f, 150) * 2.25 + Math.max(0, f - 150) * 9) / W) : null }, inp.extra || {}));
+    if (say) say("Smoothing and measuring the new garment", top); const M = r.mesh, X = r.cloth.x; if (BRK !== "crumple") smoothCrumples(F, u, X, M.T);
+    const rest = legRest(M), pull = [], seen = new Set(); for (let t = 0; t < M.T.length; t += 3) for (let k = 0; k < 3; k++) { const a = M.T[t + k], b = M.T[t + (k + 1) % 3], key = Math.min(a, b) * M.n + Math.max(a, b); if (seen.has(key)) continue; seen.add(key); if (r.band && (r.band.inBand[a] || r.band.inBand[b])) continue; pull.push(Math.hypot(X[a * 3] - X[b * 3], X[a * 3 + 1] - X[b * 3 + 1], X[a * 3 + 2] - X[b * 3 + 2]) / rest(a, b) - 1); } pull.sort((a, b) => a - b);
+    const abs = pull.map(Math.abs).sort((a, b) => a - b), q95 = l => l[Math.floor(0.95 * (l.length - 1))], ys = []; for (let i = 0; i < M.n; i++) if (M.kind[i] === "hem") ys.push(X[i * 3 + 1]); ys.sort((a, b) => a - b);
+    const own = new Map(), x = [], uv = [], side = [], kind = [], inBand = [], T = new Uint32Array(M.T.length); for (let i = 0; i < M.T.length; i++) { const v = M.T[i], p = M.tp[(i / 3) | 0], key = v * 4 + p; let o = own.get(key); if (o === undefined) { o = side.length; own.set(key, o); x.push(X[v * 3], X[v * 3 + 1], X[v * 3 + 2]); uv.push(M.FU[i * 2], M.FU[i * 2 + 1]); side.push(p < 2 ? 1 : -1); kind.push(M.kind[v]); inBand.push(r.band ? r.band.inBand[v] : 0); } T[i] = o; }
+    const type = { family: "trousers", guessed: "two", sure: true, shoulders: "two", belt: false, pattern: inp.pattern.garment, sizeFrom: z.id }, notes = ["drafted for the index's " + z.label.toLowerCase() + ", sized to this body"].concat(m.notes);
+    return { x: new Float32Array(x), T, uv: new Float32Array(uv), side: new Int8Array(side), kind, inBand: new Uint8Array(inBand), pattern: m, belt: null, type, sewn: { x: new Float32Array(X), T: M.T, kind: M.kind },
+      report: { fit: +(inp.fit || 0), shoulders: null, n: M.n, hem: ys[ys.length >> 1], cross: selfCrossings(X, M.T), inside: F.insideCount(X, 0.001 * u), strain95: q95(abs), pull95: q95(pull), strain95Out: q95(abs), strainUA95: 0, type, readNotes: notes } };
+  }
+
   // MeshTailor's "New garment" step, the whole route in one call (the page, its worker and the checks all use this):
   // the cut garment is measured on the body it was cut from and thrown away, a new garment is cut from flat panels to
   // those numbers and hung on the body with its belt drawn in. inp: { D, u, body: {P, T}, cut: P, extras: [P..] (belts),
@@ -1165,6 +1274,7 @@
   // with the cut), fine: 1 (1 cm cloth) or 0 (2 cm, quick), from: {P, T} the body the cut was made on when it is not
   // this one (the pattern is then graded to this body, the whole pattern: heights by the body's marks, widths by girth) }
   function makeGarment(inp) {
+    if (inp.pattern && LEGS[inp.pattern.garment]) return makeLegs(inp);
     if (inp.onStep) inp.onStep("Measuring the cut on the body", 0);
     const D = inp.D, u = inp.u, B = { P: inp.body.P, T: inp.body.T }; B.F = new D.BodyField(B.P, B.T, 0.01 * u, 0.15 * u);
     const ex = inp.extras || [], ro = { shoulders: inp.shoulders || null, covers: inp.covers || [], coverNames: inp.coverNames || [] };
@@ -1867,7 +1977,7 @@
     for (let i = 0; i < A.length / 3; i++) { ride(A[i * 3], A[i * 3 + 1], A[i * 3 + 2], o); out[i * 3] = o[0]; out[i * 3 + 1] = o[1]; out[i * 3 + 2] = o[2]; }
     return out;
   }
-  const api = { refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  const api = { refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);
