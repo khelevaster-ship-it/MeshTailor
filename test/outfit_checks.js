@@ -6,7 +6,7 @@
 //   underlayer (the tunic is hung as if on bare skin)   hemcut (the length asked is not cut)   flare (the gores are left out)
 //   hempoints (the flared hem is cut straight)   onestrap (the left strap is left on)   wraptie (nothing holds the wrap or the sash up)
 //   capepin (the cape is not pinned at the throat)   hoodset (the hood is not set on the crown)   hoodhead (the hood as tall as drawn,
-//   whatever head it goes over)   sheetseam (the hood's halves are not sewn)   hoodchin (its opening ends where drawn, at the mouth)   sashreach (cloth hanging far off the body
+//   whatever head it goes over)   hoodspike (its top seam held level, out over the brow)   sheetseam (the hood's halves are not sewn)   hoodchin (its opening ends where drawn, at the mouth)   sashreach (cloth hanging far off the body
 //   counts as under the sash)   laproom (room for the lap is left all the way round)
 "use strict";
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
@@ -41,7 +41,9 @@ if (!isMainThread) {
     // a sash: how far its points stand off the cloth under it, the nearest point of it (millimetres), and how far out to the side it goes
     if (pat === "sash") { const w = under[under.length - 1].x, d = []; let sx = 0; for (let i = 0; i < n; i++) { let b = Infinity; for (let k = 0; k < w.length; k += 3) { const e = (x[i * 3] - w[k]) ** 2 + (x[i * 3 + 1] - w[k + 1]) ** 2 + (x[i * 3 + 2] - w[k + 2]) ** 2; if (e < b) b = e; } d.push(1000 * Math.sqrt(b) / u); sx = Math.max(sx, Math.abs(x[i * 3])); } r.gap = q(d, 0.5); r.side = cm(sx); r.bodySide = cm(Math.max(...G.sectionAt(F, wy, { grid: 0.0065 * u, near: -1 }).map(p => Math.abs(p[0])))); }
     // a hood: the highest cloth in front of the face's middle, under the chin (centimetres; over it, the chin comes through the cloth)
-    if (pat === "hood_with_cape") { const c = L.mid(L.neck), cy = G.chinOf(P, L); let top = -Infinity; for (let i = 0; i < n; i++) if (Math.abs(x[i * 3] - c[0]) < 0.02 * u && x[i * 3 + 2] > c[1] && x[i * 3 + 1] < L.hy - 0.06 * H) top = Math.max(top, x[i * 3 + 1]); r.chin = cm(cy - top); }
+    if (pat === "hood_with_cape") { const c = L.mid(L.neck), cy = G.chinOf(P, L); let top = -Infinity; for (let i = 0; i < n; i++) if (Math.abs(x[i * 3] - c[0]) < 0.02 * u && x[i * 3 + 2] > c[1] && x[i * 3 + 1] < L.hy - 0.06 * H) top = Math.max(top, x[i * 3 + 1]); r.chin = cm(cy - top);
+      // (how far the hood's front stands off the head there, down its middle: from each point of the cloth to the nearest skin)
+      let off = 0; for (let i = 0; i < n; i++) { const p = [x[i * 3], x[i * 3 + 1], x[i * 3 + 2]]; if (Math.abs(p[0] - c[0]) > 0.02 * u || p[2] < c[1] + 0.02 * u || p[1] < L.hy - 0.06 * H) continue; let d = 1e9; for (let q = 0; q < P.length; q += 3) if (P[q + 1] > L.hy - 0.1 * H) d = Math.min(d, Math.hypot(P[q] - p[0], P[q + 1] - p[1], P[q + 2] - p[2])); off = Math.max(off, d); } r.spike = cm(off); }
     under.push({ x: g.x, T: g.T }); out.push(r); }
   parentPort.postMessage({ name, out }); return;
 }
@@ -66,6 +68,7 @@ if (!isMainThread) {
   for (const k of ["hood", "hoodw"]) if (L(k)) { const r = L(k); check("hood, " + k + ": two halves sewn into one, open only at the face and the hem (break sheetseam)", r.loops.loops === 2 && r.pieces === 1, r.loops.loops + " openings, " + r.pieces + " piece(s)");
     check("hood, " + k + ": closes under the chin, not over the mouth (break hoodchin)", r.chin > 0, f(r.chin) + " cm under it");
     check("hood, " + k + ": covers the crown and comes forward to within 4 cm of the forehead (break hoodset)", r.crown > 0 && r.front < 4, f(r.crown) + " cm over the crown, " + f(r.front) + " cm behind the forehead");
+    check("hood, " + k + ": lies along the head down to the forehead, no spike over the brow: within 2 cm of it (break hoodspike)", r.spike < 2, f(r.spike) + " cm off");
     check("hood, " + k + ": as tall as the head asks, not bunched up round the neck: fewer than 650 pieces of its cloth there (break hoodhead)", r.neckCloth < 650, String(r.neckCloth)); }
   console.log("time " + ((Date.now() - t0) / 1000).toFixed(0) + " s"); console.log(fails ? fails + " outfit check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all outfit checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : "")); process.exit(fails ? 1 : 0);
 })();
