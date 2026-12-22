@@ -177,7 +177,8 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
 - `garment_core.js` makes a brand-new garment from a cut (measured, cut from flat panels, hung); the page runs it on a core of its own, with a progress bar and Stop.
 - `fit_core.js` is the accessory fitting stage (being built): what each piece is (by its label, or guessed and asked), and its parts.
 - `heal_core.js` and `cover_core.js` find holes and close them.
-- `rig_core.js` is the bones: which bone is which, the weights for every piece, and the poses.
+- `rig_names.js` tells which bone is which (shared with MeshPoses).
+- `rig_core.js` is the bones: the weights for every piece, and the poses.
 - `body_core.js` makes New bodies and fits the game skeleton; `body_shapes.js` (MakeHuman's shapes) and
   `game_skeleton.js` (the skeleton and its weights) are its data, built by `tools/make_body_data.py`.
 - `skeleton_rules.json` and `tools/skeleton_rules.py` are the skeleton's shoulder, twist and helper rules (see SKELETON.md).
