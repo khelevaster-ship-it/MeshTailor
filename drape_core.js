@@ -889,8 +889,8 @@
       const W = wa + wb; if (W === 0) continue;
       const dx = x[a * 3] - x[b * 3], dy = x[a * 3 + 1] - x[b * 3 + 1], dz = x[a * 3 + 2] - x[b * 3 + 2];
       const d = Math.hypot(dx, dy, dz); if (d < 1e-12) continue;
-      const C = d - L[e] * size[e];
-      if (slack && slack[e] && C < 0) continue;
+      let C = d - L[e] * size[e];
+      if (slack && slack[e] && C < 0) { if (slack[e] === 1) continue; C = d - slack[e] / 256 * L[e] * size[e]; if (C > 0) continue; }   // (2 to 255: may shorten freely down to that share, in 256ths: cloth that buckles, a sleeve)
       const dl = (-C - alpha * lambda[e]) / (W + alpha);
       lambda[e] += dl;
       const s = dl / d;

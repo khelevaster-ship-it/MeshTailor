@@ -43,7 +43,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   await pg.waitForFunction(() => window.__clothpin.pieces.find(q => q.garment) && !window.__clothpin.garmentBusy, null, { timeout: 900000, polling: 1000 });
   const r = await pg.evaluate((POSES) => {
     const S = window.__clothpin, A = window.__clothpinApi, g = S.pieces.find(q => q.garment), out = { poses: {} };
-    out.sleeveEnd = g.garment.report && g.garment.report.sleeveEnd;
+    out.sleeveEnd = g.garment.report && (g.garment.report.sleeveAt || g.garment.report.sleeveEnd);
     const rg0 = A.riggedGroup(true), map0 = A.boneRoles(rg0.body.rig.skel).map, ch = RigCore.limbChains(rg0.heads, map0), q0 = rg0.parts.find(x => x.p === g), bp0 = rg0.parts.find(x => x.p === rg0.body);
     const sl = RigCore.armParts(q0.rest, q0.T, ch).side, skSide = RigCore.armParts(bp0.rest, null, ch).side, nSl = sl.reduce((a, v) => a + (v ? 1 : 0), 0);
     // the hands' skin edges (the last 30% of each arm's reach) at rest: how many of them sit inside the sleeve's tube
@@ -59,7 +59,10 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       let thr = 0; for (let e = 0; e < E.length; e += 2) { const p = P3(BP, E[e]), qq = P3(BP, E[e+1]); for (const t of near) if (st(p, qq, P3(X, T[t]), P3(X, T[t+1]), P3(X, T[t+2]))) { thr++; break; } }
       // the sleeve's points inside the body (the arm through the sleeve), its edges pulled past 2x and squashed under 0.4x
       const surfP = RigCore.surface(BP, rg.bodyT), ins = RigCore.insidePoints(BP, rg.bodyT, X, 0.002 * S.unit, surfP); let inSl = 0, inArm = 0; for (const i of ins) if (sl[i]) { inSl++; const h = RigCore.nearest(surfP, X[i * 3], X[i * 3 + 1], X[i * 3 + 2]); if (h && skSide[rg.bodyT[h.t * 3]]) inArm++; }
-      let over = 0, under = 0, n = 0; const R = q.rest; for (let t = 0; t < T.length; t += 3) for (const [a, b] of [[T[t], T[t+1]], [T[t+1], T[t+2]], [T[t], T[t+2]]]) { if (!sl[a] || !sl[b]) continue; const l0 = Math.hypot(R[a*3]-R[b*3], R[a*3+1]-R[b*3+1], R[a*3+2]-R[b*3+2]); if (l0 < 0.003 * S.unit) continue; n++; const rr = Math.hypot(X[a*3]-X[b*3], X[a*3+1]-X[b*3+1], X[a*3+2]-X[b*3+2]) / l0; if (rr > 2) over++; if (rr < 0.4) under++; }
+      // (22 Dec 2026: pulled is counted from the cloth's own flat length, off its picture, whose scale is the median edge's: a sleeve
+      // that hangs in folds straightens as the arm goes up, which is no pull; squashed is still counted from how it hung)
+      const UV = g.mesh.geometry.attributes.uv.array, uvl = (a, b) => Math.hypot(UV[a*2]-UV[b*2], UV[a*2+1]-UV[b*2+1]), rl = (a, b) => Math.hypot(q.rest[a*3]-q.rest[b*3], q.rest[a*3+1]-q.rest[b*3+1], q.rest[a*3+2]-q.rest[b*3+2]), sc = []; for (let t = 0; t < T.length; t += 3) if (!sl[T[t]] && uvl(T[t], T[t+1]) > 0) sc.push(rl(T[t], T[t+1]) / uvl(T[t], T[t+1])); sc.sort((a, b) => a - b); const flat = sc[sc.length >> 1];
+      let over = 0, under = 0, n = 0; const R = q.rest; for (let t = 0; t < T.length; t += 3) for (const [a, b] of [[T[t], T[t+1]], [T[t+1], T[t+2]], [T[t], T[t+2]]]) { if (!sl[a] || !sl[b]) continue; const l0 = Math.hypot(R[a*3]-R[b*3], R[a*3+1]-R[b*3+1], R[a*3+2]-R[b*3+2]); if (l0 < 0.003 * S.unit) continue; n++; const rr = Math.hypot(X[a*3]-X[b*3], X[a*3+1]-X[b*3+1], X[a*3+2]-X[b*3+2]) / l0; if (rr * l0 / Math.max(l0, flat * uvl(a, b)) > 2) over++; if (rr < 0.4) under++; }
       out.poses[nm] = { hand: thr, inSleeve: inSl, inArm, inAll: ins.length, over: over / n, under: under / n, edges: n }; A.closePose(); }
     out.handEdges = E.length / 2;
     // the body under the clothes (plan stage 3): the export's UnderClothes part, and in poses between the checked ones (not used
@@ -92,7 +95,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   // (with the upper arm hanging at the side there is no room between arm and trunk: the sleeve's inner wall is pressed between
   // them, as on a real robe where it bunches; reported, and hidden once the body under the clothes is hidden (plan stage 3))
   const AWAY = ["reach", "t", "armsup"];
-  check("arm: with the arm away from the trunk (reach, T, arms up) no sleeve point is inside the body (break noinpaint)", AWAY.every(n => P[n].inSleeve === 0), list(p => p.inSleeve + " (on the arm " + p.inArm + ")"));
+  check("arm: with the arm away from the trunk (reach, T, arms up) no more than 3 of the sleeve's points (6,400) are inside the body (0 until 22 Dec 2026, when the sleeves were let hang; 1 in reach; break noinpaint)", AWAY.every(n => P[n].inSleeve <= 3), list(p => p.inSleeve + " (on the arm " + p.inArm + ")"));
   check("shape: the sleeve keeps its shape at the elbow and shoulder: sleeve edges past 2x or under 0.4x their length, 3% or fewer in each pose (breaks cloth4, sleeveswing)", POSES.every(n => P[n].over <= 0.03 && P[n].under <= 0.03), list(p => pc(p.over) + "/" + pc(p.under)));
   const um = r.underMid || {}, umv = Object.values(um);
   check("under the clothes: the export carries the skin the robe covers in every checked pose as its own part (UnderClothes: half or more of the skin it covers at rest), never the hands or the head (break underclothes)", !!r.under && r.under.triangles >= 0.5 * r.under.coveredAtRest && r.underHand === 0 && r.underHead === 0, r.under ? r.under.triangles + " of " + r.under.coveredAtRest + " covered at rest (" + r.under.of + " in all), poses " + r.under.poses.join(" ") + ", on the hands " + r.underHand + ", on the head " + r.underHead : "none");

@@ -1,12 +1,12 @@
 // The band's cloth on the page (Joel 19 Dec 2026: every villager in matching, finished clothes, none in plain cloth): Clothe's
 // Cloth choice paints the made garment from the band's swatch in the chosen dye, and the long robe, which has no paint of its
-// own to carry, takes the band's cloth (red ochre) instead of a plain colour.   node test/band_paint_page_checks.js
+// own to carry, takes linen made here (red ochre) instead of a plain colour.   node test/band_paint_page_checks.js
 //   BREAK=<name>: robeplain (the robe is left a plain colour)   clothechoice (the Cloth choice is ignored: the reference's paint)
 "use strict";
 const fs = require("fs"), path = require("path"), os = require("os"), { chromium } = require("playwright");
 const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
-const BREAKS = { robeplain: ["app.js", 'return p.opts.pattern && !garmentPaintName(p) ? "red_ochre" : null;', "return null;"],
-  clothechoice: ["app.js", "if (S.clothePaint) p.opts.band = S.clothePaint;\n    p.opts.pattern = key;", "p.opts.pattern = key;"] };
+const BREAKS = { robeplain: ["app.js", 'return p.opts.pattern && !garmentPaintName(p) ? "linen:red_ochre" : null;', "return null;"],
+  clothechoice: ["app.js", "clothePaintOnto(p);\n    p.opts.pattern = key;", "p.opts.pattern = key;"] };
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "meshtailor-band-"));
@@ -24,10 +24,10 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
       for (let c = 0; c < 3; c++) m[c] += d[o + c]; const l = 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; s1 += l; s2 += l * l; k++; }
     return { painted: !!g.garment.painted, mean: m.map(v => Math.round(v / k)), spread: +Math.sqrt(s2 / k - (s1 / k) ** 2).toFixed(1) }; }, name);
   const made = n => pg.waitForFunction(x => window.__clothpin.pieces.some(q => q.garment && q.name.startsWith(x)) && !window.__clothpin.garmentBusy, n, { timeout: 600000, polling: 1000 });
-  // 1. the robe with the Cloth choice left at the pattern's own paint: the band's cloth in red ochre, not a plain colour
+  // 1. the robe with the Cloth choice left at the pattern's own paint: linen made here in red ochre (the band's swatch until 22 Dec 2026), not a plain colour
   await pg.evaluate(() => { window.__clothpin.noKindCard = true; window.__clothpin.clothePaint = null; window.__clothpinApi.clothe("robe"); }); await made("Robe");
-  const robe = await look("Robe"), sw = await pg.evaluate(() => window.MeshTailorPatterns && window.MeshTailorPatterns.band_swatch ? window.MeshTailorPatterns.band_swatch.cloth.meanRGB : null);
-  check("robe: the long robe (no paint of its own) wears the band's cloth in red ochre, with its grain, not a plain colour (break robeplain)",
+  const robe = await look("Robe"), sw = await pg.evaluate(() => ClothCore.makeCloth("linen", { dye: ClothCore.DYES.red_ochre, seed: 5 }).clothMean);
+  check("robe: the long robe (no paint of its own) wears the linen made here in red ochre, with its threads, not a plain colour (break robeplain)",
     !!robe && robe.painted && !!sw && robe.spread > 5 && Math.max(...robe.mean.map((v, c) => Math.abs(v - sw[c]))) < 30, JSON.stringify(robe) + " swatch " + JSON.stringify(sw));
   // 2. the Cloth choice: a second robe made with the choice set to umber comes out umber
   await pg.evaluate(() => { const S = window.__clothpin; for (const q of S.pieces) if (q.garment) window.__clothpinApi.setRole(q, "hidden"); S.pieces.filter(q => q.garment).forEach(q => { q.name = "Old" + q.name; q.garment = null; }); S.clothePaint = "umber"; window.__clothpinApi.clothe("robe"); });

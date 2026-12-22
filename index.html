@@ -90,9 +90,13 @@
     <div id="typeCard" role="dialog" aria-labelledby="typeCardTitle" hidden><div class="typecard"><div id="typeCardTitle"></div><div id="typeCardWhy"></div><div id="typeCardKinds" class="sub"></div>
       <div class="typebtns"><button id="typeTwo">Two shoulders</button><button id="typeOne">One shoulder</button><button id="typeSkirt" hidden>A skirt</button><button id="typeCancel" class="ghost">Cancel</button></div></div></div>
     <div id="clotheCard" role="dialog" aria-labelledby="clotheCardTitle" hidden><div class="typecard"><div id="clotheCardTitle">Clothe the body in…</div>
-      <div class="sub">A new garment cut to this body from a built-in pattern, hung with real cloth. Belts, boots and gear already on are fitted onto it. More patterns are coming.</div>
-      <label class="sub" for="clothePaint">Cloth <select id="clothePaint"><option value="">The pattern's own paint</option><option value="red_ochre">The band's cloth, red ochre (Tobb's)</option><option value="umber">The band's cloth, umber</option><option value="natural">The band's cloth, undyed</option><option value="charcoal">The band's cloth, charcoal</option><option value="yellow_ochre">The band's cloth, yellow ochre</option></select></label>
-      <div class="typebtns"><button id="clotheTunic" class="primary">A tunic</button><button id="clotheDress">A dress</button><button id="clotheRobe">A long robe</button><button id="clotheToga">A toga (one shoulder)</button><button id="clotheCancel" class="ghost">Cancel</button></div></div></div>
+      <div class="sub">A new garment cut to this body from a built-in pattern, hung with real cloth. Belts, boots and gear already on are fitted onto it. Pick a cloth, then a garment.</div>
+      <label class="sub" for="clothePaint">Cloth <select id="clothePaint"><option value="">The pattern's own paint</option><option value="red_ochre">The band's cloth, red ochre (Tobb's)</option><option value="umber">The band's cloth, umber</option><option value="natural">The band's cloth, undyed</option><option value="charcoal">The band's cloth, charcoal</option><option value="yellow_ochre">The band's cloth, yellow ochre</option><option value="linen">Linen, made here</option><option value="wool">Wool, made here</option><option value="hide">Hide, made here</option><option value="own">Your own cloth picture…</option></select></label>
+      <div id="clotheDyeRow" class="sub" hidden><label for="clotheDye">Dye <select id="clotheDye"><option value="undyed">Undyed</option><option value="red_ochre">Red ochre</option><option value="umber">Umber</option><option value="charcoal">Charcoal</option><option value="yellow_ochre">Yellow ochre</option><option value="custom">Any colour…</option></select></label>
+        <input id="clotheDyeColour" type="color" value="#8c3c26" aria-label="The dye's colour" hidden> <label><input id="clotheWorn" type="checkbox" checked> Worn hems</label>
+        <div id="clotheOwnRow" hidden><button id="clotheOwnPick" class="ghost">Choose a picture…</button> <span id="clotheOwnName"></span> <label>It shows <input id="clotheOwnWide" type="number" min="1" max="300" value="20" style="width:4.5em"> cm of cloth across</label><input id="clotheOwnFile" type="file" accept="image/*" hidden></div></div>
+      <div id="clotheGrid" class="garmentgrid"></div>
+      <div class="typebtns"><button id="clotheToga" class="ghost">A toga (one shoulder)</button><button id="clotheRefTunic" class="ghost">Tobb's short tunic</button><button id="clotheRefDress" class="ghost">Mara's long dress</button><button id="clotheCancel" class="ghost">Cancel</button></div></div></div>
     <div id="kindCard" role="dialog" aria-labelledby="kindCardTitle" hidden><div class="typecard"><div id="kindCardTitle">What are these pieces?</div>
       <div class="sub">They have no label from the cut, so here is a guess for each. Your answer is kept with the piece.</div><div id="kindCardRows"></div>
       <div class="typebtns"><button id="kindOk" class="primary">Fit them like this</button><button id="kindCancel" class="ghost">Cancel</button></div></div></div>
@@ -129,7 +133,7 @@
       <div id="pieces" class="pieces"></div>
       <div id="piecesNote" class="sub">The piece you pick up moves. The others hold still and it rests on them.</div>
       <div class="row" style="margin-top:6px"><button id="getDressed" title="Put every piece on where it was drawn (Shift+H)">Get dressed</button>
-        <button id="clothe" title="Make a tunic, a dress or a toga on the body from a built-in pattern (no cut needed)">Clothe</button></div>
+        <button id="clothe" title="Make a garment on the body from a built-in sewing pattern (no cut needed)">Clothe</button></div>
     </section>
 
     <section class="card">
@@ -298,6 +302,7 @@
 <script src="vendor/DRACOLoader.js"></script>
 <script src="drape_core.js"></script>
 <script src="garment_core.js"></script>
+<script src="cloth_core.js"></script>
 <script src="fit_core.js"></script>
 <script src="heal_core.js"></script>
 <script src="handoff_core.js"></script>
