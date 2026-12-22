@@ -7,7 +7,7 @@ const NOTE = { long_robe: "The long robe with bell sleeves", t_tunic: "The T-tun
 const bodies = JSON.parse(fs.readFileSync(path.join(dir, "bodies.json"), "utf8"));
 const LEGS = ["trousers", "leggings", "shorts", "wrap_skirt"];   // (these need the seat, the waist and the rise as well)
 // a garment that is a part of an index pattern: the pattern it is in and which of its parts it is (the hood of the hoodie, sewn onto a coat)
-const PART = { fitted_hood: { from: "hoodie", name: "Fitted hood", parts: /hood/ } };
+const PART = { fitted_hood: { from: "hoodie", name: "Fitted hood", parts: /hood/ }, gored_cap: { from: "deerstalker", name: "Gored cap", parts: /crown/ } };
 let bad = 0;
 function part(g, q) { const p = PART[g]; if (!p) return q; const parts = q.parts.filter(z => p.parts.test(z.name)); return Object.assign({}, q, { garment: g, name: p.name, parts, seams: q.seams.filter(z => parts.some(k => k.name === z.a.part) && parts.some(k => k.name === z.b.part)) }); }
 for (const g of names) {
