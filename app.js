@@ -223,9 +223,9 @@
       if (ent["clothpin_project.json"]) { await openProject(u8); return; }
       if (ent[PipelineCore.FILE]) { // a zip that has been through the tools says which file is the figure: the prop on its own and the figure's other copies stay out
         const p = PipelineCore.read(ent); if (!p.ok) { toast(p.say, 7000); return; }
-        steps.push(...(p.manifest.steps || []).map(s => s.id)); if (p.figure) { files.push(new File([ent[p.figure]], baseName(p.figure))); continue; }
+        carry(ent, p); steps.push(...(p.manifest.steps || []).map(s => s.id)); if (p.figure) { files.push(new File([ent[p.figure]], baseName(p.figure))); continue; }
       }
-      for (const n in ent) if (!/\/$/.test(n)) files.push(new File([ent[n]], baseName(n)));
+      for (const n in ent) if (!/\/$/.test(n) && n !== PipelineCore.FILE) files.push(new File([ent[n]], baseName(n)));
     }
     files = files.filter(f => !/\.zip$/i.test(f.name));
     // a MeshShears export holds each piece twice (one file with all of them, and one file a piece): take the one with all
@@ -271,6 +271,16 @@
     } catch (e) { toast(e.message || String(e), 8000); console.error(e); }
     finally { hideLoading(); }
   }
+  // What came with the work and is not MeshTailor's own goes on to the next tool as it came: every file, and every part of
+  // pipeline.json. Left out: the figure's older copies, which the dressed figure takes the place of, and a cut piece's own
+  // file when the file with all of them is there.
+  function carry(ent, p) {
+    const was = S.pack && S.pack.manifest, files = {}, all = Object.keys(ent).filter(n => /_all_pieces\.glb$/i.test(n)).map(n => n.replace(/_all_pieces\.glb$/i, "_"));
+    for (const n of Object.keys(ent)) { if (/\/$/.test(n) || n === PipelineCore.FILE) continue; if (/\.glb$/i.test(n)) { if (!/_all_pieces\.glb$/i.test(n) && all.some(a => n.startsWith(a))) continue; if (n === p.figure || (p.body && sameBody(ent[n], p.body))) continue; } files[n] = ent[n]; }
+    S.pack = { files: Object.assign({}, S.pack && S.pack.files, files), manifest: was ? Object.assign({}, was, p.manifest, { steps: (was.steps || []).filter(x => !(p.manifest.steps || []).some(y => y.id === x.id)).concat(p.manifest.steps || []) }) : p.manifest }; S.packSaved = false; showCarried();
+  }
+  function sameBody(bytes, body) { try { return PipelineCore.bodyOf(bytes) === body; } catch (e) { return false; } }
+  function showCarried() { const m = S.pack && S.pack.manifest, t = m ? PipelineCore.carries(m) : ""; $("carries").textContent = t ? "This file carries: " + t : ""; $("carries").hidden = !t; }
   // the steps these files have been through, ticked in the bar at the top (suite.js)
   function addSteps(list) { S.doneSteps = [...new Set(S.doneSteps.concat(list))]; Suite.setDone(S.doneSteps); }
 
@@ -3883,7 +3893,7 @@
     const url = URL.createObjectURL(new Blob([bytes], { type })), a = document.createElement("a");
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
-  function asideNote() { const n = S.noAsideExport ? 0 : S.pieces.filter(p => p.aside && p.role !== "hidden" && p.role !== "body").length; return n ? " " + n + " piece" + (n > 1 ? "s" : "") + " still beside the body " + (n > 1 ? "were" : "was") + " left out." : ""; }
+  function asideNote(held) { const n = S.noAsideExport ? 0 : S.pieces.filter(p => p.aside && p.role !== "hidden" && p.role !== "body" && !(held && (MeshLabels.isHandle(p.name) || MeshLabels.heldByName(p.name)))).length; return n ? " " + n + " piece" + (n > 1 ? "s" : "") + " still beside the body " + (n > 1 ? "were" : "was") + " left out." : ""; }
   function pokeWarning() {
     const bad = S.pieces.filter(p => p.role === "cloth" && p.cloth).map(p => [p.name, pokeCount(p)]).filter(a => a[1] > 0);
     return bad.length ? " Note: " + bad.map(a => a[0] + " has " + a[1] + " spots inside the body").join(", ") + "." : "";
@@ -3909,6 +3919,24 @@
       download(fflate.zipSync(files, { level: 0 }), "pieces.zip", "application/zip"); toast("Saved pieces.zip", 2500);
     } finally { hideLoading(); }
   }
+  // The zip for the next tool: the dressed figure with its body, each held item left beside it (a Sword, with its Handle) as a
+  // file of its own, what came in with the work, and pipeline.json, which says what is what.
+  async function nextFiles() {
+    closePose(); const rg = S.noRigExport ? null : riggedGroup(true, null, true); if (!rg) throw new Error("this figure has no bones yet, and the next tools need them. Load a body with a skeleton, or make a New body.");
+    const add = { "dressed.glb": await glbOf(rg.group) }, sw = rg.group.userData.swing; if (sw && !S.noSwingSidecar) add["dressed.swing.json"] = PipelineCore.text(sw);
+    const pack = S.pack || { files: {}, manifest: null }, m = pack.manifest, held = [], body = rigBody();
+    for (const p of S.pieces) { const h = p.aside && p.role !== "hidden" && p.role !== "body" && !p.fit && !p.garment && (MeshLabels.isHandle(p.name) ? ["Handle"] : MeshLabels.heldByName(p.name)); if (!h) continue;
+      // (as it was drawn, not where it lies beside the body)
+      const geo = p.mesh.geometry.clone(); geo.computeVertexNormals(); const o = new THREE.Mesh(geo, p.mesh.material), g = new THREE.Group(); o.name = p.name; g.add(o);
+      let n = "props/" + (p.name || h[0]).replace(/[^\w\- ]+/g, "_"); while (add[n + ".glb"]) n += "_2"; add[n + ".glb"] = await glbOf(g); held.push({ path: n + ".glb", label: h[0], ...(h[1] ? { grip: h[1] } : {}) }); }
+    const worn = S.pieces.filter(p => p.role !== "body" && p.role !== "hidden" && !p.aside).map(p => { const q = rg.parts.find(x => x.p === p); return { mesh: p.name, kind: pieceKind(p) || "", made: p.garment ? "from a pattern" : "cut", ...(q ? { bones: q.how } : {}) }; });
+    const old = (m && m.outfit) || {}, was = ((m && m.props && m.props.held) || []).filter(h => !held.some(x => x.path === h.path));
+    return PipelineCore.write(pack.files, m, { add, step: { id: "dress", tool: "MeshTailor", version: "1" }, steps: S.doneSteps.filter(x => x !== "dress"), figure: { path: "dressed.glb", info: { bones: rg.bones.length, units: "metres", facing: S.exportFaceX ? "+X" : "+Z", ...(body.opts.wearer ? { kind: body.opts.wearer } : {}) } },
+      parts: { outfit: { worn, ...(old.excluded_poses ? { excluded_poses: old.excluded_poses } : {}) }, ...(held.length ? { props: { held: was.concat(held) } } : {}) } }).files;
+  }
+  async function nextZip() { showLoading("Making the file…"); try { await new Promise(r => setTimeout(r, 20)); return { name: "dressed.zip", bytes: fflate.zipSync(await nextFiles(), { level: 1 }) }; } finally { hideLoading(); } }
+  $("exportNext").addEventListener("click", async () => { closeMenu(); try { const z = await nextZip(); download(z.bytes, z.name, "application/zip"); const w = pokeWarning() + asideNote(true); toast("Saved " + z.name + ". Drop it on MeshGrip or MeshPoses." + w, w ? 7000 : 4000); } catch (e) { toast("The file could not be made: " + ((e && e.message) || e), 7000); } });
+  Suite.mountSend({ make: nextZip, say: toast, save: (b, n) => download(b, n, "application/zip"), follow: $("export") });
   $("export").addEventListener("click", exportDressed);
   $("exportDressed").addEventListener("click", () => { closeMenu(); exportDressed(); });
   $("exportEach").addEventListener("click", () => { closeMenu(); exportEach(); });
@@ -4011,6 +4039,7 @@
     if (!S.pieces.length) return;
     try {
       if (filesSaved !== S.files.length) { await idbPut("files", S.files); filesSaved = S.files.length; }
+      if (!S.packSaved) { await idbPut("pack", S.pack || null); S.packSaved = true; }
       await idbPut("state", stateJson());
       S.dirty = false; S.savedAt = Date.now();
       $("saveStatus").textContent = "Kept in this browser at " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -4020,7 +4049,7 @@
   async function resume() {
     const files = await idbGet("files"), st = await idbGet("state"); if (!files || !st) return;
     await openFiles(files.map(f => new File([f.bytes], f.name)), { quiet: true });
-    S.files = files; filesSaved = files.length;
+    S.files = files; filesSaved = files.length; S.pack = (await idbGet("pack")) || null; S.packSaved = true; showCarried();
     applyState(st); S.undo = []; S.redo = []; updateUndoUI();
     toast("Back where you left off.", 2500);
   }
@@ -4029,6 +4058,7 @@
   async function saveProject() {
     const files = { "clothpin_project.json": new TextEncoder().encode(JSON.stringify(stateJson())) };
     S.files.forEach((f, i) => { files["models/" + i + "_" + f.name] = f.bytes; });
+    if (S.pack) { files[PipelineCore.FILE] = PipelineCore.text(S.pack.manifest); for (const n in S.pack.files) files["came_with/" + n] = S.pack.files[n]; }
     const zip = fflate.zipSync(files, { level: 1 }); S.lastProject = zip;
     download(zip, "fitting.meshtailor.zip", "application/zip"); toast("Saved fitting.meshtailor.zip. Open it here later to carry on.", 4000);
   }
@@ -4037,18 +4067,19 @@
     const names = Object.keys(ent).filter(n => n.startsWith("models/")).sort((a, b) => parseInt(a.slice(7)) - parseInt(b.slice(7)));
     clearScene();
     await openFiles(names.map(n => new File([ent[n]], n.slice(7).replace(/^\d+_/, ""))), { quiet: true });
+    if (ent[PipelineCore.FILE]) { const came = {}; for (const n in ent) if (n.startsWith("came_with/")) came[n.slice(10)] = ent[n]; S.pack = { files: came, manifest: JSON.parse(new TextDecoder().decode(ent[PipelineCore.FILE])) }; S.packSaved = false; showCarried(); }
     applyState(st); markDirty(); toast("Project opened.", 2500);
   }
   function clearScene() {
     if (S.hold) putDown();
     for (const p of S.pieces) { root.remove(p.mesh); p.mesh.geometry.dispose(); }
-    S.doneSteps = []; Suite.setDone([]); S.pieces = []; S.files = []; filesSaved = 0; S.sel = null; S.live = null; S.undo = []; S.redo = []; S.col = null; S.bodyCol = null; S.hugField = null; S.field = null;
+    S.doneSteps = []; Suite.setDone([]); S.pack = null; S.packSaved = false; showCarried(); S.pieces = []; S.files = []; filesSaved = 0; S.sel = null; S.live = null; S.undo = []; S.redo = []; S.col = null; S.bodyCol = null; S.hugField = null; S.field = null;
     afterPiecesChanged(false); updateUndoUI(); updateNet();
   }
   $("saveProject").addEventListener("click", () => { closeMenu(); saveProject(); });
   $("openProject").addEventListener("click", () => { closeMenu(); $("projectInput").click(); });
   $("projectInput").addEventListener("change", async e => { const f = e.target.files[0]; e.target.value = ""; if (f) { try { await openProject(new Uint8Array(await f.arrayBuffer())); } catch (err) { toast("That is not a project file: " + err.message, 6000); } } });
-  $("forget").addEventListener("click", async () => { closeMenu(); clearScene(); await idbDel("files"); await idbDel("state"); $("resume").hidden = true; $("saveStatus").textContent = "Nothing yet"; toast("Cleared.", 2000); });
+  $("forget").addEventListener("click", async () => { closeMenu(); clearScene(); await idbDel("files"); await idbDel("state"); await idbDel("pack"); await Suite.forget(); $("resume").hidden = true; $("saveStatus").textContent = "Nothing yet"; toast("Cleared.", 2000); });
 
   /* ---------- menus, toasts, files ---------- */
   function closeMenu() { $("fileMenu").hidden = true; $("fileMenuBtn").setAttribute("aria-expanded", "false"); }
@@ -4117,8 +4148,9 @@
   /* ---------- start ---------- */
   setTool("grab"); setGravity("down"); setHand(4); updateUndoUI(); resize(); placeCamera();
   requestAnimationFrame(frame);
+  Suite.receive(f => openFiles([f]));   // what another tool sent here (Send to)
 
   // hooks for the checks
-  window.__clothpinApi = { clothe, clotheFromPattern, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { nextFiles, clothe, clotheFromPattern, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();
