@@ -190,4 +190,10 @@ input[type="range"] { width: 100%; accent-color: var(--accent); }
 #typeCardTitle { font-weight: 600; font-size: 14px; }
 #typeCardWhy { color: var(--muted); }
 .typebtns { display: flex; gap: 8px; flex-wrap: wrap; }
+.garmentgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.clothegrids { max-height: 52vh; overflow: auto; }
+.clothegrids h3 { font-size: 13px; margin: 10px 0 4px; }
+.garment { display: grid; justify-items: center; align-content: start; gap: 2px; padding: 6px; text-align: center; height: auto; white-space: normal; }
+.garment img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px; }
+.garment span { font-size: 11px; opacity: .75; }
 #kindCardRows .row { gap: 8px; }

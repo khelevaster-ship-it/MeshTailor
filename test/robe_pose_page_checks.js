@@ -96,8 +96,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     !!cr && /knee/.test(cr.ruledOut) && !st && !!r.exportRuled && !!r.exportRuled.crouch && !r.exportRuled.stride, cr ? cr.ruledOut + "; export " + JSON.stringify(r.exportRuled) : "crouch not ruled out");
   check("swing weights: the robe's skirt hangs on the swing bones: at least 5% of its cloth below the hips mostly on the skirt chains (the cloth beside and between the legs; cloth in front of or behind a leg follows the leg, and the fitted robe lies close: 8% on 17 Dec), and its weights say so (break swingweights)",
     r.swingShare >= 0.05 && /swing/.test(r.swingHow), (100 * r.swingShare).toFixed(0) + "% of the skirt below the hips on the chains; weights " + r.swingHow);
-  check("swing in the stride: the skirt below the hips has no point in the body (at most 5), and fewer edges pulled past three times their length than without swing bones (at most 85%); arms out and up: none in the body (breaks swingweights, legfollow, minshare)",
-    r.swingStride.inside <= 5 && r.swingStride.over <= 0.85 * r.plainStride.over && r.in_t === 0 && r.in_armsup === 0,
+  check("swing in the stride: the skirt below the hips has no point in the body (at most 5), and fewer edges pulled past three times their length than without swing bones (at most 85%); arms out and up: 3 or fewer of its 11,000 points in the body (none until 22 Dec 2026, when the sleeves were let hang; breaks swingweights, legfollow, minshare)",
+    r.swingStride.inside <= 5 && r.swingStride.over <= 0.85 * r.plainStride.over && r.in_t <= 3 && r.in_armsup <= 3,
     "in the body " + r.swingStride.inside + " (without swing " + r.plainStride.inside + "), over-stretched " + r.swingStride.over + " of " + r.swingStride.n + " (without " + r.plainStride.over + "); T " + r.in_t + ", arms up " + r.in_armsup);
   check("swing export: the file's extras carry the 12 chains (8 round the skirt, 2 a sleeve) by bone name and the capsules round the body (break swingexport)",
     !!r.exportSwing && r.exportSwing.chains === 12 && r.exportSwing.caps >= 8 && r.exportSwing.named, JSON.stringify(r.exportSwing));

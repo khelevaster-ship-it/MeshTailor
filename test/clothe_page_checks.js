@@ -19,11 +19,11 @@ const glb = require("./glb_read.js");
 const DIR = path.join(__dirname, ".."), B = process.env.BREAK || "";
 const BREAKS = {
   clothebutton: ["app.js", '$("clothe").addEventListener("click", () => clothe());', ""],
-  fitdefault: ["app.js", "const CLOTHE_FIT = { tunic: 50, toga: 25, dress: 25, long_robe: 75 };", "const CLOTHE_FIT = {};"],
-  clothecard: ["app.js", '$("clotheToga").onclick = () => done("toga");', '$("clotheToga").onclick = () => done(null);'],
+  fitdefault: ["app.js", "const CLOTHE_FIT = { tunic: 50, toga: 25, dress: 25, long_robe: 75, t_tunic: 50, shift: 50 };", "const CLOTHE_FIT = {};"],
+  clothecard: ["app.js", '$("clotheRefToga").onclick = () => done("toga");', '$("clotheRefToga").onclick = () => done(null);'],
   clotheref: ["app.js", "if (!S.noClotheRef) p.refCut =", "if (false) p.refCut ="],
   clothepaint: ["app.js", "const m = ref.cutMesh;", "const m = ref.cutMesh; m.material = new THREE.MeshStandardMaterial();"],
-  clothedress: ["app.js", '$("clotheDress").onclick = () => done("dress");', '$("clotheDress").onclick = () => done(null);'],
+  clothedress: ["app.js", '$("clotheRefDress").onclick = () => done("dress");', '$("clotheRefDress").onclick = () => done(null);'],
   patternlabel: ["app.js", 'S.noPatternByLabel ? "tunic" : clothePatternOf()', '"tunic"'],
   paintplace: ["garment_core.js", 'inp.paint.ref && BRK !== "paintplace"', "inp.paint.ref && false"],
   paintover: ["garment_core.js", 'if (BRK !== "paintover") { let w = 0;', "if (false) { let w = 0;"],
@@ -51,7 +51,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   await pg.waitForFunction(() => window.__clothpin.pieces.some(p => p.role === "body") && document.getElementById("loading").hidden, null, { timeout: 120000 });
   // 1. Clothe asks tunic or toga
   await pg.click("#clothe"); await pg.waitForTimeout(300); const card = await pg.isVisible("#clotheCard");
-  const asks = card && await pg.isVisible("#clotheTunic") && await pg.isVisible("#clotheToga");
+  const asks = card && await pg.isVisible("#clotheTunic") && await pg.isVisible("#clotheRefToga");
   check("asks: Clothe asks for a tunic, a dress, a long robe or a toga (break clothebutton)", asks && await pg.isVisible("#clotheDress") && await pg.isVisible("#clotheRobe"), "card " + card);
   const made = async name => { const ok = await pg.waitForFunction(n => window.__clothpin.pieces.find(q => q.garment && q.name.startsWith(n)), name, { timeout: 500000, polling: 1000 }).then(() => true, () => false); if (!ok) return null;
     return pg.evaluate(n => { const S = window.__clothpin, box = m => { m.updateMatrixWorld(); return new THREE.Box3().setFromObject(m); }, b = box(S.pieces.find(p => p.role === "body").mesh), H = b.max.y - b.min.y;
@@ -62,7 +62,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         const lum = (x, y) => { x = Math.max(0, Math.min(W - 1, x | 0)); y = Math.max(0, Math.min(W - 1, y | 0)); const o = (y * W + x) * 4; return 0.3 * d[o] + 0.59 * d[o + 1] + 0.11 * d[o + 2]; };
         for (let t = 0; t < I.length; t += 21) { const uu = (UV[I[t] * 2] + UV[I[t + 1] * 2] + UV[I[t + 2] * 2]) / 3 * W, vv = (UV[I[t] * 2 + 1] + UV[I[t + 1] * 2 + 1] + UV[I[t + 2] * 2 + 1]) / 3 * W; let a1 = 0, a2 = 0;
           for (let a = -2; a <= 2; a++) for (let b2 = -2; b2 <= 2; b2++) { const l = lum(uu + a, vv + b2); a1 += l; a2 += l * l; } nf++; if (Math.sqrt(Math.max(0, a2 / 25 - (a1 / 25) ** 2)) < 1) flat++; } }
-      return { flat: nf ? +(flat / nf).toFixed(3) : 1, placed: g.garment.paintPlaced, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), w: +((q.max.x - q.min.x) / (b.max.x - b.min.x)).toFixed(2), sleeveEnd: g.garment.report.sleeveEnd || null, pattern: (g.garment.report.type || {}).pattern || null, size: (g.garment.report.type || {}).sizeFrom || null, y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
+      return { flat: nf ? +(flat / nf).toFixed(3) : 1, placed: g.garment.paintPlaced, shoulders: g.garment.type, hem: +((g.garment.report.hem - b.min.y) / H).toFixed(3), w: +((q.max.x - q.min.x) / (b.max.x - b.min.x)).toFixed(2), sleeveEnd: g.garment.report.sleeveAt || g.garment.report.sleeveEnd || null, pattern: (g.garment.report.type || {}).pattern || null, size: (g.garment.report.type || {}).sizeFrom || null, y1: +((q.max.y - b.min.y) / H).toFixed(2), cx: +(((q.min.x + q.max.x) - (b.min.x + b.max.x)) / 2 / H).toFixed(2),
         hands: (() => { // counted here on its own (segment against triangle), not with the tool's edgesOut
           const F = S.field, gi = g.mesh.geometry; if (!F || !gi.index) return null; const X = gi.attributes.position.array, T = gi.index.array, BP = F.P, E = GarmentCore.handEdges(GarmentCore.bodyLandmarks(F, S.unit, F.P), F.P, F.T), P = (A, i) => [A[i * 3], A[i * 3 + 1], A[i * 3 + 2]];
           const st = (p, q, a, b, c) => { const e1 = [0, 1, 2].map(k => b[k] - a[k]), e2 = [0, 1, 2].map(k => c[k] - a[k]), d = [0, 1, 2].map(k => q[k] - p[k]), h = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]], A = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2]; if (Math.abs(A) < 1e-14) return false;
@@ -73,11 +73,11 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
         painted: !!g.garment.painted, fit: g.garment.report.fit, spread: +(k ? Math.sqrt(s2 / k - (s1 / k) * (s1 / k)) : 0).toFixed(1), inside: g.garment.report.inside, cross: g.garment.report.cross, strain95: +(100 * g.garment.report.strain95).toFixed(1) }; }, name); };
   const good = (r, name, sh) => !!r && r.shoulders === sh && Math.abs(r.hem - HEM[name]) < 0.05 && r.y1 > 0.75 && Math.abs(r.cx) < 0.1 && r.inside === 0 && r.cross === 0 && r.strain95 < (name === "Tunic" ? 3 : 5);
   // 2. a toga: one shoulder, its hem where the boy's toga hangs, on the body, the reference's paint
-  let toga = null; if (card) { await pg.click("#clotheToga"); toga = await made("Toga"); }
+  let toga = null; if (card) { await pg.click("#clotheRefToga"); toga = await made("Toga"); }
   check("toga: picking a toga makes the boy's one-shoulder toga graded to this body: hem as on the reference (within 0.05 H), nothing inside or folded through (break clothecard)",
     good(toga, "Toga", "one"), JSON.stringify(toga) + " reference hem " + HEM.Toga.toFixed(3));
   // 3. a tunic: two shoulders, its hem where Tobb's tunic hangs
-  let tun = null; if (card) { await pg.evaluate(() => { window.__clothpin.noKindCard = true; }); await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheTunic"); tun = await made("Tunic"); }
+  let tun = null; if (card) { await pg.evaluate(() => { window.__clothpin.noKindCard = true; }); await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheRefTunic"); tun = await made("Tunic"); }
   check("tunic: picking a tunic makes Tobb's tunic graded to this body: two shoulders, hem as on the reference, stretch under 3% (read as it lies on this body, not graded, it stretched 4.7%; break clotheref)", good(tun, "Tunic", "two"), JSON.stringify(tun) + " reference hem " + HEM.Tunic.toFixed(3));
   check("paint: each wears its reference's paint, not one flat colour (the toga's cloth is plain, a spread of about 7; break clothepaint)", [toga, tun].every(r => r && r.painted && r.spread > 3), [toga, tun].map(r => r && r.painted + "/" + r.spread).join(", "));
   // the tunic's paint carried by its place on Tobb's tunic, holes filled with the cloth's own grain: no flat blocks (measured 1 Dec:
@@ -89,7 +89,7 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
   check("paintsource: the tunic's paint comes from its own place on Tobb's tunic, none from under his belt, strap or pelt or through an edge band (under 0.5% each; breaks paintover, placeband)",
     !!tun && !!tun.placed && tun.placed.under < 0.005 && tun.placed.band < 0.005, tun && tun.placed ? "under " + (100 * tun.placed.under).toFixed(1) + "%, band " + (100 * tun.placed.band).toFixed(1) + "%" : "no report");
   // 4. a dress (Joel 4 Dec: "add maras dress to the pattern library"): Mara's dress, two shoulders, its hem where hers hangs
-  let dress = null; if (card) { await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheDress"); dress = await made("Dress"); }
+  let dress = null; if (card) { await pg.click("#clothe"); await pg.waitForTimeout(300); await pg.click("#clotheRefDress"); dress = await made("Dress"); }
   check("dress: picking a dress makes Mara's dress graded to this body: two shoulders, hem as on the reference, nothing inside or folded through, with her paint (break clothedress)",
     good(dress, "Dress", "two") && dress.painted && dress.spread > 3, JSON.stringify(dress) + " reference hem " + HEM.Dress.toFixed(3));
   // How close by default (16 Dec, Joel: "fitting clothes tighter all around"): each comes out fitted, not as loose as its reference
