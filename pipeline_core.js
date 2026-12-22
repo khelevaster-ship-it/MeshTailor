@@ -44,18 +44,27 @@
     const body = bodyOf(files[figure]), stale = BRK === "handoffstale" ? [] : Object.keys(MADE_BY).filter(p => m[p] && m[p].on && m[p].on !== body);
     return { ok: true, manifest: m, figure, body, stale, say: stale.map(p => "The " + p + " in this file were made on an earlier version of this figure. Run " + MADE_BY[p] + " again.") };
   }
-  // The zip's files with this tool's work: before: what came in (files and read()'s manifest, or null); add: this tool's
-  // files; figure: { path, info }; step: { id, tool, version }; part, value: this tool's own part (null: none);
-  // steps: earlier steps known without a manifest.
+  // The zip's files with this tool's work: before: what came in (files and read()'s manifest, or null); o.add: this tool's
+  // files; o.drop: paths of its own older files, or of the figure's older copies, that these replace; o.figure: { path,
+  // info } (none: pieces cut, no figure made yet); o.step: { id, tool, version }; o.part, o.value: this tool's own part, or
+  // o.parts: { name: value } for more than one (null takes a part out); o.steps: earlier steps known without a manifest.
   function write(before, manifest, o) {
-    const files = Object.assign({}, before, o.add), m = manifest ? JSON.parse(JSON.stringify(manifest)) : { format: FORMAT, version: VERSION, steps: (o.steps || []).map(id => ({ id })) };
+    const files = Object.assign({}, before); for (const d of o.drop || []) delete files[d]; Object.assign(files, o.add);
+    const m = manifest ? JSON.parse(JSON.stringify(manifest)) : { format: FORMAT, version: VERSION, steps: (o.steps || []).map(id => ({ id })) };
     if (BRK === "dropunknown") for (const k of Object.keys(m)) if (!["format", "version", "steps", "figure"].includes(k)) delete m[k];
-    m.steps = (m.steps || []).filter(s => s.id !== o.step.id).concat([o.step]); const bytes = files[o.figure.path], on = bodyOf(bytes);
-    m.figure = Object.assign({}, m.figure, o.figure.info, { path: o.figure.path, sha256: sha256(bytes), body: on }); if (o.part) m[o.part] = Object.assign({}, o.value, { on });
+    m.steps = (m.steps || []).filter(s => s.id !== o.step.id).concat([o.step]); let on = null;
+    if (o.figure) { const bytes = files[o.figure.path]; on = bodyOf(bytes); m.figure = Object.assign({}, m.figure, o.figure.info, { path: o.figure.path, sha256: sha256(bytes), body: on }); }
+    const parts = Object.assign({}, o.parts); if (o.part) parts[o.part] = o.value;
+    for (const k of Object.keys(parts)) { if (parts[k] === null) delete m[k]; else m[k] = Object.assign({}, parts[k], on ? { on } : {}); if (BRK === "onepart") break; }
     files[FILE] = text(m); return { files, manifest: m };
   }
+  // what a file carries, in a few words, for a card: "figure, 7 worn pieces, 1 grip, 3 poses"
+  function carries(m) {
+    if (!m) return ""; const n = (k, one, many) => (k ? k + " " + (k === 1 ? one : many) : ""), len = (p, k) => ((m[p] && m[p][k]) || []).length;
+    return [m.figure ? "figure" : n(len("pieces", "list"), "cut piece", "cut pieces"), n(len("outfit", "worn"), "worn piece", "worn pieces"), n(((m.props || {}).held || []).filter(h => h.label !== "Handle").length, "held item", "held items"), n(len("grips", "hands"), "grip", "grips"), n(len("poses", "clips"), "pose", "poses")].filter(Boolean).join(", ");
+  }
 
-  const api = { FILE, FORMAT, VERSION, sha256, bodyOf, read, write, text };
+  const api = { FILE, FORMAT, VERSION, sha256, bodyOf, read, write, carries, text };
   if (NODE) module.exports = api;
   if (root) root.PipelineCore = api;
 })(typeof window !== "undefined" ? window : typeof globalThis !== "undefined" ? globalThis : this);
