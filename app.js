@@ -1969,7 +1969,7 @@
   async function clotheFromPattern(name, o) {
     o = o || {}; const entry = GARMENTS.find(g => g[0] === name) || [], key = entry[6] || name, tailor = o.tailor || entry[5] || null;
     try { await loadPattern(key); } catch (e) { toast("The " + key.replace(/_/g, " ") + " pattern could not be read: " + e.message, 4000); return null; }
-    let p = o.fresh || GarmentCore.layerOf(key) !== 2 ? null : S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && (FitCore.garmentByName(q.name) || {}).family === "tunic");
+    let p = o.fresh || Math.floor(GarmentCore.layerOf(key)) !== 2 ? null : S.pieces.find(q => q.role !== "body" && q.role !== "hidden" && !q.garment && (FitCore.garmentByName(q.name) || {}).family === "tunic");
     if (!p) { const g = new THREE.BoxGeometry(0.3 * S.unit, 0.6 * S.unit, 0.2 * S.unit), m = new THREE.Mesh(g.toNonIndexed(), new THREE.MeshStandardMaterial({ color: 0x8a5a3a })); const nm = entry[4] || "Garment"; m.name = nm;
       const n0 = S.pieces.length; await openFiles([new File([await glbOf(m)], nm + ".glb")], { inPlace: true, quiet: true }); p = S.pieces.slice(n0).find(q => q.role !== "body"); if (!p) return null; p.role = "solid"; }
     clothePaintOnto(p);
