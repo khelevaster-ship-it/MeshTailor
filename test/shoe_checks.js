@@ -3,10 +3,10 @@
 //   node test/shoe_checks.js   (about a minute)   BREAK=<name>, each must fail a check:
 //   shoetight (the hide laid inside the skin)   shoeopen (the toe seam does not meet)   shoeflat (the top edge as high at the heel as at
 //   the instep)   shoetuck (trousers left outside the boot)   strapfree (a sandal's straps go straight through the foot)
-//   barefoot (no outfit has shoes)
+//   barefoot (no outfit has shoes)   bootfur (a boot's fur top is kept under a robe that hangs past it, and stands through it)
 "use strict";
 let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + name + (info ? "  " + info : "")); }
-const BREAK = process.env.BREAK || ""; process.env.DRAPE_BREAK = BREAK; if (BREAK && !["shoetight", "shoeopen", "shoeflat", "shoetuck", "strapfree", "barefoot"].includes(BREAK)) throw new Error("no such break " + BREAK);
+const BREAK = process.env.BREAK || ""; process.env.DRAPE_BREAK = BREAK; if (BREAK && !["shoetight", "shoeopen", "shoeflat", "shoetuck", "strapfree", "barefoot", "bootfur"].includes(BREAK)) throw new Error("no such break " + BREAK);
 const path = require("path"), D = require("../drape_core.js"), G = require("../garment_core.js"), SH = require("../shoe_core.js"), t0 = Date.now(); global.window = {}; require("../patterns/trousers.js");
 for (const [who, file, tall] of [["man", "tobb_body.js", 1.78], ["woman", "mara_dress.js", 1.66]]) {
   const m = require("./glb_read.js")(path.join(__dirname, "..", "test_model", file)).meshes, b = m.find(q => /body/i.test(q.name)) || m[0], P = new Float32Array(b.P), T = new Uint32Array(b.T); let lo = 1e9, hi = -1e9; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
@@ -24,4 +24,9 @@ for (const [who, file, tall] of [["man", "tobb_body.js", 1.78], ["woman", "mara_
 }
 { const bad = [], want = { temperate: "hide_shoe", grassland: "hide_shoe", hot_dry: "hide_sandal", hot_wet: "hide_sandal", mountain: "hide_boot", cold_forest: "hide_boot" }; let n = 0; const see = (l, c, w) => { n++; const s = l.filter(z => z.shoes); if (s.length !== 1 || s[0].shoes.kind !== want[c]) bad.push(w); };
   for (const c in G.OUTFITS) for (const w of ["man", "woman", "child"]) { see(G.OUTFITS[c][w], c, c + " " + w); for (const a in G.AGES) for (const j in G.JOBS) see(G.jobOutfit(c, j, a, w), c, [c, a, j, w].join(" ")); } check("recipes: every outfit has one pair, the kind for its climate (break barefoot)", !bad.length, bad.length ? bad.length + " without: " + bad.slice(0, 3).join(", ") : n + " outfits"); }
+// (a robe's hem at 6% of the height, a tunic's at 40%, as plain tubes)
+{ const TR = require("../trim_core.js"), b = require("./glb_read.js")(path.join(__dirname, "..", "test_model", "tobb_body.js")).meshes[0], P = new Float32Array(b.P), T = new Uint32Array(b.T); let lo = 1e9, hi = -1e9; for (let i = 1; i < P.length; i += 3) { lo = Math.min(lo, P[i]); hi = Math.max(hi, P[i]); }
+  const H = hi - lo, tube = low => { const x = []; for (let y = low; y < 0.8; y += 0.01) for (let a = 0; a < 24; a++) x.push(0.2 * H * Math.sin(a * Math.PI / 12), lo + y * H, 0.2 * H * Math.cos(a * Math.PI / 12)); return { x: new Float32Array(x), T: new Uint32Array([0, 1, 24]) }; };
+  const tops = (job, low) => { const list = G.jobOutfit("cold_forest", job, "stone", "man").filter(l => G.layerOf(l.pattern) > 0 || l.shoes), out = []; TR.shoesOf(D, G, list, list.map(l => G.layerOf(l.pattern) > 0 ? tube(l.pattern === "roman_cloak" ? 0.1 : low) : null), { P, T }, H / 1.78, out); return out.some(t => t.name === "Fur boot tops"); };
+  const long = tops("keeper", 0.06), short = tops("hunter", 0.4), cloak = tops("elder", 0.4); check("boots: their fur tops are left off under a robe that hangs past them, and kept under a short tunic, a long open cloak over it or not (break bootfur)", !long && short && cloak, "robe " + long + ", tunic " + short + ", tunic and cloak " + cloak); }
 console.log("time " + ((Date.now() - t0) / 1000).toFixed(0) + " s"); console.log(fails ? fails + " shoe check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all shoe checks pass" + (BREAK ? " (BREAK=" + BREAK + ")" : "")); process.exit(fails ? 1 : 0);

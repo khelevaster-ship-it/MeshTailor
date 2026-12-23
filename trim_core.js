@@ -127,7 +127,10 @@
     const legs = list.map((l, k) => k).filter(k => made[k] && G.layerOf(list[k].pattern) === 0), sh = SHOES.make({ D, G, u, body, pattern: S.kind, tailor: { to: S.to }, under: legs.map(k => made[k]) });
     for (const k of legs) { const x = new Float32Array(made[k].x); if (SHOES.tuckInto(x, sh, u)) out.tucked.push({ on: k, x, tuck: y => SHOES.tuckInto(y, sh, u) }); } for (const t of out) if (t.name === "Leg wraps") SHOES.tuckInto(t.x, sh, u);
     out.push({ name: SHOES.KINDS[S.kind], cloth: S.cloth || "hide", dye: S.dye, on: i, bend: null, x: sh.x, T: sh.T, uv: sh.uv, part: sh.part });
-    if (S.fur && sh.tops.length) { const l = sh.tops.map(t => furEdge(t, "top", u, { wide: 0.05, thick: 0.03 })).filter(Boolean); if (l.length) { const g = join(l); out.push({ name: "Fur boot tops", cloth: "fur", dye: null, on: i, bend: null, x: g.x, T: g.T, uv: g.uv }); } }
+    // (under a robe that hangs past them the fur tops would stand through it: they are left off. A cloak is open in front and hides nothing. Break bootfur)
+    const hem = Math.min(...list.map((l, k) => { if (!made[k] || G.layerOf(l.pattern) === 0 || l.pattern === "roman_cloak") return Infinity; const y = []; for (let v = 1; v < made[k].x.length; v += 3) y.push(made[k].x[v]); return y.sort((p, q) => p - q)[Math.floor(0.03 * y.length)]; }));
+    let rim = 0, rn = 0; for (const t of sh.tops) for (let v = 1; v < t.x.length; v += 3) { rim += t.x[v]; rn++; }
+    if (S.fur && sh.tops.length && (hem > rim / rn || BRK === "bootfur")) { const l = sh.tops.map(t => furEdge(t, "top", u, { wide: 0.05, thick: 0.03 })).filter(Boolean); if (l.length) { const g = join(l); out.push({ name: "Fur boot tops", cloth: "fur", dye: null, on: i, bend: null, x: g.x, T: g.T, uv: g.uv }); } }
   }
   function forOutfit(G, D, list, made, body, u) {
     const out = [], child = list.some(l => l.fur) && G.bodyLandmarks(new D.BodyField(body.P, body.T, 0.01 * u, 0.15 * u), u, body.P).H < 1.45 * u, k = child ? 0.8 : 1, add = (name, cloth, dye, on, g, bend) => { if (g && g.T.length) out.push({ name, cloth, dye, on, bend: bend === undefined ? on : bend, x: g.x, T: g.T, uv: g.uv }); };
