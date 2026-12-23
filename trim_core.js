@@ -11,6 +11,7 @@
 (function (root) {
   "use strict";
   const BRK = (typeof process !== "undefined" && process.env && process.env.DRAPE_BREAK) || "";
+  const SHOES = typeof module !== "undefined" && module.exports ? require("./shoe_core.js") : root.ShoeCore;
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const hash = (a, b, s) => { let h = (Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(s, 1442695041)) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
   const mod = (a, n) => ((a % n) + n) % n;
@@ -23,7 +24,7 @@
     for (const e of out) { e.y = e.P.reduce((s, p) => s + p[1], 0) / e.P.length; e.x = e.P.reduce((s, p) => s + p[0], 0) / e.P.length; e.y0 = Math.min(...e.P.map(p => p[1])); e.y1 = Math.max(...e.P.map(p => p[1])); } return out;
   }
   function pick(edges, which) { if (!edges.length) return []; const by = f => edges.slice().sort((a, b) => f(b) - f(a));
-    if (which === "hem") return by(e => -e.y).slice(0, 1); if (which === "cuffs") { const l = by(e => Math.abs(e.x)).slice(0, 2); return l.length === 2 && l[0].x * l[1].x < 0 && Math.abs(l[1].x) > 0.12 * 1 * (edges.u || 1) ? l : []; } if (which === "face") return by(e => e.y1 - e.y0).slice(0, 1); return []; }
+    if (which === "top") return by(e => e.y).slice(0, 1); if (which === "hem") return by(e => -e.y).slice(0, 1); if (which === "cuffs") { const l = by(e => Math.abs(e.x)).slice(0, 2); return l.length === 2 && l[0].x * l[1].x < 0 && Math.abs(l[1].x) > 0.12 * 1 * (edges.u || 1) ? l : []; } if (which === "face") return by(e => e.y1 - e.y0).slice(0, 1); return []; }
   function roll(e, u, o) {
     const n = e.P.length, wide = (o.wide || 0.05) * u / 2, thick = (o.thick || 0.034) * u / 2, seed = (o.seed || 1) | 0, S = [0]; for (let i = 0; i < n; i++) { const a = e.P[i], b = e.P[(i + 1) % n]; S.push(S[i] + Math.hypot(...sub(b, a))); }
     const L = S[n], m = Math.max(12, Math.round(L / (0.006 * u))), at = [], way = [], src = []; let i = 0; for (let k = 0; k < m; k++) { const s = k / m * L; while (S[i + 1] < s) i++; const w = (s - S[i]) / ((S[i + 1] - S[i]) || 1), j = (i + 1) % n; at.push(e.P[i].map((v, c) => v + (e.P[j][c] - v) * w)); way.push(e.away[i].map((v, c) => v + (e.away[j][c] - v) * w)); src.push(e.src[w < 0.5 ? i : j]); }
@@ -118,6 +119,15 @@
   // points [{ x, T }] in the same order, body { P, T }. Returns [{ name, cloth, dye, x, T, uv, on (which garment it is sewn to) }]
   // (on: the garment a trim is sewn on, it comes and goes with that; bend: the one it moves with, the same but for a sash's end, which
   // lies on the skirt under the sash)
+  // the shoes of an outfit (ShoeCore) are made with its trims: they bend with the body. Trousers and leg wraps are tucked into a boot;
+  // the garments so changed are in the answer's `tucked`: [{ on, x }], x the garment's points as they then lie
+  function shoesOf(D, G, list, made, body, u, out) {
+    const i = list.findIndex(l => l.shoes), S = i < 0 ? null : list[i].shoes; out.tucked = []; if (!S || !SHOES) return;
+    const legs = list.map((l, k) => k).filter(k => made[k] && G.layerOf(list[k].pattern) === 0), sh = SHOES.make({ D, G, u, body, pattern: S.kind, tailor: { to: S.to }, under: legs.map(k => made[k]) });
+    for (const k of legs) { const x = new Float32Array(made[k].x); if (SHOES.tuckInto(x, sh, u)) out.tucked.push({ on: k, x, tuck: y => SHOES.tuckInto(y, sh, u) }); } for (const t of out) if (t.name === "Leg wraps") SHOES.tuckInto(t.x, sh, u);
+    out.push({ name: SHOES.KINDS[S.kind], cloth: S.cloth || "hide", dye: S.dye, on: i, bend: null, x: sh.x, T: sh.T, uv: sh.uv, part: sh.part });
+    if (S.fur && sh.tops.length) { const l = sh.tops.map(t => furEdge(t, "top", u, { wide: 0.05, thick: 0.03 })).filter(Boolean); if (l.length) { const g = join(l); out.push({ name: "Fur boot tops", cloth: "fur", dye: null, on: i, bend: null, x: g.x, T: g.T, uv: g.uv }); } }
+  }
   function forOutfit(G, D, list, made, body, u) {
     const out = [], child = list.some(l => l.fur) && G.bodyLandmarks(new D.BodyField(body.P, body.T, 0.01 * u, 0.15 * u), u, body.P).H < 1.45 * u, k = child ? 0.8 : 1, add = (name, cloth, dye, on, g, bend) => { if (g && g.T.length) out.push({ name, cloth, dye, on, bend: bend === undefined ? on : bend, x: g.x, T: g.T, uv: g.uv }); };
     const over = n => { const F = G.wornOver(D, u, body, made.slice(0, n)); return [F, F.marks || G.bodyLandmarks(F, u, body.P)]; }, FUR = { face: [0.055, 0.04], hem: [0.06, 0.03], cuffs: [0.05, 0.03] };
@@ -129,8 +139,9 @@
       if (l.guards) { const [F, L] = over(l.tailor && l.tailor.sleeve ? 0 : i + 1); add("Arm guards", "hide", l.guards.dye, i, armGuards(body.P, F, G, L, u, l.guards) || { T: [] }); }
       if (l.stole) { let n = i + 1; while (list[n] && /^(sash|fitted_hood)$/.test(list[n].pattern)) n++; const [F, L] = over(n); add("Stole", l.stole.cloth, l.stole.dye, i, stole(F, L, u, l.stole)); }
       if (l.end) { const [F, L] = over(i); add("Sash end", l.cloth, l.dye, i, sashEnd(F, g, L, u, { wide: l.end.wide }), i ? i - 1 : i); } });
+    shoesOf(D, G, list, made, body, u, out);
     return out;
   }
-  const api = { openEdges, furEdge, legWraps, sashEnd, layBand, apronStraps, stole, armGuards, forOutfit };
+  const api = { openEdges, furEdge, legWraps, sashEnd, layBand, apronStraps, stole, armGuards, shoesOf, forOutfit };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TrimCore = api;
 })(typeof self !== "undefined" ? self : this);

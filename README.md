@@ -152,6 +152,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | The toga from one piece of cloth (22 Dec 2026: "make the toga pattern out of one piece and not 2 seperate pieces"): a plain rectangle with no seam, nothing in the body or through itself, its top edge held up under the right arm, pinned on the left shoulder, closed down the left side | `node test/toga_checks.js` | pass on Tobb and Mara; its breaks are listed at its top |
 | Every cloth its own surface up close (22 Dec 2026: "Every material looks like linen if you zoom in"): no two of the seven alike, each repeats with no line; on the page the threads show, the Texture controls and Ctrl+Z work, the file and a saved fitting carry them | `node test/cloth_maker_checks.js`, `cloth_page_checks.js` | pass; their breaks are listed at their tops |
 | The fitted hood, caps, fur edges, leg wraps and sash ends, on a man and a woman (22 Dec 2026): the hood is sewn to the coat's own neckline and no ear comes through; the cap is cut to the head; fur closes on itself; wraps lie on the leg; who wears it is read off the build | `node test/trim_checks.js` | 31 pass; 13 breaks each fail |
+| Hide shoes, boots and sandals (23 Dec 2026: "stone age so all would be fairly simple hide boots or sandals"), cut as a one-piece shoe that was dug up: outside the skin, the toe seam closed, low at the heel and high at the instep, straps on the foot, trousers in the boots, a pair for each climate in all 270 outfits | `node test/shoe_checks.js` | @@S |
 | The climate outfit buttons, each on another figure: one press makes the whole outfit; what is sewn on bends with its garment in four poses and is put away with it | `node test/outfit_page_checks.js` | @@P |
 | Profession outfits (22 Dec 2026: "For every profession, there is a different variation of the garb based on their climate"): 252 recipes, no two professions alike in a climate and none the same in two climates; the apron, its straps, the long cloak, the stole, the arm guards and rolled sleeves made on a man; every garment's outer side faces out | `node test/job_checks.js` | @@J |
 | The cloth textures and the borders | `node test/cloth_maker_checks.js`, `cloth_page_checks.js` | pass |
@@ -189,6 +190,7 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
 - `garment_core.js` makes a brand-new garment from a cut (measured, cut from flat panels, hung); the page runs it on a core of its own, with a progress bar and Stop.
 - `fit_core.js` is the accessory fitting stage (being built): what each piece is (by its label, or guessed and asked), and its parts.
 - `cloth_core.js` makes the cloth textures (linen, wool, hide, fur) and the borders; `trim_core.js` sews on fur edges, leg wraps, cap bands and sash ends.
+- `shoe_core.js` makes hide shoes, boots and sandals to the feet, and tucks trousers into a boot.
 - `patterns/` holds the sewing patterns at each body size (written by `tools/make_pattern_files.js`).
 - `heal_core.js` and `cover_core.js` find holes and close them.
 - `rig_names.js` tells which bone is which (shared with MeshPoses).

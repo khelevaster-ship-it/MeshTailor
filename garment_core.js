@@ -2333,6 +2333,12 @@
       cold_forest: { name: "Cold forest", man: [L("trousers", 0, "hide", [100, 82, 66]), fur(L("t_tunic", 0.25, "hide", [104, 92, 62], { hem: 0.25, flare: 1.25, belt: true }), "hem", "cuffs"), tie("hide", [92, 68, 44], 0.045), fur(L("fitted_hood", 0, "hide", [104, 92, 62]), "face")], woman: [L("trousers", 0, "hide", [100, 82, 66]), fur(L("t_tunic", 0.5, "hide", [104, 92, 62], { hem: 0.25, flare: 1.25, belt: true }), "hem", "cuffs"), tie("hide", [92, 68, 44], 0.045), fur(L("fitted_hood", 0, "hide", [104, 92, 62]), "face")], child: [L("trousers", 0, "hide", [100, 82, 66]), fur(L("t_tunic", 0.25, "hide", [104, 92, 62], { hem: 0.33, flare: 1.25, belt: true }), "hem", "cuffs"), tie("hide", [92, 68, 44], 0.032), fur(L("fitted_hood", 0, "hide", [104, 92, 62]), "face")] },
     };
   })();
+  // what is on the feet (ShoeCore; 22 Dec 2026, Joel: "stone age so all would be fairly simple hide boots or sandals"): sandals where it
+  // is hot, the one-piece laced shoe on open ground, boots in the mountains, tall ones edged with fur in the cold; it is sewn on with
+  // the other trims (TrimCore.forOutfit), and trousers go into a boot
+  const SHOES = { temperate: { kind: "hide_shoe" }, grassland: { kind: "hide_shoe" }, hot_dry: { kind: "hide_sandal" }, hot_wet: { kind: "hide_sandal" }, mountain: { kind: "hide_boot", to: 0.115 }, cold_forest: { kind: "hide_boot", to: 0.2, fur: true } };
+  const shod = (climate, list) => { list.forEach(l => { delete l.shoes; }); if (list.length && BRK !== "barefoot") list[0].shoes = Object.assign({ dye: [112, 84, 56] }, SHOES[climate]); return list; };
+  for (const c in OUTFITS) for (const w of ["man", "woman", "child"]) if (OUTFITS[c][w]) shod(c, OUTFITS[c][w]);
   // ---------- professions (22 Dec 2026, Joel: "start building the different professions outfits ... For every profession, there is a
   // different variation of the garb based on their climate", Stone Age and Villager Age only) ----------
   // The culture dress plan's three layers (Joel, 11 Nov 2026: "the professions dictate the overall type of attire. this is then
@@ -2379,11 +2385,11 @@
       if (k === "sash" && J === "elder") out.push(paint(L("roman_cloak", 0, stone ? (hot ? "felt" : "hide") : cloth, second, { hem: 0.07 }), accent), L("shoulder_cape", 0, "fur", [110, 88, 70], { long: 0.55, neck: 1.3 }));
     }
     // (from the skin out: a coat's own hood goes on before the yoke or the cloak that lies over its foot; break hoodlast)
-    return BRK === "hoodlast" ? out : out.map((l, i) => [layerOf(l.pattern), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(q => q[2]);
+    return shod(climate, BRK === "hoodlast" ? out : out.map((l, i) => [layerOf(l.pattern), i, l]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(q => q[2]));
   }
   // how far out each pattern is worn: a new garment goes over everything on the body with a lower number, and under the rest
   const LAYER = { trousers: 0, leggings: 0, shorts: 0, wrap_skirt: 1, wrap_mantle: 2.5, tabard: 3, apron: 3.5, sash: 4, fitted_hood: 4.4, roman_cloak: 4.5, shoulder_cape: 5, hood_with_cape: 5.5, gored_cap: 5 }, layerOf = key => (LAYER[key] === undefined ? 2 : LAYER[key]);
-  const api = { pressUnder, thickenThin, necklineOf, chinOf, layerOf, OUTFITS, JOBS, AGES, PEOPLES, jobOutfit, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, readWearer, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
+  const api = { pressUnder, thickenThin, necklineOf, chinOf, layerOf, OUTFITS, SHOES, JOBS, AGES, PEOPLES, jobOutfit, wornOver, refitOnBody, bandPaint, BAND_PALETTE, indexPatternM, readWearer, armLines, armWrist, wristCuff, handEdges, GEAR_BY_WEARER, wearsGear, guessWearer, carryOnBody, makeAndFinish, finishGarment, packPanels, carryPaint, outerLayer, edgeDist, hugRing, fitBelt, fitBoot, gearOutside, ringGap, triGrid, makeGarment, smoothCrumples, gradePattern, gradeSides, trunkGirth, warpToBody, fitPattern, hungGirth, readTunic, readSkirt, waistAt, bodyLandmarks, sliceParts, readBelt, selfCrossings, SOLVER, subdivide, legHull, keepOffLegs, dress, dressFitted, flatStrain, beltRing, cinchRing, inflate, tunicOutline, tunicMesh, delaunay, sectionAt, sectionTable, place, flatRest, beltBand, cinch, strain, openLoops, inPoly, hull2, readFamily };
   api.source = "(" + garmentCoreSource.toString() + ")(self);";   // (see drape_core: the page runs it on its own core from this)
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.GarmentCore = api;
 })(typeof self !== "undefined" ? self : this);

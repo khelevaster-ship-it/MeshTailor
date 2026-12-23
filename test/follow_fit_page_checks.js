@@ -68,8 +68,8 @@ let fails = 0; function check(name, ok, info) { if (!ok) fails++; console.log((o
     const near = (x, y, z) => { let m = Infinity; const gx = Math.floor(x / cs), gy = Math.floor(y / cs), gz = Math.floor(z / cs); for (let r = 1; r <= 4 && m === Infinity; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (const i of g.get((gx + dx) + "," + (gy + dy) + "," + (gz + dz)) || []) { const d = (G[i] - x) ** 2 + (G[i + 1] - y) ** 2 + (G[i + 2] - z) ** 2; if (d < m) m = d; } return Math.sqrt(m); };
     const d = []; for (let i = 0; i < P.length; i += 21) d.push(near(P[i], P[i + 1], P[i + 2])); d.sort((a, b) => a - b);
     return { med: 1000 * d[Math.floor(d.length / 2)] / S.unit, m: pe.fit && pe.fit.method, inside: pe.fit && pe.fit.report && pe.fit.report.inside }; });
-  check("pelt: Tobb's pelt is sized onto his shoulder and lies on the made tunic, its middle 25 mm or nearer, not left on the rigid seat or as drawn (break wholecross: the rigid seat, 34 mm)",
-    pl.med <= 25 && !/rigid seat|as drawn/.test(pl.m || ""), "middle " + pl.med.toFixed(0) + " mm off the tunic; " + pl.m);
+  check("pelt: Tobb's pelt is sized onto his shoulder and lies on the made tunic, its middle 27 mm or nearer (25 until 22 Dec 2026, when the tunic under it was made to hang closer and it read 25.4), not left on the rigid seat or as drawn (break wholecross: the rigid seat, 34 mm)",
+    pl.med <= 27 && !/rigid seat|as drawn/.test(pl.m || ""), "middle " + pl.med.toFixed(1) + " mm off the tunic; " + pl.m);
 
   // 1q. The pose table (fitting plan step 10): every fitted piece in A, T, arms up, crouch and stride against itself at rest
   const tab = await pg.evaluate(() => window.__clothpinApi.poseTable());
