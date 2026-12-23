@@ -113,8 +113,10 @@
     out.push(strap(F, over(F, [root, up, knotAt], off, u, [1, 0, 1]), 0.006 * u, u));
     for (const k of [1, -1]) { out.push(strap(F, over(F, [knotAt, rim(0.44, k)], off, u), wide, u)); }
     // (round the heel, a hand's breadth of it up, and across the front of the ankle)
-    const back = f.world(-0.004 * u, 0, 0.17 * len), fr = f.world(0.40 * len, 0, f.top(0.40 * len, 0) + 0.004 * u), sideAt = k => { const c = f.cut(0, 0.2 * len, p => p[1] > 0.12 * len && p[1] < 0.24 * len).map(p => p[0]); return f.world(0.2 * len, k > 0 ? Math.max(...c) + 0.003 * u : Math.min(...c) - 0.003 * u, 0.2 * len); };
-    const loop = [back, sideAt(1), fr, sideAt(-1), back]; out.push(strap(F, over(F, loop, off, u, [1, 0, 0, 0, 1]), wide, u)); for (const k of [1, -1]) out.push(strap(F, over(F, [rim(0.3, k), sideAt(k)], off * 1.3, u), wide, u)); return out; }
+    const hb = f.cut(2, 0.17 * len).reduce((a, p) => p[0] < a[0] ? p : a), back = f.world(hb[0] - 0.0026 * u, hb[1], 0.17 * len), fr = f.world(0.40 * len, 0, f.top(0.40 * len, 0) + 0.004 * u), sideAt = k => { const c = f.cut(0, 0.2 * len, p => p[1] > 0.12 * len && p[1] < 0.24 * len).map(p => p[0]); return f.world(0.2 * len, k > 0 ? Math.max(...c) + 0.003 * u : Math.min(...c) - 0.003 * u, 0.2 * len); };
+    const loop = [back, sideAt(1), fr, sideAt(-1), back]; const way = over(F, loop, off, u, [1, 0, 0, 0, 1]); out.push(strap(F, way.concat(way.slice(1, 4)), wide, u));
+    // (each side of it is held to the sole by a short one that ends on it)
+    for (const k of [1, -1]) { const r = rim(0.28, k), half = k > 0 ? way.slice(0, way.length >> 1) : way.slice(way.length >> 1), to = half.reduce((a, p) => Math.hypot(...sub(p, r)) < Math.hypot(...sub(a, r)) ? p : a); out.push(strap(F, over(F, [r, to], off * 0.8, u), wide, u)); } return out; }
   // (only the lower legs are looked at closely)
   function lowerLegs(P, T, u) { let f = Infinity; for (let i = 1; i < P.length; i += 3) f = Math.min(f, P[i]); const id = new Map(), X = [], t = []; for (let k = 0; k < T.length; k += 3) if ([0, 1, 2].every(q => P[T[k + q] * 3 + 1] < f + 0.2 * u)) for (let q = 0; q < 3; q++) { const v = T[k + q]; if (!id.has(v)) { id.set(v, X.length / 3); X.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); } t.push(id.get(v)); }
     // (each leg is closed where it was cut, so there is an inside)

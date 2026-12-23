@@ -54,7 +54,8 @@
     o = o || {}; const H = L.H, wide = (o.wide || 0.062) * u, up = wide * 0.72, y0 = L.ly + 0.055 * H, y1 = L.ly + (o.to || 0.255) * H, turns = (y1 - y0 - wide) / up, c = L.mid(L.crotch), out = [];
     for (const sg of [1, -1]) { const mid = new Map(), middle = y => { const k = Math.round(y / (0.02 * u)); if (!mid.has(k)) { let a = Infinity, b = -Infinity, f = Infinity, g = -Infinity; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - k * 0.02 * u) < 0.03 * u && sg * (P[i] - c[0]) > 0) { a = Math.min(a, P[i]); b = Math.max(b, P[i]); f = Math.min(f, P[i + 2]); g = Math.max(g, P[i + 2]); } mid.set(k, [(a + b) / 2, (f + g) / 2]); } return mid.get(k); };
       const cen = y => { const k = Math.floor(y / (0.02 * u)), w = y / (0.02 * u) - k, a = middle(k * 0.02 * u), b = middle((k + 1) * 0.02 * u); return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]; };
-      const long = turns * 2 * Math.PI * 0.055 * u; out.push(strip(Math.ceil(turns * 28), 4, (a, b) => { const th = a * turns * 2 * Math.PI, y = y0 + a * turns * up + b * wide, m = cen(y), dx = Math.sin(sg * th), dz = -Math.cos(th), r = BRK === "wraploose" ? 0.09 * u : reach(F, m[0], y, m[1], dx, dz, 0.12 * u, 0.0015 * u, u) + (0.0055 - 0.003 * b) * u + 0.0012 * u * Math.sin(9 * th + 5 * b); return [m[0] + dx * r, y, m[1] + dz * r]; }, wide, long)); }
+      const long = turns * 2 * Math.PI * 0.055 * u; out.push(strip(Math.ceil(turns * 28), 4, (a, b0) => { const e = Math.max(0, Math.min(1, (a - 1) * turns / 0.55 + 1)), b = b0 * (1 - 0.7 * e * e * (3 - 2 * e)), th = a * turns * 2 * Math.PI, y = y0 + Math.min(a * turns, turns - 0.45 * e) * up + b * wide,   // (the end runs out narrow and level, tucked against the turn before)
+        m = cen(y), dx = Math.sin(sg * th), dz = -Math.cos(th), r = BRK === "wraploose" ? 0.09 * u : reach(F, m[0], y, m[1], dx, dz, 0.12 * u, 0.0015 * u, u) + (0.0055 - 0.003 * b) * u + 0.0012 * u * Math.sin(9 * th + 5 * b); return [m[0] + dx * r, y, m[1] + dz * r]; }, wide, long)); }
     return join(out, F);
   }
   function sashEnd(F, sash, L, u, o) {
@@ -134,7 +135,7 @@
     list.forEach((l, i) => { const g = made[i]; if (!g) return;
       for (const e of l.fur || []) add("Fur " + (e === "face" ? "hood edge" : e), "fur", null, i, furEdge(g, e, u, { wide: k * FUR[e][0], thick: k * FUR[e][1] }));
       if (l.band) add("Cap band", l.cloth, l.band, i, furEdge(g, "hem", u, { flat: true, wide: 0.036, thick: 0.012 }));
-      if (l.wraps) { const [F, L] = over(i + 1); add("Leg wraps", "wool", l.wraps.dye, i, legWraps(body.P, F, L, u, { wide: l.wraps.wide })); }
+      if (l.wraps) { const [F, L] = over(i + 1); add("Leg wraps", l.wraps.cloth || "wool", l.wraps.dye, i, legWraps(body.P, F, L, u, { wide: l.wraps.wide })); }
       if (l.straps) { const [F, L] = over(i + 1), u0 = l.straps; add("Apron straps", l.cloth, l.dye, i, apronStraps(F, g, L, u, { wide: u0.wide, waist: G.waistAt(F, L, u) })); }
       if (l.guards) { const [F, L] = over(l.tailor && l.tailor.sleeve ? 0 : i + 1); add("Arm guards", "hide", l.guards.dye, i, armGuards(body.P, F, G, L, u, l.guards) || { T: [] }); }
       if (l.stole) { let n = i + 1; while (list[n] && /^(sash|fitted_hood)$/.test(list[n].pattern)) n++; const [F, L] = over(n); add("Stole", l.stole.cloth, l.stole.dye, i, stole(F, L, u, l.stole)); }

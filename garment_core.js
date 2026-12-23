@@ -2361,7 +2361,7 @@
     const bareLegs = J === "fisher" && !/mountain|cold/.test(climate), rolled = /farmer|crafter/.test(J) && climate !== "cold_forest" || J === "hunter" && climate !== "cold_forest";
     for (const b of base) {
       const l = Object.assign({}, b, { tailor: b.tailor && Object.assign({}, b.tailor) }), k = b.pattern;
-      if (/trousers|leggings/.test(k)) { if (bareLegs) continue; l.cloth = stone || climate === "cold_forest" ? "hide" : cloth; l.dye = climate === "cold_forest" ? [100, 82, 66] : stone ? sh(second, 0.9) : sh(second, climate === "grassland" ? 1 : 0.85); if (l.wraps) l.wraps = Object.assign({}, l.wraps, { dye: sh(second, 1.12) }); }
+      if (/trousers|leggings/.test(k)) { if (bareLegs) continue; l.cloth = stone || climate === "cold_forest" ? "hide" : cloth; l.dye = climate === "cold_forest" ? [100, 82, 66] : stone ? sh(second, 0.9) : sh(second, climate === "grassland" ? 1 : 0.85); if (l.wraps) l.wraps = Object.assign({}, l.wraps, { dye: sh(second, 1.12) }, stone ? { cloth: "hide" } : {}); }
       // (the one-piece wrap is open down one side: a child has a plain, undyed tunic of its own under it, so is covered all round; break wrapbare)
       else if (l.below) { if (BRK === "wrapbare") continue; l.cloth = cloth; l.dye = stone ? C.bare : mix(C.bare, C.main, 0.5); }
       else if (/tunic|shift|long_robe|wrap_mantle/.test(k)) {
