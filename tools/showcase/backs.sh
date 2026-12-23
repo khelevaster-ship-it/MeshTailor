@@ -1,0 +1,2 @@
+# backs.sh AZ names...: quick low-sample pictures from another side
+a=$1; shift; cd /tmp/ppl; for n in "$@"; do node /tmp/shoe/dress48.js rest_out /tmp/shoe/two $n >/dev/null; mkdir -p sc_back; AGE=stone node paint.js $n /tmp/shoe/two/$n.json sc_back/$n && SET=_back SETG=_rest AGE=stone AZ=$a python3 /tmp/shoe/render_back.py $n /tmp/shoe/two/b_$n.png 6 700 >/dev/null 2>/tmp/shoe/two/err_$n; rm -rf sc_back/$n; done

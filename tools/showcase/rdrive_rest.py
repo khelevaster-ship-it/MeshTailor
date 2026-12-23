@@ -5,7 +5,7 @@ def mt(p): return os.path.getmtime(p) if os.path.exists(p) else 0
 while time.time()-t0<7100:
     for n in sorted(N,key=lambda q:mt('/tmp/ppl/rest_ren/'+q+'.png')):
         a,b,c=mt('/tmp/ppl/rest_out/'+n+'.json'),mt(O+'props_rest/'+n+'.glb'),mt(O+'hair_posed_rest/'+n+'.glb')
-        if not a or not b or (not c and "cold_forest" not in n) or min(b,c or 9e18)<a or time.time()-max(a,b,c)<8: continue
+        if not a or not b or (not c and "cold_forest" not in n) or b<a or time.time()-max(a,b,c)<8: continue
         w='/tmp/ppl/rest_ren/'+n+'.png'; claim='/tmp/ppl/claimr_'+n; key=repr((a,b,c)); kf='/tmp/ppl/rest_ren/'+n+'.key'
         if os.path.exists(kf) and open(kf).read()==key: continue
         if time.time()-mt(claim)<600: continue
