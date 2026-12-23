@@ -1,0 +1,1 @@
+n=$1; export SET=_foot AGE=stone FOOT=.6 AZ=${AZ:--28} NODE_PATH=$(npm root -g); cd /tmp/ppl; mkdir -p sc_foot; node paint.js $n /tmp/shoe/d2/$n.json sc_foot/$n && python3 render.py $n /tmp/shoe/f_$n.png 40 900 >/tmp/shoe/f_$n.log 2>&1; tail -n 1 /tmp/shoe/f_$n.log; rm -rf sc_foot/$n
