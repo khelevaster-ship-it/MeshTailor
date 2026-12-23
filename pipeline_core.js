@@ -68,7 +68,7 @@
   // what a file carries, in a few words, for a card: "figure, 7 worn pieces, 1 grip, 3 poses"
   function carries(m) {
     if (!m) return ""; const n = (k, one, many) => (k ? k + " " + (k === 1 ? one : many) : ""), len = (p, k) => ((m[p] && m[p][k]) || []).length;
-    return [m.figure ? "figure" : n(len("pieces", "list"), "cut piece", "cut pieces"), n(len("outfit", "worn"), "worn piece", "worn pieces"), n(((m.props || {}).held || []).filter(h => h.label !== "Handle").length, "held item", "held items"), n(len("grips", "hands"), "grip", "grips"), n(len("poses", "clips"), "pose", "poses")].filter(Boolean).join(", ");
+    return [m.figure ? "figure" : n(len("pieces", "list"), "cut piece", "cut pieces"), n(len("outfit", "worn"), "worn piece", "worn pieces"), m.hair && BRK !== "hairunnamed" ? "hair" : "", n(((m.props || {}).held || []).filter(h => h.label !== "Handle").length, "held item", "held items"), n(len("grips", "hands"), "grip", "grips"), n(len("poses", "clips"), "pose", "poses")].filter(Boolean).join(", ");
   }
 
   const api = { FILE, FORMAT, VERSION, sha256, bodyOf, read, write, carries, text };
