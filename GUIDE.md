@@ -186,6 +186,11 @@ woman to man, age, muscle, weight and height, then **Make this body**. The body 
 the game skeleton in it, and stands where the last body stood; a second New body replaces the first (the old one is
 hidden, not deleted). It is a plain body without face or detail shapes, meant for fitting and posing.
 
+**Hang the clothes in this pose.** The poses above carry the clothes by their bones. With a pose showing, press this and the outfit is
+hung again on the posed body, one layer over the other: sleeves hang from a bent arm, a cloak is drawn back from the hand that holds
+something, and nothing goes through a held piece (a hard piece named as a thing held: a staff, spear, bucket). It takes a minute or two and the
+page stays free. **Save as a still model** gives the figure as it stands, without bones. The fitting itself does not change.
+
 Limits: a body without a skeleton that is not on MakeHuman's points can't be rigged or posed here (add bones in a rigging tool first). The pose check
 counts cloth points inside the body; a body part passing between two cloth points is not counted. The weights come from
 the skin the cloth lies on: a wide sleeve with the arms down (the Stride) still goes into the hip, because there is no

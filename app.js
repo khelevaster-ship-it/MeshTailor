@@ -3755,6 +3755,7 @@
   $("exportRig").addEventListener("change", e => { S.exportRig = e.target.checked; });
   $("exportFaceX").addEventListener("change", e => { S.exportFaceX = e.target.checked; });
   function closePose() {
+    if (S.hangStop) S.hangStop(); $("hangRow").hidden = true;
     if (!poseView) return;
     scene.remove(poseView.group); poseView = null; root.visible = true; poseDots.visible = false;
     document.querySelectorAll("#poseList button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pose === "rest"))); kick();
@@ -3782,6 +3783,7 @@
     if (!roles.ok) { setPoseStatus("I can't tell which bone is which in this skeleton. Press Show me the joints and click them once."); return null; }
     // (the pose view shows what the game will: the skin under the clothes left undrawn; flag noPoseUnder)
     if (!S.noUnderClothes && !S.noPoseUnder && rg.parts.some(q => q.p.role === "cloth")) { const bq = rg.parts.find(q => q.p === rg.body), um = bq && underClothes(bq, rg.parts); if (um) um.visible = false; }
+    const rest = rg.bones.map(b => ({ t: b.position.toArray(), q: b.quaternion.toArray(), s: b.scale.toArray() }));
     const res = RigCore.applyPose(name, rg.bones, roles.map, toesOf(rg, roles.map));
     if (res.lift && res.up) rg.group.position.addScaledVector(res.up, res.lift);
     rg.group.updateMatrixWorld(true);
@@ -3803,12 +3805,49 @@
       counts.push({ name: q.p.name, inside: ins.length, of: G.length / 3, ruledOut: ro ? ro.why : null }); for (const i of ins) dots.push(G[i * 3], G[i * 3 + 1], G[i * 3 + 2]);
     }
     poseDots.geometry.setAttribute("position", new THREE.Float32BufferAttribute(dots, 3)); poseDots.geometry.computeBoundingSphere(); poseDots.visible = dots.length > 0;
-    scene.add(rg.group); root.visible = false; poseView = { name, group: rg.group, counts, rg };
+    scene.add(rg.group); root.visible = false; poseView = { name, group: rg.group, counts, rg, rest }; { const can = rg.parts.some(q => q.p.role === "cloth" && q.T); $("hangRow").hidden = !can; $("hangGo").disabled = false; $("hangGo").textContent = "Hang the clothes in this pose"; $("hangSave").hidden = true; }
     document.querySelectorAll("#poseList button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pose === name)));
     const bad = counts.filter(c => c.inside > 0), outs = counts.filter(c => c.ruledOut);
     setPoseStatus(RigCore.POSES[name].label + ": " + (outs.length ? "ruled out for " + outs.map(c => c.name + " (" + c.ruledOut + ")").join(", ") + "; " : "") + (counts.length ? (bad.length ? bad.map(c => c.name + " has " + c.inside + " spot" + (c.inside > 1 ? "s" : "") + " in the body (red)").join("; ") : "nothing worn goes into the body") : "no cloth or fitted pieces to check") + ". Any edit brings the fitting back.");
     kick(); return poseView;
   }
+  // the clothes of the pose view hung again in the pose (pose_core.js, 25 Dec 2026): on a core of its own where the browser can, one
+  // layer over the other, clear of what the hands hold. The fitting itself is not changed; Save as a still model keeps the result
+  function hangWorkerMain() {
+    self.onmessage = e => { let last = 0; try { const r = self.PoseCore.hang(Object.assign({ D: self.DrapeCore, G: self.GarmentCore, R: self.RigCore, TR: self.TrimCore, progress: f => { const t = Date.now(); if (t - last > 250) { last = t; self.postMessage({ frac: f }); } } }, e.data)); self.postMessage({ done: r }); } catch (err) { self.postMessage({ error: String(err && err.message || err) }); } };
+  }
+  function hangJob(v) {
+    const rg = v.rg, u = S.unit, bp = rg.parts.find(q => q.p === rg.body), idx = new Map(rg.bones.map((b, i) => [b, i])), cloths = rg.parts.filter(q => q.p.role === "cloth" && q.T).sort((a, b) => (a.p.layer || 0) - (b.p.layer || 0)), trims = rg.parts.filter(q => (q.p.trimOf || q.p.shoes) && q.p.role !== "cloth" && q.T);
+    const pc = q => ({ key: q.p.role === "cloth" ? q.p.garment && q.p.opts.pattern || "" : "", name: q.p.name.replace(/_/g, " "), x: new Float32Array(q.rest), T: new Uint32Array(q.T), trim: q.p.role !== "cloth", onBody: !!q.p.shoes });
+    // (what the hands hold: a hard piece named as a thing held, or its handle, worn in its place, not beside the body)
+    const held = rg.parts.filter(q => q.p.role === "solid" && !q.p.fit && !q.p.trimOf && !q.p.shoes && q.T && (MeshLabels.isHandle(q.p.name) || MeshLabels.heldByName(q.p.name))), Ms = rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, rg.skeleton.boneInverses[i]).elements);
+    let prop = null; if (held.length && !S.noHangProp) { const P = [], T = []; for (const q of held) { const X = RigCore.skin(q.rest, q.idx, q.w, Ms, q.k), b = P.length / 3; for (const c of X) P.push(c); for (const t of q.T) T.push(t + b); } prop = { P: new Float32Array(P), T: new Uint32Array(T) }; }
+    return { parts: cloths.concat(trims), inp: { u, frames: S.hangQuick ? 12 : undefined, settle: S.hangQuick ? 10 : undefined, report: true, body: { P: new Float32Array(bp.rest), T: new Uint32Array(rg.bodyT), idx: new Uint16Array(bp.idx), w: new Float32Array(bp.w), k: bp.k }, names: rg.bones.map(b => b.name), prop, pieces: cloths.concat(trims).map(pc),
+      path: { nodes: rg.bones.map((b, i) => ({ parent: idx.has(b.parent) ? idx.get(b.parent) : -1, rest: v.rest[i], to: { t: b.position.toArray(), q: b.quaternion.toArray() } })), joints: rg.bones.map((_, i) => i), bind: rg.skeleton.boneInverses.map(m => m.toArray()), rise: rg.group.position.toArray() } } };
+  }
+  function runHang(inp, onStep) {
+    const src = [DrapeCore, GarmentCore, RigCore, TrimCore, PoseCore].map(c => c.source); let w = null; if (!S.noGarmentWorker && !S.noHangWorker && typeof Worker !== "undefined" && src.every(Boolean)) try { const url = URL.createObjectURL(new Blob(["self.RigNames = {}; /* (bone names are read on the page) */\n" + src.join("\n") + "\n(" + hangWorkerMain.toString() + ")();"], { type: "text/javascript" })); w = new Worker(url); URL.revokeObjectURL(url); } catch (e) { w = null; }
+    return new Promise((res, rej) => { const end = f => x => { if (w) w.terminate(); S.hangStop = null; f(x); }, ok = end(res), no = end(rej); let stopped = false; S.hangStop = () => { stopped = true; no(new Error("stopped")); };
+      if (w) { w.onmessage = e => { const d = e.data || {}; if (d.frac !== undefined) onStep(d.frac); else if (d.error) no(new Error(d.error)); else ok(d.done); }; w.onerror = e => { e.preventDefault && e.preventDefault(); no(new Error(e.message || "the hanging stopped")); }; w.postMessage(inp); return; }
+      const it = PoseCore.hanging(Object.assign({ D: DrapeCore, G: GarmentCore, R: RigCore, TR: TrimCore }, inp)), go = () => { if (stopped) return; try { const r = it.next(); if (r.done) ok(r.value); else { onStep(r.value); setTimeout(go, 0); } } catch (e) { no(e); } }; setTimeout(go, 30); });
+  }
+  async function hangPose() {
+    const v = poseView; if (!v || S.hangStop) return null; const { parts, inp } = hangJob(v); if (!inp.pieces.some(q => !q.trim)) return null; $("hangGo").disabled = true; $("hangGo").textContent = "Hanging the clothes: 0%"; let r;
+    try { r = await runHang(inp, f => { if (poseView === v) $("hangGo").textContent = "Hanging the clothes: " + Math.round(100 * f) + "%"; }); }
+    catch (e) { if (poseView === v) { $("hangGo").disabled = false; $("hangGo").textContent = "Hang the clothes in this pose"; setPoseStatus("The clothes could not be hung: " + e.message + "."); } return null; }
+    if (poseView !== v) return null; const g = v.group, lift = g.position, swap = (q, x, T, uv) => { const geo = new THREE.BufferGeometry(), a = new Float32Array(x), from = q.mesh.geometry, m0 = q.mesh.material; for (let i = 0; i < a.length; i += 3) { a[i] -= lift.x; a[i + 1] -= lift.y; a[i + 2] -= lift.z; }
+      geo.setAttribute("position", new THREE.BufferAttribute(a, 3)); if (uv) geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); else for (const k of Object.keys(from.attributes)) if (!/^(position|normal|skin|JOINTS|WEIGHTS)/.test(k)) geo.setAttribute(k, from.attributes[k]);
+      geo.setIndex(new THREE.BufferAttribute(new Uint32Array(T), 1)); for (const gr of from.groups) geo.addGroup(gr.start, gr.count, gr.materialIndex); geo.computeVertexNormals(); const flat = m => { const c = m.clone(); c.skinning = false; return closeUpOn(c); }, m = new THREE.Mesh(geo, Array.isArray(m0) ? m0.map(flat) : flat(m0)); m.name = q.mesh.name; q.mesh.visible = false; g.add(m); return m; };
+    v.hung = parts.map((q, i) => ({ p: q.p, x: r.pieces[i].x, mesh: swap(q, r.pieces[i].x, r.pieces[i].T, r.pieces[i].uv && new Float32Array(r.pieces[i].uv)) })); { const b = v.rg.parts.find(q => q.p === v.rg.body); v.still = swap(b, r.shown, v.rg.bodyT, null); }
+    g.traverse(m => { if (m.userData && m.userData.underClothes) m.visible = false; }); poseDots.visible = false; v.report = r.report; $("hangGo").textContent = "Hung"; $("hangSave").hidden = false; const left = r.report.through.after.reduce((a, s) => a + s.area, 0) / 100, cut = (r.report.prop || []).filter(q => q[1]);
+    setPoseStatus(RigCore.POSES[v.name].label + ": the clothes are hung in this pose" + (inp.prop ? ", clear of what the hands hold" : "") + ". " + (left < 1 ? "No layer shows through another." : "About " + left.toFixed(0) + " cm\u00b2 of a lower layer still shows through.") + (cut.length ? " The thing held still cuts " + cut.map(q => q[0]).join(", ") + "." : "") + " Any edit brings the fitting back."); kick(); return v;
+  }
+  // the figure as it stands in the pose view: what is seen, as plain meshes
+  async function hangGlb() { const v = poseView; if (!v || !v.hung) return null; const g = new THREE.Group(); g.name = "posed_figure"; const Ms = v.rg.bones.map((b, i) => new THREE.Matrix4().multiplyMatrices(b.matrixWorld, v.rg.skeleton.boneInverses[i]).elements);
+    for (const m of v.hung.map(q => q.mesh).concat(S.exportBody === false ? [] : [v.still])) { const c = m.clone(); c.position.copy(v.group.position); g.add(c); }
+    for (const q of v.rg.parts) if (q.mesh.visible) { const geo = q.mesh.geometry.clone(); geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(RigCore.skin(q.rest, q.idx, q.w, Ms, q.k)), 3)); for (const k of Object.keys(geo.attributes)) if (/^(skin|JOINTS|WEIGHTS)/.test(k)) geo.deleteAttribute(k); geo.computeVertexNormals(); const m = new THREE.Mesh(geo, q.mesh.material); m.name = q.mesh.name; g.add(m); }
+    return glbOf(g); }
+  $("hangGo").addEventListener("click", () => { hangPose(); }); $("hangSave").addEventListener("click", async () => { const b = await hangGlb(); if (b) download(b, "posed_" + poseView.name + ".glb", "model/gltf-binary"); });
   // the pose table (fitting plan step 10): every fitted piece in every pose, against itself at rest: points in the body,
   // footprint where what is under it shows past it (share, and at rest), how far it is from a rigid move of itself, stretch
   // and how far its walls part (95th percentile). Nothing in the fitting changes
@@ -4168,6 +4207,6 @@
   Suite.receive(f => openFiles([f]));   // what another tool sent here (Send to)
 
   // hooks for the checks
-  window.__clothpinApi = { nextFiles, clothe, clotheFromPattern, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
+  window.__clothpinApi = { hangPose, hangGlb, poseNow: () => poseView, openGroup: async (o, name) => { await openFiles([new File([await glbOf(o)], name + ".glb")], { inPlace: true, quiet: true }); return S.pieces[S.pieces.length - 1]; }, nextFiles, clothe, clotheFromPattern, fillUnder, pieceKind, followFit, noteFitShape, loadTestModel, pinNotes: () => pinNotes, newBody, fitAccessories, fitTargets, autoSkeleton, riggedGroup, boneRoles, showPose, closePose, poseTable, poseView: () => poseView, startJointClicks, jointClickAt, rigBody, newGarment, garmentInput, runGarment, viewShape, makeOneLayer, oneLayerPiece, settleSolid, getDressed, startFill, fillDab, finishFill, closeIds, sampleGrid, startSmooth, smoothDab, smoothMove, moveTied, bindAllX: (p, P) => bindAll(p, P), finishSmooth, startShape, shapeDab, finishShape, edgeRingOf, closeHole, pieceHit, startClone, cloneMove, finishClone, setTool, coverMapOf, coverState: () => cover, coverPoints: () => coverPts, layAside, putOn, seatOnLayers, patchView: () => patchView, writeMesh, bodyFallback, afterPiecesChanged, zoomAt, solidNear, followStitches, saveLocal, useGuessedRoles: () => { S.pieces.forEach(p => { if (p.role === "solid" && p.guess === "cloth") p.role = "cloth"; }); afterPiecesChanged(false); }, findHoles, applyHeal, healState: () => healState, netInside, pokeWarning, bodyField, stackLayers, layered, moveLayer, pokeCount, wake, openFiles, select, setLive, setGravity, setRole, pinAt, hitAt, pickUp, putDown, undo, redo, pushUndo, exportGroup, glbOf, stateJson, applyState,
     saveProject, openProject, clearScene, collider, bodyCollider, ensureCloth, writeMesh, setPaused, setTool, movePiece, turnPiece, worldPositions, legend: LEGEND, gravityVector, camera, cssXY: (x, y) => ({ x, y, w: canvas.clientWidth, h: canvas.clientHeight }) };
 })();

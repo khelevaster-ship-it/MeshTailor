@@ -1181,16 +1181,16 @@
   };
 
   // ---------- collision with the body's distance grid, the settled layers on it, and the floor ----------
-  // world.sdf: a BodyField. world.floorY: the ground. world.grow: how far the skin is shrunk for now (Put on grows it back)
+  // world.sdf: a BodyField (world.zone, world.sdf2: the points marked in zone are held off this other one: PoseCore's sleeves). world.floorY: the ground. world.grow: how far the skin is shrunk for now (Put on grows it back)
   const _s = [0, 0, 0, 0], _f = [0, 0, 0, 0];
   Cloth.prototype.collideField = function (world, prev) {
-    const x = this.x, n = this.n, gap = this.opts.gap, sdf = world.sdf, grow = world.grow || 0, fy = world.floorY;
+    const x = this.x, n = this.n, gap = this.opts.gap, zone = world.zone, grow = world.grow || 0, fy = world.floorY;
     // grip: a slide shorter than mu x push is stopped dead (cloth stays put on a slope); longer slides lose mu x push
     const mu = this.opts.friction * 1.5, maxPush = this.opts.maxPush || Math.max(gap, this.meanEdge * 0.3);
     if (!world.collider) this.contact.fill(0);
     for (let i = 0; i < n; i++) {
       if (this.pin[i]) continue;
-      const j = i * 3, held = this.hold[i];
+      const j = i * 3, held = this.hold[i], sdf = zone && zone[i] ? world.sdf2 : world.sdf;
       if (held && BREAK_HELD) continue;
       // pull-through: the cloth in your hand passes through the body while you carry it, and the cloth just round it is
       // pushed out only gently, so a sleeve end can be drawn through an arm; once let go the body pushes it all out again
