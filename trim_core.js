@@ -8,7 +8,7 @@
 // below it; TrimCore.sashEnd(F, sash, L, u, o): the free end of a sash hanging down over the skirt. F: the body's field with the
 // clothes already on laid in (GarmentCore.wornOver), L its landmarks (GarmentCore.bodyLandmarks)
 // Breaks (DRAPE_BREAK): wraploose (the strip is wound clear of the leg)   endfree (the sash's end hangs straight through the skirt)   furopen (the roll does not close on itself), furlocks (a smooth pipe with no locks)
-(function (root) {
+(function trimCoreSource(root) {
   "use strict";
   const BRK = (typeof process !== "undefined" && process.env && process.env.DRAPE_BREAK) || "";
   const SHOES = typeof module !== "undefined" && module.exports ? require("./shoe_core.js") : root.ShoeCore;
@@ -147,5 +147,6 @@
     return out;
   }
   const api = { openEdges, furEdge, legWraps, sashEnd, layBand, apronStraps, stole, armGuards, shoesOf, forOutfit };
+  api.source = "(" + trimCoreSource.toString() + ")(self);";
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.TrimCore = api;
 })(typeof self !== "undefined" ? self : this);

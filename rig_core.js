@@ -7,7 +7,7 @@
 //    points now to where the pose wants it.
 // Plain arrays in and out; the pose part uses THREE (vendor/three.min.js) for the bones.
 "use strict";
-(function (root) {
+(function rigCoreSource(root) {
   const SIDES = ["L", "R"], S_noFacing = () => !!(root.__clothpin && root.__clothpin.noFacing);
   // which bone is which: rig_names.js (its own file, shared with MeshPoses)
   const { ROLES, NEEDED, CLICKS, parseName, mapBones, nearestBone } = typeof module === "object" && module.exports ? require("./rig_names.js") : root.RigNames;
@@ -646,5 +646,6 @@
   }
 
   const api = { ROLES, NEEDED, CLICKS, POSES, parseName, mapBones, nearestBone, surface, nearest, transferWeights, foldWeights, skin, insidePoints, bodyFrame, applyPose, kneeFold, ruledOut, limbChains, armParts, covered, KNEE_FOLD_MAX, KNEE_STANDOFF, GIRDLE, girdlePath, girdleShift, SWINGSET, swingRig, swingWeights, swingSettle, swingExport, SWINGSPRING, checkHandoff };
+  api.source = "(" + rigCoreSource.toString() + ")(self);";   // (see drape_core: the page hangs clothes in a pose on its own core from this)
   if (typeof module === "object" && module.exports) module.exports = api; else root.RigCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

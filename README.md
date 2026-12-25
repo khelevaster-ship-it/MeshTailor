@@ -71,7 +71,7 @@ it ready to move. Fitted belts, straps, boots and pelts follow the body's bones 
 trunk's, so it bends at the waist and not down the thighs); a knife or buckle stays on one bone. The **pose check**
 shows the dressed figure in an A pose, T pose, arms up, a crouch or a stride, with any cloth or fitted piece pushed into
 the body marked in red; a garment hanging free behind the knee rules out the crouch, and says why. It reads MakeHuman, Mixamo, Unreal, Rigify, VRM, Character Creator and
-3ds Max skeletons by their bone names; for any other, click its twelve joints once. Clips made facing +X (as in Unreal with X forward) play one to one with **Export facing +X** on (Display card); off, the file keeps the standard glTF facing.
+3ds Max skeletons by their bone names; for any other, click its twelve joints once. **Hang the clothes in this pose** then hangs the outfit again on the posed body, layer over layer, clear of what the hands hold, and **Save as a still model** keeps the figure as it stands (GLB, no bones); from files, `node tools/hang_in_pose.js`. Clips made facing +X (as in Unreal with X forward) play one to one with **Export facing +X** on (Display card); off, the file keeps the standard glTF facing.
 
 **The game skeleton and New body:** a body on MakeHuman's points (a MakeHuman or MPFB body) gets a full game skeleton
 fitted to it the moment it opens: 125 bones (58 to animate, plus twist and helper bones that keep shoulders, elbows and
@@ -153,6 +153,7 @@ watching that check fail. The results are AI-made and checked by their author.
 | Every cloth its own surface up close (22 Dec 2026: "Every material looks like linen if you zoom in"): no two of the seven alike, each repeats with no line; on the page the threads show, the Texture controls and Ctrl+Z work, the file and a saved fitting carry them | `node test/cloth_maker_checks.js`, `cloth_page_checks.js` | pass; their breaks are listed at their tops |
 | The fitted hood, caps, fur edges, leg wraps and sash ends, on a man and a woman (22 Dec 2026): the hood is sewn to the coat's own neckline and no ear comes through; the cap is cut to the head; fur closes on itself; wraps lie on the leg; who wears it is read off the build | `node test/trim_checks.js` | 31 pass; 13 breaks each fail |
 | Hide shoes, boots and sandals (23 Dec 2026: "stone age so all would be fairly simple hide boots or sandals"), cut as a one-piece shoe that was dug up: outside the skin, the toe seam closed, low at the heel and high at the instep, straps on the foot, trousers in the boots, a pair for each climate in all 270 outfits | `node test/shoe_checks.js`, `shoe_page_checks.js` | pass; 8 breaks each fail |
+| Clothes hung again in a pose (25 Dec 2026): the thing held is solid and in its place, a cloak drawn back from it, folds eased, the stole over the belt, aprons and togas whole with an arm at the side, no layer through another from any side | `node test/pose_checks.js`, `pose_page_checks.js` | 36 pass; 16 breaks each fail |
 | The climate outfit buttons, each on another figure: one press makes the whole outfit; what is sewn on bends with its garment in four poses and is put away with it | `node test/outfit_page_checks.js` | 63 pass; its breaks are listed at its top |
 | Profession outfits (22 Dec 2026: "For every profession, there is a different variation of the garb based on their climate"): 252 recipes, no two professions alike in a climate and none the same in two climates; the apron, its straps, the long cloak, the stole, the arm guards and rolled sleeves made on a man; every garment's outer side faces out | `node test/job_checks.js` | pass; its breaks are listed at its top |
 | The cloth textures and the borders | `node test/cloth_maker_checks.js`, `cloth_page_checks.js` | pass |
@@ -173,7 +174,7 @@ is public.
 
 ## Limits
 
-- Fit on a standing body. The pose check shows the fitting in a pose; the cloth is not refitted for it.
+- Fit on a standing body. The pose check shows the fitting in a pose, carried by its bones; Hang the clothes in this pose hangs it there, for a still model: the export keeps the fit at rest.
 - Rigging needs a body that already has a skeleton, or one on MakeHuman's points (it gets the game skeleton).
 - New body uses MakeHuman's main shapes (sex, age, muscle, weight, height), not its face and detail shapes.
 - The pose check turns the main bones and lets the collarbone follow the arm; the twist and helper bones ride along there instead of following their rules.
@@ -190,6 +191,7 @@ Every feature is described in detail in [GUIDE.md](GUIDE.md).
 - `garment_core.js` makes a brand-new garment from a cut (measured, cut from flat panels, hung); the page runs it on a core of its own, with a progress bar and Stop.
 - `fit_core.js` is the accessory fitting stage (being built): what each piece is (by its label, or guessed and asked), and its parts.
 - `cloth_core.js` makes the cloth textures (linen, wool, hide, fur) and the borders; `trim_core.js` sews on fur edges, leg wraps, cap bands and sash ends.
+- `pose_core.js` hangs an outfit again in a pose: held things solid, a cloak drawn back from them, folds eased, no layer through another from any side.
 - `shoe_core.js` makes hide shoes, boots and sandals to the feet, and tucks trousers into a boot.
 - `patterns/` holds the sewing patterns at each body size (written by `tools/make_pattern_files.js`).
 - `heal_core.js` and `cover_core.js` find holes and close them.

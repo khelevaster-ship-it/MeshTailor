@@ -267,6 +267,9 @@
         <button data-pose="across">Arms across</button><button data-pose="armsdown">Arms down</button>
         <button data-pose="run">Run stride</button><button data-pose="lying">Lying down</button>
       </div>
+      <div id="hangRow" class="row" style="margin-top:6px" hidden>
+        <button id="hangGo" class="primary grow" title="The clothes are hung again on the body in this pose, one over the other, clear of what the hands hold. It takes a minute or two">Hang the clothes in this pose</button>
+        <button id="hangSave" title="The figure as it stands now, as a still model (GLB, no bones)" hidden>Save as a still model</button></div>
       <div id="poseStatus" class="sub" style="margin-top:6px">Load a body with a skeleton to rig the export and try poses.</div>
       <div class="row" style="margin-top:6px"><button id="jointsGo" class="ghost" title="For a skeleton whose bone names say nothing: click each joint once">Show me the joints</button></div>
       <h2 style="margin-top:12px">New body</h2>
@@ -324,6 +327,7 @@
 <script src="rig_core.js"></script>
 <script src="body_core.js"></script>
 <script src="game_skeleton.js"></script>
+<script src="pose_core.js"></script>
 <script src="cover_core.js"></script>
 <script src="labels.js"></script>
 <script src="pin_notes.js"></script>
