@@ -1,0 +1,25 @@
+// The belt goes round everything it holds (25 Dec 2026; Joel, of the hot and wet land's child: "Why does it look like this is wearing two
+// togas and the belt isn't showing on the back"). His toga goes over a tunic, and its back hung 4.5 cm outside the belt: the tunic was
+// not drawn in at the waist, and the belt passed by any cloth hanging far off the body, which is right for a wide sleeve alone.
+//   node test/belt_checks.js   (about a minute and a half)   BREAK=<name>, each must fail a check:
+//   underbelt (the tunic under the toga is not drawn in)   sashback (cloth far off the body before and behind is not under the belt)
+//   togasnug (a toga over a tunic keeps the loose folds it has on bare skin)
+"use strict";
+const KNOWN = ["", "underbelt", "sashback", "togasnug"], BREAK = process.env.BREAK || ""; if (!KNOWN.includes(BREAK)) throw new Error("no such break " + BREAK); process.env.DRAPE_BREAK = BREAK;
+let fails = 0; const check = (n, ok, info) => { if (!ok) fails++; console.log((ok ? "PASS " : "FAIL ") + n + (info ? "  " + info : "")); };
+const D = require("../drape_core.js"), G = require("../garment_core.js"), BC = require("../body_core.js"), t0 = Date.now();
+global.window = global; global.THREE = require("../vendor/three.min.js"); global.fflate = require("../vendor/fflate.min.js"); require("../body_shapes.js"); require("../game_skeleton.js");
+// every tunic, robe or shift worn under a sash, in every climate, age and job, is drawn in at the waist
+{ const loose = []; let n = 0; for (const c of ["temperate", "mountain", "cold_forest", "grassland", "hot_dry", "hot_wet"]) for (const j of ["hunter", "farmer", "crafter", "fisher", "healer", "keeper", "elder"]) for (const a of ["stone", "villager"]) for (const w of ["man", "woman", "child"]) { const l = G.jobOutfit(c, j, a, w), s = l.findIndex(q => q.pattern === "sash"); l.forEach((q, i) => { if (i < s && /tunic|robe|shift/.test(q.pattern || "")) { n++; if (!(q.tailor && q.tailor.belt)) loose.push([c, j, a, w, q.pattern].join(" ")); } }); }
+  check("every tunic or robe under a belt is drawn in at the waist (break underbelt)", n > 100 && !loose.length, n + " looked at, " + loose.length + " loose" + (loose.length ? ": " + loose.slice(0, 2).join("; ") : "")); }
+// a child of the page's New body in the hot and wet land's clothes: round the waist in 72 steps, which layer lies furthest out
+const nb = BC.makeBody({ gender: 0.5, age: 0.3, muscle: 0.5, weight: 0.5, height: 0.5 }), P = new Float32Array(nb.P), T = new Uint32Array(nb.T), made = [];
+for (const l of G.jobOutfit("hot_wet", "farmer", "villager", "child")) { require("../patterns/" + l.pattern + ".js"); const g = G.makeGarment({ D, u: 1, body: { P, T }, pattern: Object.assign({ wearer: "child" }, window.MeshTailorPatterns[l.pattern]), fine: 0, fit: l.fit, tailor: l.tailor, under: made.map(m => ({ x: m.x, T: m.T })) }); made.push({ key: l.pattern, x: g.x, T: g.T }); if (l.pattern === "sash") break; }
+const s = made.find(q => q.key === "sash"), N = 72, c = [0, 0]; let y0 = Infinity, y1 = -Infinity; for (let i = 0; i < s.x.length; i += 3) { y0 = Math.min(y0, s.x[i + 1]); y1 = Math.max(y1, s.x[i + 1]); c[0] += s.x[i] * 3 / s.x.length; c[1] += s.x[i + 2] * 3 / s.x.length; }
+// (a tunic's short sleeves hang beside the hips, further out to the side than the belt goes: they are not under it and are not counted)
+let wide = 0; for (let i = 0; i < s.x.length; i += 3) wide = Math.max(wide, Math.abs(s.x[i] - c[0]));
+const reach = q => { const R = new Float64Array(N); for (let t = 0; t < q.T.length; t += 3) for (let a = 0; a <= 4; a++) for (let b = 0; a + b <= 4; b++) { const w = [a / 4, b / 4, 1 - (a + b) / 4], p = [0, 1, 2].map(k => w[0] * q.x[q.T[t] * 3 + k] + w[1] * q.x[q.T[t + 1] * 3 + k] + w[2] * q.x[q.T[t + 2] * 3 + k]); if (p[1] < y0 || p[1] > y1 || q.key === "t_tunic" && Math.abs(p[0] - c[0]) > wide) continue; const k = Math.floor((Math.atan2(p[0] - c[0], p[2] - c[1]) / (2 * Math.PI) + 1) % 1 * N); R[k] = Math.max(R[k], Math.hypot(p[0] - c[0], p[2] - c[1])); } return R; }, S = reach(s);
+check("the belt goes all the way round", S.every(r => r > 0), S.filter(r => !r).length + " of 72 steps without it");
+for (const q of made) if (q !== s) { const R = reach(q); let n = 0, back = 0, far = 0; for (let i = 0; i < N; i++) if (R[i] > S[i] + 0.004) { n++; far = Math.max(far, R[i] - S[i]); if (Math.abs(i - N / 2) < N / 8) back++; }
+  check(q.key + ": the belt shows across the whole back, and " + (q.key === "wrap_mantle" ? "all but a tenth" : "all") + " of the way round, by under 1.5 cm there (breaks underbelt, sashback, togasnug)", back === 0 && n <= (q.key === "wrap_mantle" ? 7 : 0) && far < 0.015, back + " steps of the back covered, " + n + " of 72 in all, by " + (100 * far).toFixed(1) + " cm at most"); }
+console.log("time " + ((Date.now() - t0) / 1000).toFixed(0) + " s"); console.log(fails ? fails + " belt check(s) FAILED" + (BREAK ? " (BREAK=" + BREAK + ")" : "") : "all belt checks pass"); process.exit(fails ? 1 : 0);
