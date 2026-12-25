@@ -114,7 +114,8 @@
       while (st.length) { const p = st.pop(); L.push(p); for (const q of [p - 1, p + 1, p - W, p + W]) if (id[q] === me) { if (!seen[q]) { seen[q] = 1; st.push(q); } } else { rim++; by[id[q]] = (by[id[q]] || 0) + 1; } }
       const best = Object.entries(by).sort((a, b) => b[1] - a[1])[0]; if (!best || L.length < 2 || L.length > most || !+best[0]) continue; const up2 = +best[0] - 1, lower = all[me - 1]; if (best[1] / rim < 0.9 || all[up2].rank <= lower.rank) continue;
       if (lower.keep) { let k = 0; for (const p of L) if (lower.keep[lower.T[tri[p]]]) k++; if (k > L.length / 2) continue; }
-      const z = depth(up2); let close = 0; for (const p of L) if (Z[p] - z[p] < o.far * u) close++; if (close < L.length / 2) continue; spots.push({ lower: me - 1, upper: up2, px: L, area: L.length * o.px * o.px * 1e6 }); }
+      let arm = 0; if (lower.arm) for (const p of L) if (lower.arm[lower.T[tri[p]]]) arm++;
+      const z = depth(up2); let close = 0; for (const p of L) if (Z[p] - z[p] < o.far * u) close++; if (close < L.length / 2) continue; spots.push({ lower: me - 1, upper: up2, px: L, area: L.length * o.px * o.px * 1e6, arm: arm > L.length / 2 }); }
     return { spots, S, W, H, fw, depth };
   }
   const TURN = [0, 0.39, 0.1, 0.29, 0.49, 0.68];   // (each round looks from between the sides of the one before)
@@ -142,7 +143,7 @@
     return { log, left };
   }
   // how much shows through, over other sides than the ones it was mended from
-  function throughCount(all, u, from) { const l = []; for (const sd of sides(from === undefined ? 0.19 : from)) for (const s of look(all, sd, u).spots) l.push({ lower: s.lower, upper: s.upper, area: s.area, side: sd }); return l; }
+  function throughCount(all, u, from) { const l = []; for (const sd of sides(from === undefined ? 0.19 : from)) for (const s of look(all, sd, u).spots) l.push({ lower: s.lower, upper: s.upper, area: s.area, side: sd, arm: s.arm }); return l; }
   // ---- the thing held
   function propField(D, prop, u) { if (!prop || !prop.T.length || BRK === "propghost") return null; return new D.BodyField(new Float32Array(prop.P), new Uint32Array(prop.T), 0.006 * u, 0.07 * u); }
   // the cloth against the prop: a point in it, or a face lying across it, goes out by the nearest way, but never into the body: where
@@ -233,9 +234,10 @@
     yield (total + 2) / (total + 4);
     // from every side: no layer through the one over it. The hands, the feet and the head are the body's own to show
     const keep = new Uint8Array(body.P.length / 3); for (let i = 0; i < keep.length; i++) { let a = 0; for (let q = 0; q < k8; q++) if (/hand|thumb|index|middle|ring|pinky|finger|palm|foot|toe|ball|head|neck|jaw|eye/i.test(names[body.idx[i * k8 + q]] || "")) a += body.w[i * k8 + q]; keep[i] = a > 0.5 ? 1 : 0; }
-    const PB = Float32Array.from(B), all = [{ x: PB, T: body.T, rank: -1, keep }].concat(o.pieces.map(q => ({ x: done.get(q), T: q.T1 || q.T, rank: rankOf(q) })));
+    const arm = Uint8Array.from(keep, (_, i) => { let a = 0; for (let q = 0; q < k8; q++) if (/arm|elbow/i.test(names[body.idx[i * k8 + q]] || "")) a += body.w[i * k8 + q]; return a > 0.5 ? 1 : 0; });
+    const PB = Float32Array.from(B), all = [{ x: PB, T: body.T, rank: -1, keep, arm }].concat(o.pieces.map(q => ({ x: done.get(q), T: q.T1 || q.T, rank: rankOf(q) })));
     const before = o.report ? throughCount(all, u) : null, mend = layUnder(all, u), after = o.report ? throughCount(all, u) : null; yield (total + 3) / (total + 4);
-    const label = i => i ? o.pieces[i - 1].name || o.pieces[i - 1].key : "body", sum = l => l && l.map(s => ({ lower: label(s.lower), upper: label(s.upper), area: s.area, side: s.side }));
+    const label = i => i ? o.pieces[i - 1].name || o.pieces[i - 1].key : "body", sum = l => l && l.map(s => ({ lower: label(s.lower), upper: label(s.upper), area: s.area, side: s.side, arm: s.arm }));
     const report = { back, trunk, through: { before: sum(before), after: sum(after), left: mend.left }, sharp: layers.filter(l => l.ease).map(l => ({ key: l.K, before: l.sharp, after: sharpEdges(l.c.x, l.W.T, S.fold).length })),
       prop: PF ? cloths.map(q => [q.key].concat(propCuts(PF, done.get(q), q.T, u))) : null, stretch: layers.map(l => { let n = 0; const c = l.c; for (let e = 0; e < c.L.length; e++) { const a = c.E[e * 2] * 3, b = c.E[e * 2 + 1] * 3; if (Math.hypot(c.x[a] - c.x[b], c.x[a + 1] - c.x[b + 1], c.x[a + 2] - c.x[b + 2]) > 1.5 * c.L[e]) n++; } return [l.K, n, c.L.length]; }) };
     return { P: B, shown: PB, pieces: o.pieces.map(q => ({ key: q.key, name: q.name, trim: q.trim, x: done.get(q), T: q.T1 || q.T, uv: q.uv1 || null })), report };
